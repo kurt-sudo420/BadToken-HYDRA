@@ -161,7 +161,7 @@ def main(argv=None):
     try:
         if args.command == "init":
             from .onboarding import init_from_args
-            result = init_from_args(args, interactive=sys.stdin.isatty())
+            result = init_from_args(args, interactive=sys.stdin.isatty() and (not args.runtime or not args.model))
             print(json.dumps(result, indent=2))
             return 0
         elif args.command == "doctor":
