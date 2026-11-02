@@ -29,7 +29,8 @@ class TargetLifecycleTests(unittest.TestCase):
     def test_vllm_receives_exact_checkpoint_and_cleans_up_child(self):
         with patch("badtoken.pipeline.socket.socket", return_value=self.socket), \
              patch("badtoken.pipeline.subprocess.Popen", return_value=self.process) as popen, \
-             patch("badtoken.pipeline.check_model") as check:
+             patch("badtoken.pipeline.check_model") as check, \
+             patch("badtoken.pipeline.kill_tree") as kill_tree:
             with running_target(self.target, self.directory.name) as effective:
                 self.assertEqual(effective["model"], self.target["model"])
                 self.assertEqual(effective["endpoint"], "http://127.0.0.1:32123/v1")
@@ -41,40 +42,40 @@ class TargetLifecycleTests(unittest.TestCase):
             for flag in ("--model", "--served-model-name"):
                 self.assertEqual(command[command.index(flag) + 1], self.target["model"])
             self.assertNotIn("shell", popen.call_args.kwargs)
-            self.process.terminate.assert_called_once()
-            self.process.wait.assert_called_once_with(timeout=15)
+            kill_tree.assert_called_once_with(self.process)
+            self.assertIn("start_new_session" if __import__("sys").platform != "win32" else "creationflags", popen.call_args.kwargs)
         self.assertEqual(self.target["runtime"], "transformers")
 
     def test_wrong_advertised_model_stops_scan_and_cleans_up(self):
         with patch("badtoken.pipeline.socket.socket", return_value=self.socket), \
              patch("badtoken.pipeline.subprocess.Popen", return_value=self.process), \
-             patch("badtoken.pipeline.check_model", side_effect=RuntimeError("not advertised")):
+             patch("badtoken.pipeline.check_model", side_effect=RuntimeError("not advertised")), \
+             patch("badtoken.pipeline.kill_tree") as kill_tree:
             with self.assertRaisesRegex(RuntimeError, "not advertised"):
                 with running_target(self.target, self.directory.name):
                     self.fail("A mismatched server must never become an evaluation target")
-        self.process.terminate.assert_called_once()
+        kill_tree.assert_called_once_with(self.process)
 
     def test_failure_inside_scan_still_cleans_up_server(self):
         with patch("badtoken.pipeline.socket.socket", return_value=self.socket), \
              patch("badtoken.pipeline.subprocess.Popen", return_value=self.process), \
-             patch("badtoken.pipeline.check_model"):
+             patch("badtoken.pipeline.check_model"), \
+             patch("badtoken.pipeline.kill_tree") as kill_tree:
             with self.assertRaisesRegex(ValueError, "scan failure"):
                 with running_target(self.target, self.directory.name):
                     raise ValueError("scan failure")
-        self.process.terminate.assert_called_once()
+        kill_tree.assert_called_once_with(self.process)
 
     def test_unready_server_times_out_and_unresponsive_child_is_killed(self):
-        self.process.wait.side_effect = [subprocess.TimeoutExpired("server", 15), 0]
         with patch("badtoken.pipeline.socket.socket", return_value=self.socket), \
              patch("badtoken.pipeline.subprocess.Popen", return_value=self.process), \
              patch("badtoken.pipeline.check_model", side_effect=OSError("not ready")), \
-             patch("badtoken.pipeline.time.monotonic", side_effect=[0, 20]):
+             patch("badtoken.pipeline.time.monotonic", side_effect=[0, 20]), \
+             patch("badtoken.pipeline.kill_tree") as kill_tree:
             with self.assertRaisesRegex(TimeoutError, "startup timed out"):
                 with running_target(self.target, self.directory.name):
                     self.fail("An unready server must not be used")
-        self.process.terminate.assert_called_once()
-        self.process.kill.assert_called_once()
-        self.assertEqual(self.process.wait.call_count, 2)
+        kill_tree.assert_called_once_with(self.process)
 
     def test_external_server_is_verified_without_starting_or_stopping_process(self):
         external = dict(self.target, runtime="vllm", endpoint="http://127.0.0.1:8000/v1")

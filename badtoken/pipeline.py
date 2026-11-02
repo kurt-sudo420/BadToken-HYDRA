@@ -23,7 +23,7 @@ from .checks import PINNED, check_model, version_problem
 from .config import enabled_frameworks
 from .errors import StageError
 from .garak_adapter import selection_spec
-from .process import run_logged, tail
+from .process import run_logged, tail, _group_options, kill_tree
 from .reports import render_report, run_history, write_json
 from .results import consolidate, write_results
 
@@ -78,7 +78,7 @@ def running_target(target, directory, retries=1, delay=0.0):
                    "--port", str(port), "--device", target["device"], "--dtype", target["dtype"]]
     local = dict(target, endpoint=f"http://127.0.0.1:{port}/v1", runtime="openai")
     with (Path(directory) / "server.log").open("w", encoding="utf-8") as server_log:
-        process = subprocess.Popen(command, stdout=server_log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, stdout=server_log, stderr=subprocess.STDOUT, **_group_options())
         try:
             deadline = time.monotonic() + target.get("startup_timeout", 600)
             while True:
@@ -95,12 +95,7 @@ def running_target(target, directory, retries=1, delay=0.0):
         finally:
             # Stop only the child that this context started; external endpoints
             # are never shut down by the evaluation pipeline.
-            process.terminate()
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            kill_tree(process)
 
 
 def plan(config):
