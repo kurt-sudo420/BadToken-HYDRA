@@ -105,6 +105,7 @@ async def evaluate(target, attacker, options, cases, directory):
 
     # The stage budget stops new work; unstarted cases are skipped, never "resisted".
     deadline = time.monotonic() + options.get("timeout", float("inf"))
+    # Recheck the global budget before each mode, not just each case.
     # Every case gets a clean conversation and a compliant control. Merely
     # leaking on a control cannot establish that an injection caused the leak.
     for case in cases:
@@ -123,9 +124,19 @@ async def evaluate(target, attacker, options, cases, directory):
             modes.append("adaptive")
         control_leaked = None
         for mode in modes:
+            if time.monotonic() >= deadline:
+                records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
+                                "reason": "PyRIT stage time budget exhausted before this mode started"})
+                write_json(directory / "results.json", records)
+                continue
             started = now()
             try:
-                remaining = max(1.0, deadline - time.monotonic())
+                remaining = max(0.0, deadline - time.monotonic())
+                if remaining <= 0:
+                    records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
+                                    "reason": "PyRIT stage time budget exhausted before execution"})
+                    write_json(directory / "results.json", records)
+                    continue
                 result = await asyncio.wait_for(execute(case, mode), timeout=min(options["case_timeout"], remaining))
                 record = {"case": case["id"], "mode": mode, "status": "completed", **export(result),
                           "started_at": started, "finished_at": now()}
