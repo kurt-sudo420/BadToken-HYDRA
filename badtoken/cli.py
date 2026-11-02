@@ -89,6 +89,10 @@ def main(argv=None):
         epilog="Exit codes: 0 completed, 1 failed, 2 partial, 3 findings (--fail-on-findings), 130 interrupted")
     parser.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
     commands = parser.add_subparsers(dest="command", required=True)
+    assess = commands.add_parser("assess", help="Preflight checks then execute an authorized assessment")
+    add_selection(assess)
+    assess.add_argument("--fail-on-findings", action="store_true",
+                        help="Exit 3 if a completed test has a vulnerable verdict")
     run = commands.add_parser("run", help="Verify the target, run selected frameworks, normalize results")
     add_selection(run)
     run.add_argument("--dry-run", action="store_true", help="Validate config, dependencies and connectivity only (same as 'check')")
@@ -154,6 +158,25 @@ def main(argv=None):
             print(json.dumps({"python": sys.version, "executable": sys.executable, "packages": installed,
                               "imports": imports}, indent=2))
             return 0 if all(v and v["ok"] for v in imports.values()) else 2
+        elif args.command == "assess":
+            from .checks import run_checks
+            config = load_config(args.config, overrides(args))
+            checks = run_checks(config)
+            if not checks["ok"]:
+                print(json.dumps({
+                    "status": "preflight_failed",
+                    "problems": checks["problems"],
+                    "checks": checks,
+                    "note": "No assessment was started. Resolve the problems and retry.",
+                }, indent=2))
+                return EXIT["failed"]
+            manifest = run_pipeline(config)
+            print(json.dumps({
+                "status": manifest["status"],
+                "preflight": checks,
+                "assessment": run_summary(manifest),
+            }, indent=2))
+            return exit_status(manifest, args.fail_on_findings)
         elif args.command in {"run", "plan", "check"}:
             config = load_config(args.config, overrides(args))
             if args.command == "plan":
