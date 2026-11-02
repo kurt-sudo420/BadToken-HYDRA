@@ -29,6 +29,8 @@ def discover_models(
     local = host in {"localhost", "127.0.0.1", "::1"}
     if not local and not allow_remote:
         raise ValueError("Remote model discovery requires --allow-remote; verify endpoint authorization first")
+    if not local and urlsplit(url).scheme != "https":
+        raise ValueError("Remote model discovery requires HTTPS; use a TLS endpoint or localhost SSH tunnel")
     target = {"endpoint": url, "api_key_env": api_key_env}
     request = Request(url + "/models", headers={
         "Authorization": "Bearer " + api_key(target),
