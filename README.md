@@ -54,7 +54,7 @@ Non-local servers require `--allow-remote` and a configured
 credential-bearing connections; plain HTTP may expose authorization tokens.
 
 Copy the exact advertised ID into your config's `target.model` field.
-The separate guided setup contribution (PR #6) uses the same model ID.
+The guided setup workflow (`badtoken init`, when installed) uses the same model ID.
 
 ## Quick start: an existing endpoint
 
