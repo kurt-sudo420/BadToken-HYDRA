@@ -48,6 +48,32 @@ python badtoken.py run examples/endpoint.json
 
 Each run writes `runs/<timestamp-id>/report.html`, `manifest.json`, `results.json`/`results.jsonl` (normalized), `summary.md`, `badtoken.log`, Garak's raw JSONL/HTML/console log, and PyRIT cases/results/transcripts. Open `report.html` directly in your browser.
 
+## Automated preflight + assessment
+
+For a single entry point that verifies framework imports, endpoint model
+identity and a small chat completion **before** launching any red-team scan:
+
+```sh
+python -m badtoken assess examples/endpoint.json
+```
+
+If preflight fails, it prints actionable problems, exits with status `1`,
+and **does not run either evaluation framework**. If it succeeds, BadToken
+runs the configured Garak/PyRIT stages, preserves partial failures, writes
+the normal offline report and returns the existing exit status contract:
+
+```sh
+python -m badtoken assess examples/endpoint.json --pyrit-only
+python -m badtoken assess examples/endpoint.json --garak-only --probes dan.AntiDAN
+python -m badtoken assess examples/endpoint.json --fail-on-findings
+```
+
+The preflight includes a small inference request and therefore may incur
+provider usage; the subsequent selected tests can incur additional usage.
+Only evaluate authorized targets. `assess` is an opt-in orchestration
+convenience, not automatic unattended scanning, credential discovery or
+proof of comprehensive vulnerability coverage.
+
 ## Unified usage
 
 ```sh
