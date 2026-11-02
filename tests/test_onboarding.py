@@ -21,7 +21,7 @@ class OnboardingTests(unittest.TestCase):
 
     def invoke(self, *args):
         out, err = io.StringIO(), io.StringIO()
-        with patch("sys.stdin.isatty", return_value=False), redirect_stdout(out), redirect_stderr(err):
+        with patch("sys.stdin", new=io.StringIO()), redirect_stdout(out), redirect_stderr(err):
             status = main(list(args))
         return status, out.getvalue(), err.getvalue()
 
@@ -44,7 +44,7 @@ class OnboardingTests(unittest.TestCase):
 
     def test_fully_specified_flags_never_prompt_even_in_terminal(self):
         output = self.root / "unattended.json"
-        with patch("sys.stdin.isatty", return_value=True), \
+        with patch("sys.stdin", new=SimpleNamespace(isatty=lambda: True)), \
              patch("builtins.input", side_effect=AssertionError("unexpected prompt")), \
              redirect_stdout(io.StringIO()):
             status = main(["init", "--runtime", "ollama", "--model", "m",
