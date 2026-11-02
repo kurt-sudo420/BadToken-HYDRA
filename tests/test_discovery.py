@@ -45,6 +45,10 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("--allow-remote", err)
 
+    def test_remote_http_rejected_even_when_opted_in(self):
+        with self.assertRaisesRegex(ValueError, "requires HTTPS"):
+            discover_models("openai", "http://research.example/v1", allow_remote=True)
+
     def test_endpoint_userinfo_and_wrong_route_rejected(self):
         with self.assertRaisesRegex(ValueError, "credentials"):
             discover_models("openai", "http://user:secret@127.0.0.1:8080/v1")
