@@ -35,6 +35,27 @@ python -m badtoken doctor
 
 Use `environment-models.yml` for local weight preparation. Commands use the active Python interpreter, so venv and Conda work the same way. Conda installation itself is not required by BadToken.
 
+## Discover your model ID (no inference)
+
+Instead of guessing the model string to put in `target.model`, ask the server:
+
+```sh
+python -m badtoken models --runtime ollama
+python -m badtoken models --runtime lmstudio
+python -m badtoken models --runtime vllm --endpoint http://127.0.0.1:8000/v1
+```
+
+The command only performs `GET /v1/models` and prints advertised model IDs.
+It does not install models, run prompts, download weights, or begin scanning.
+For scripted workflows, add `--json` to receive a stable JSON object.
+
+Non-local servers require `--allow-remote` and a configured
+`BADTOKEN_API_KEY` environment variable. Use HTTPS for remote
+credential-bearing connections; plain HTTP may expose authorization tokens.
+
+Copy the exact advertised ID into your config's `target.model` field.
+The separate guided setup contribution (PR #6) uses the same model ID.
+
 ## Quick start: an existing endpoint
 
 Edit `examples/endpoint.json` to match the model ID returned by your server's `/v1/models` endpoint, then:
