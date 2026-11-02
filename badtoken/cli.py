@@ -89,6 +89,16 @@ def main(argv=None):
         epilog="Exit codes: 0 completed, 1 failed, 2 partial, 3 findings (--fail-on-findings), 130 interrupted")
     parser.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
     commands = parser.add_subparsers(dest="command", required=True)
+    models = commands.add_parser("models", help="List model IDs from an authorized OpenAI-compatible endpoint")
+    models.add_argument("--runtime", required=True,
+                        choices=["ollama", "lmstudio", "vllm", "llamacpp", "tgi", "openai"])
+    models.add_argument("--endpoint", help="API base URL; localhost provider default if omitted")
+    models.add_argument("--api-key-env", default="BADTOKEN_API_KEY",
+                        help="Environment variable containing a remote endpoint token (never shown)")
+    models.add_argument("--timeout", type=float, default=10.0)
+    models.add_argument("--allow-remote", action="store_true",
+                        help="Explicitly allow discovery from non-loopback endpoints")
+    models.add_argument("--json", action="store_true", help="Machine-readable output")
     run = commands.add_parser("run", help="Verify the target, run selected frameworks, normalize results")
     add_selection(run)
     run.add_argument("--dry-run", action="store_true", help="Validate config, dependencies and connectivity only (same as 'check')")
@@ -147,7 +157,23 @@ def main(argv=None):
     # Imports for heavyweight integrations stay in their command handlers so
     # reports and configuration planning work without GPU/scanner packages.
     try:
-        if args.command == "doctor":
+        if args.command == "models":
+            from .discovery import discover_models
+            result = discover_models(
+                args.runtime, args.endpoint, api_key_env=args.api_key_env,
+                timeout=args.timeout, allow_remote=args.allow_remote)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"Available models at {result['endpoint']} ({result['count']}):")
+                for model in result["models"]:
+                    print(f"  {model}")
+                if not result["models"]:
+                    print("  (none advertised; load/serve a model and retry)")
+                print("Use the exact model ID with: python -m badtoken init --runtime "
+                      + args.runtime + " --model <ID> --ack-authorized")
+            return 0
+        elif args.command == "doctor":
             from .checks import import_check
             installed = versions()
             imports = {name: import_check(name) if installed[name] else None for name in FRAMEWORKS}
