@@ -42,6 +42,16 @@ class OnboardingTests(unittest.TestCase):
         self.assertIn("python -m badtoken check", out)
         self.assertNotIn("api_key\"", path.read_text(encoding="utf-8"))
 
+    def test_fully_specified_flags_never_prompt_even_in_terminal(self):
+        output = self.root / "unattended.json"
+        with patch("sys.stdin.isatty", return_value=True), \
+             patch("builtins.input", side_effect=AssertionError("unexpected prompt")), \
+             redirect_stdout(io.StringIO()):
+            status = main(["init", "--runtime", "ollama", "--model", "m",
+                           "--ack-authorized", "--config", str(output)])
+        self.assertEqual(status, 0)
+        self.assertTrue(output.is_file())
+
     def test_existing_configuration_is_not_overwritten(self):
         path = self.root / "config.json"
         path.write_text("preserve this exactly", encoding="utf-8")
