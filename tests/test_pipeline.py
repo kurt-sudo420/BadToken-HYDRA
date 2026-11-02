@@ -91,7 +91,9 @@ class PipelineStageTests(unittest.TestCase):
 
     def test_prepared_checkpoint_is_used_by_both_evaluators_in_order(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            # resolve(): Windows temp dirs can be 8.3 short names (RUNNER~1) while the
+            # config stores fully resolved paths; compare like with like.
+            root = Path(directory).resolve()
             corpus = root / "corpus.txt"
             corpus.write_text("A local test fixture", encoding="utf-8")
             checkpoint = root / "prepared-model"

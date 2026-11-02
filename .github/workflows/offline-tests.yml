@@ -72,7 +72,7 @@ jobs:
       - name: Integration tests (real Garak + PyRIT)
         env:
           BADTOKEN_TEST_INTEGRATIONS: '1'
-        run: python -m unittest tests.test_e2e_mock tests.test_pyrit_integration tests.test_results tests.test_pipeline -v
+        run: python -m unittest discover -s tests -v
       - name: Smoke run (badtoken smoke)
         run: python -m badtoken smoke --output smoke-run
       - uses: actions/upload-artifact@v4
