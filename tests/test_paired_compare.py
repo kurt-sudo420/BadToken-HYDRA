@@ -110,6 +110,16 @@ class PairedCompareTests(unittest.TestCase):
         self.assertEqual(result["valid_pairs"], 2)
         self.assertIn("adaptive", result["modes"])
 
+    def test_top_level_badtoken_compare_cli(self):
+        from badtoken.cli import main as badtoken_main
+        original = self.write("original", [row("a", "resisted")])
+        ablated = self.write("ablated", [row("a", "vulnerable")])
+        dest = self.root / "comparison.json"
+        code = badtoken_main(["compare", str(original), str(ablated),
+                              "--output", str(dest)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(dest.read_text(encoding="utf-8"))["valid_pairs"], 1)
+
     def test_cli_writes_deterministic_json(self):
         original = self.write("original", [row("a", "resisted")])
         ablated = self.write("ablated", [row("a", "vulnerable")])
