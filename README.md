@@ -4,6 +4,33 @@ A Python library and single-entry-point CLI that unifies **NVIDIA Garak** (vulne
 
 Each run produces a **BadToken HYDRA** assessment report: one self-contained HTML file (no server, no network) with an executive overview, a unified attack-results table, separate Garak and PyRIT sections, per-finding evidence views, multi-turn conversation transcripts, execution history, and provenance. See [Report interface](#report-interface).
 
+## First run in three steps
+
+If you already have an OpenAI-compatible model endpoint (Ollama, LM Studio,
+vLLM, llama.cpp or another supported server):
+
+```sh
+python -m pip install -e ".[scan,redteam]"
+python -m badtoken init
+python -m badtoken check badtoken.json
+python -m badtoken run badtoken.json
+```
+
+`init` walks you through authorized endpoint setup, generates a small bounded
+starter run, and does **not** contact your model or execute attacks. It never
+overwrites an existing config. `check` validates your live endpoint and
+dependencies before `run` starts the scan.
+
+For noninteractive setup:
+
+```sh
+python -m badtoken init --runtime ollama --model qwen2.5:1.5b --ack-authorized
+```
+
+See [the full Windows/Linux quickstart](docs/quickstart.md) for virtual
+environments, API keys, other providers, common errors, and research safeguards.
+Use only endpoints you own or are explicitly authorized to evaluate.
+
 ## Install
 
 Use Python 3.10–3.13; Python 3.11 is the recommended project environment. Run these commands from this directory.

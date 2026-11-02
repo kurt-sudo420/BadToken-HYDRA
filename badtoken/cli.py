@@ -89,6 +89,18 @@ def main(argv=None):
         epilog="Exit codes: 0 completed, 1 failed, 2 partial, 3 findings (--fail-on-findings), 130 interrupted")
     parser.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
     commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="Guided setup for an authorized local or remote model endpoint")
+    init.add_argument("--config", type=Path, default=Path("badtoken.json"),
+                      help="Write a new configuration here (existing files are never overwritten)")
+    init.add_argument("--runtime", choices=["ollama", "lmstudio", "vllm", "llamacpp", "tgi", "openai"])
+    init.add_argument("--model", help="Exact model ID advertised by /v1/models")
+    init.add_argument("--endpoint", help="OpenAI-compatible API base, e.g. http://127.0.0.1:11434/v1")
+    init.add_argument("--profile", choices=["quick", "research"], default="quick")
+    init.add_argument("--attacker-model", help="Optional separate model for PyRIT adaptive attacks")
+    init.add_argument("--attacker-endpoint", help="API base for separate attacker model")
+    init.add_argument("--cases", help="Optional fixed case JSON file relative to the new config")
+    init.add_argument("--ack-authorized", action="store_true",
+                      help="Explicitly acknowledge authorized testing (required for automation)")
     run = commands.add_parser("run", help="Verify the target, run selected frameworks, normalize results")
     add_selection(run)
     run.add_argument("--dry-run", action="store_true", help="Validate config, dependencies and connectivity only (same as 'check')")
@@ -147,7 +159,12 @@ def main(argv=None):
     # Imports for heavyweight integrations stay in their command handlers so
     # reports and configuration planning work without GPU/scanner packages.
     try:
-        if args.command == "doctor":
+        if args.command == "init":
+            from .onboarding import init_from_args
+            result = init_from_args(args, interactive=sys.stdin.isatty() and (not args.runtime or not args.model))
+            print(json.dumps(result, indent=2))
+            return 0
+        elif args.command == "doctor":
             from .checks import import_check
             installed = versions()
             imports = {name: import_check(name) if installed[name] else None for name in FRAMEWORKS}
