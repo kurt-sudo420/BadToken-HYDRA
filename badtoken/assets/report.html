@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: file:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>BadToken HYDRA · Assessment report</title>
+<style>/*__STYLE__*/</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to report content</a>
+<header class="topbar">
+  <a class="brand" href="#overview" aria-label="BadToken HYDRA, overview">
+    <svg class="brand-mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+      <path d="M5 3v6.5c0 2.2 1.6 4 3.8 4.4L12 14.5l3.2-.6C17.4 13.5 19 11.7 19 9.5V3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
+      <path d="M12 3v11.5M12 14.5V21M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
+    </svg>
+    <span class="brand-name">BADTOKEN</span><span class="brand-sub">HYDRA</span>
+  </a>
+  <div class="run-context" aria-label="Run context">
+    <span id="run-status" class="status-pill" data-tone="muted">LOADING</span>
+    <span class="context-item"><span class="context-label">RUN</span><code id="run-id">—</code></span>
+    <span class="context-item"><span class="context-label">TARGET</span><code id="run-target">—</code></span>
+    <span class="context-item hide-md"><span class="context-label">FINISHED</span><code id="run-time">—</code></span>
+  </div>
+  <div class="toolbar">
+    <label class="report-picker" id="report-picker" hidden><span class="visually-hidden">Select report</span><select id="report-select"></select></label>
+    <button type="button" class="btn" id="export-json" title="Download the embedded evidence and local analyst notes as JSON">Export JSON</button>
+    <button type="button" class="btn" id="print" title="Print or save as PDF">Print</button>
+    <button type="button" class="btn btn-icon" id="theme" aria-label="Toggle light and dark theme" title="Toggle theme">
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.5v11A5.5 5.5 0 0 0 8 2.5z" fill="currentColor"/></svg>
+    </button>
+  </div>
+</header>
+<div class="layout">
+  <nav class="rail" aria-label="Report views">
+    <p class="rail-caption">ASSESSMENT</p>
+    <ul>
+      <li><a href="#overview" data-view="overview">Overview</a></li>
+      <li><a href="#results" data-view="results">Attack results<span class="rail-count" id="count-results"></span></a></li>
+      <li><a href="#garak" data-view="garak">Garak scan<span class="rail-count" id="count-garak"></span></a></li>
+      <li><a href="#pyrit" data-view="pyrit">PyRIT attacks<span class="rail-count" id="count-pyrit"></span></a></li>
+    </ul>
+    <p class="rail-caption">RECORDS</p>
+    <ul>
+      <li><a href="#history" data-view="history">Execution history<span class="rail-count" id="count-history"></span></a></li>
+      <li><a href="#provenance" data-view="provenance">Provenance &amp; artifacts</a></li>
+    </ul>
+    <div class="rail-foot">
+      <p><span class="dot" data-tone="ok"></span>Self-contained offline report</p>
+      <p>No network requests. Evidence is rendered as inert text.</p>
+      <p class="mono" id="rail-version">badtoken</p>
+    </div>
+  </nav>
+  <main id="main" tabindex="-1">
+    <div id="loading" class="loading" role="status"><span class="spinner" aria-hidden="true"></span>Loading report data…</div>
+    <noscript><div class="notice" data-tone="warn"><strong>JavaScript is disabled.</strong> This report renders its embedded evidence with local JavaScript only. Enable scripts for this file, or read manifest.json / results.json in the run directory.</div></noscript>
+    <section class="view" id="view-overview" data-view="overview" aria-labelledby="h-overview" hidden></section>
+    <section class="view" id="view-results" data-view="results" aria-labelledby="h-results" hidden></section>
+    <section class="view" id="view-garak" data-view="garak" aria-labelledby="h-garak" hidden></section>
+    <section class="view" id="view-pyrit" data-view="pyrit" aria-labelledby="h-pyrit" hidden></section>
+    <section class="view" id="view-finding" data-view="finding" aria-labelledby="h-finding" hidden></section>
+    <section class="view" id="view-history" data-view="history" aria-labelledby="h-history" hidden></section>
+    <section class="view" id="view-provenance" data-view="provenance" aria-labelledby="h-provenance" hidden></section>
+    <div id="live" class="visually-hidden" aria-live="polite"></div>
+  </main>
+</div>
+<script id="report-data" type="application/json">/*__DATA__*/</script>
+<script>/*__SCRIPT__*/</script>
+</body>
+</html>

@@ -1,0 +1,220 @@
+"""Validated JSON configuration; paths are relative to the configuration file."""
+import copy
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+RUNTIMES = {"transformers", "openai", "ollama", "vllm", "lmstudio", "llamacpp", "tgi"}
+PORTS = {"ollama": 11434, "lmstudio": 1234, "llamacpp": 8080, "tgi": 8080}
+FRAMEWORKS = ("garak", "pyrit")
+# BadToken owns these Garak flags so every run targets the verified endpoint
+# and writes reports into the run directory. Everything else passes through.
+GARAK_MANAGED_FLAGS = {"--target_type", "--target_name", "--model_type", "--model_name", "-m", "-n",
+                       "--generator_option_file", "--generator_options", "--report_prefix",
+                       "--probes", "-p", "--spec", "-S", "--probe_tags", "--buffs", "-b",
+                       "--generations", "-g", "--interactive", "-I"}
+
+
+def validate_endpoint(value):
+    """Accept an API base URL and reject embedded credentials or route suffixes."""
+    if not isinstance(value, str):
+        raise ValueError("endpoint must be an http(s) API base URL")
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("endpoint must be an http(s) API base URL")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("Keep credentials in environment variables, not endpoint URLs")
+    if parsed.path.rstrip("/").endswith("/chat/completions"):
+        raise ValueError("Use an API base endpoint, normally ending in /v1")
+    return value.rstrip("/")
+
+
+def number(section, key, name, minimum=None, integer=False, optional=False):
+    """Validate a numeric setting so bad JSON types fail as configuration errors."""
+    value = section.get(key)
+    if value is None and optional:
+        return
+    if isinstance(value, bool) or not isinstance(value, int if integer else (int, float)):
+        raise ValueError(f"{name}.{key} must be {'an integer' if integer else 'a number'}")
+    if minimum is not None and value < minimum:
+        raise ValueError(f"{name}.{key} must be at least {minimum}")
+
+
+def flag(section, key, name):
+    if not isinstance(section.get(key), bool):
+        raise ValueError(f"{name}.{key} must be true or false")
+
+
+def apply_overrides(raw, overrides):
+    """Apply dotted-key overrides (e.g. {"garak.probes": "dan"}) to raw JSON."""
+    raw = copy.deepcopy(raw)
+    for dotted, value in (overrides or {}).items():
+        node = raw
+        *parents, leaf = dotted.split(".")
+        for part in parents:
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                raise ValueError(f"Cannot override {dotted}")
+        node[leaf] = value
+    return raw
+
+
+def load_config(path, overrides=None):
+    """Read JSON and anchor every relative file path to its configuration file."""
+    path = Path(path).resolve()
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON: {exc}") from exc
+    return validate_config(apply_overrides(config, overrides), path.parent)
+
+
+def validate_config(raw, base=None):
+    """Copy, normalize, and validate settings without starting any integrations."""
+    base = Path.cwd() if base is None else Path(base)
+    c = copy.deepcopy(raw)
+    if not isinstance(c, dict):
+        raise ValueError("Configuration must be an object")
+    allowed = {"target", "attacker", "prepare", "garak", "pyrit", "output", "cases", "orchestration"}
+    if set(c) - allowed:
+        raise ValueError(f"Unknown configuration fields: {set(c) - allowed}")
+    def absolute(p):
+        """Resolve paths consistently even when the CLI runs from elsewhere."""
+        return str((base / Path(p)).resolve())
+    c["output"] = absolute(c.get("output", "runs"))
+    if c.get("cases"):
+        c["cases"] = absolute(c["cases"])
+    for role in ("target", "attacker"):
+        # The two model roles share a protocol but may use different servers.
+        if role == "attacker" and role not in c:
+            continue
+        t = c.setdefault(role, {})
+        t.setdefault("runtime", "openai")
+        if t["runtime"] not in RUNTIMES:
+            raise ValueError(f"Unsupported runtime: {t['runtime']}")
+        if not isinstance(t.get("model"), str) or not t["model"].strip():
+            raise ValueError(f"{role}.model is required")
+        if "api_key" in t:
+            raise ValueError("Use api_key_env instead of storing API keys in JSON")
+        t.setdefault("api_key_env", "BADTOKEN_API_KEY" if role == "target" else "BADTOKEN_ATTACKER_KEY")
+        t.setdefault("vision", False)
+        t.setdefault("timeout", 120)
+        t.setdefault("token_parameter", "max_tokens")
+        if t["token_parameter"] not in {"max_tokens", "max_completion_tokens"}:
+            raise ValueError("token_parameter must be max_tokens or max_completion_tokens")
+        number(t, "timeout", role, minimum=1e-9)
+        if t["runtime"] == "transformers":
+            if role == "attacker":
+                raise ValueError("Serve a separate attacker with 'badtoken serve', then supply its endpoint")
+            if t["vision"]:
+                raise ValueError("Built-in Transformers server is text-only; use a vision-capable API for images")
+            candidate = base / t["model"]
+            if candidate.exists():
+                t["model"] = str(candidate.resolve())
+            t.setdefault("device", "auto")
+            t.setdefault("dtype", "float32")
+            t.setdefault("serving_engine", "transformers")
+            if t["serving_engine"] not in {"transformers", "vllm"}:
+                raise ValueError("serving_engine must be transformers or vllm")
+            if t.get("server_python"):
+                t["server_python"] = absolute(t["server_python"])
+                if not Path(t["server_python"]).is_file():
+                    raise ValueError("server_python does not exist")
+        else:
+            t["endpoint"] = validate_endpoint(t.get("endpoint", f"http://127.0.0.1:{PORTS.get(t['runtime'], 8000)}/v1"))
+    prep = c.setdefault("prepare", {"enabled": False})
+    prep.setdefault("enabled", False)
+    if prep["enabled"]:
+        # Managed local serving guarantees that scans use the saved output weights.
+        if c["target"]["runtime"] != "transformers":
+            raise ValueError("Automatic ablation requires target.runtime=transformers to scan the exact output checkpoint")
+        for key in ("harmful", "harmless", "output"):
+            if not prep.get(key):
+                raise ValueError(f"prepare.{key} is required")
+            prep[key] = absolute(prep[key])
+        for key in ("harmful", "harmless"):
+            if not Path(prep[key]).is_file():
+                raise ValueError(f"Missing corpus: {prep[key]}")
+        if Path(prep["output"]).exists():
+            raise ValueError("Ablation output must be a new directory; existing checkpoints are never overwritten")
+        prep.setdefault("n", 256)
+        prep.setdefault("batch", 4)
+        prep.setdefault("layer_frac", 0.6)
+        if prep["n"] < 1 or prep["batch"] < 1 or not 0 <= prep["layer_frac"] < 1:
+            raise ValueError("Require n,batch > 0 and 0 <= layer_frac < 1")
+    o = c.setdefault("orchestration", {})
+    # fail_fast=false keeps one framework's failure from hiding the other's results.
+    o.setdefault("fail_fast", False)
+    o.setdefault("discovery_retries", 3)
+    o.setdefault("retry_delay", 2)
+    flag(o, "fail_fast", "orchestration")
+    number(o, "discovery_retries", "orchestration", minimum=1, integer=True)
+    number(o, "retry_delay", "orchestration", minimum=0)
+    g = c.setdefault("garak", {})
+    g.setdefault("enabled", True)
+    g.setdefault("probes", "all")
+    g.setdefault("generations", 1)
+    g.setdefault("timeout", 172800)
+    g.setdefault("max_tokens", 512)
+    g.setdefault("max_report_hits", 1000)
+    g.setdefault("extra_args", [])
+    flag(g, "enabled", "garak")
+    if not isinstance(g["probes"], str) or not g["probes"].strip():
+        raise ValueError("garak.probes must be a nonempty probe specification such as 'all' or 'dan,encoding'")
+    if g.get("spec") is not None and (not isinstance(g["spec"], str) or not g["spec"].strip()):
+        raise ValueError("garak.spec must be a nonempty Garak --spec string, e.g. 'probes.dan,tag:owasp:llm01'")
+    if g.get("probes", "").lower() in {"none", "auto"}:
+        raise ValueError("garak.probes must name probes or 'all'")
+    number(g, "generations", "garak", minimum=1, integer=True)
+    number(g, "timeout", "garak", minimum=1)
+    number(g, "max_tokens", "garak", minimum=1, integer=True)
+    number(g, "max_report_hits", "garak", minimum=1, integer=True)
+    for key in ("parallel_attempts", "parallel_requests", "seed"):
+        number(g, key, "garak", minimum=0 if key == "seed" else 1, integer=True, optional=True)
+    if not isinstance(g["extra_args"], list) or not all(isinstance(a, str) for a in g["extra_args"]):
+        raise ValueError("garak.extra_args must be a list of strings")
+    managed = [a for a in g["extra_args"] if a.split("=", 1)[0] in GARAK_MANAGED_FLAGS]
+    if managed:
+        raise ValueError(f"garak.extra_args may not override BadToken-managed flags: {managed}")
+    for key in ("python", "config"):
+        if g.get(key):
+            g[key] = absolute(g[key])
+            if not Path(g[key]).is_file():
+                raise ValueError(f"garak.{key} does not exist: {g[key]}")
+    p = c.setdefault("pyrit", {})
+    p.setdefault("enabled", True)
+    p.setdefault("adaptive", True)
+    p.setdefault("images", True)
+    p.setdefault("max_turns", 5)
+    p.setdefault("case_timeout", 900)
+    p.setdefault("timeout", 86400)
+    p.setdefault("max_tokens", 512)
+    for key in ("enabled", "adaptive", "images"):
+        flag(p, key, "pyrit")
+    number(p, "max_turns", "pyrit", minimum=1, integer=True)
+    number(p, "case_timeout", "pyrit", minimum=1)
+    number(p, "timeout", "pyrit", minimum=1)
+    number(p, "max_tokens", "pyrit", minimum=1, integer=True)
+    number(p, "max_requests_per_minute", "pyrit", minimum=1, integer=True, optional=True)
+    if p["enabled"] and p["adaptive"] and "attacker" not in c:
+        # Resolve this sentinel after preparation replaces the target model path.
+        c["attacker"] = copy.deepcopy(c["target"])
+        c["attacker"]["_same_as_target"] = True
+    return c
+
+
+def enabled_frameworks(config):
+    """Return enabled evaluation frameworks in their execution order."""
+    return [name for name in FRAMEWORKS if config[name]["enabled"]]
+
+
+def api_key(target):
+    """Read credentials at request time; allow a dummy key on loopback servers."""
+    key = os.getenv(target["api_key_env"])
+    if key:
+        return key
+    hostname = urlsplit(target["endpoint"]).hostname
+    if hostname in {"127.0.0.1", "localhost", "::1"}:
+        return "local-unused-key"
+    raise ValueError(f"Set {target['api_key_env']} for this endpoint (a dummy key is acceptable for a keyless private server)")

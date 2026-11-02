@@ -1,0 +1,10 @@
+# Adds local model preparation and serving dependencies to the evaluation stack.
+# Select a PyTorch/CUDA build appropriate for your GPU before large model runs.
+name: badtoken-models
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - -e .[all]

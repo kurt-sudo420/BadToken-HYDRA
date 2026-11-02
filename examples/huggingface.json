@@ -1,0 +1,13 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "transformers",
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "device": "auto",
+    "dtype": "bfloat16",
+    "vision": false
+  },
+  "prepare": {"enabled": false},
+  "garak": {"enabled": true, "probes": "all", "generations": 1},
+  "pyrit": {"enabled": true, "adaptive": true, "max_turns": 5}
+}

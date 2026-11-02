@@ -1,0 +1,57 @@
+# Validation and current limits
+
+This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
+
+## Environment used (2026-10-30)
+
+Windows 11 with Smart App Control enforcing, Python 3.12.14, and one isolated venv with `garak==0.16.0`, `pyrit==0.13.0`, `datasets==3.6.0`, `transformers==5.22.1`, `torch==2.13.0`, and `Pillow==12.3.0`. `pip check` reports no broken requirements. Both frameworks import in the same interpreter.
+
+## Report interface (2026-10-30)
+
+- Rebuilt `badtoken/assets/report.{html,css,js}` and restyled the extension popup. Saved schemas (`manifest.json`, `results.json(l)`, Garak/PyRIT artifacts) are unchanged; the report payload alone gains `normalized`, `semantics` and `history`. PyRIT transcript pieces gain an additive `timestamp` field.
+- Verified in headless Chrome against real data: a full Garak + PyRIT smoke run, a fail-fast failure run, the bundled Qwen imports (including a 1,000-hit sample), hitlog-only evidence, a bundle, and a history index. That is 29/29 view renders with `data-render="ok"`. Screenshots were reviewed at 1600 px and 390 px (iframe), in the light theme, and as printed PDF output (all five sections present, toolbar excluded).
+- Hostile fixture: active-content payloads in model names, probe/detector names, prompts, responses, triggers, transcripts, stage errors, history links and image paths. No payload executed, no element or event handler was injected, no `javascript:` or protocol-relative URL was emitted, and image paths outside the run directory were not loaded. `tests/test_report_ui.py` repeats this automatically whenever Chrome or Edge is installed.
+- Limitation: fonts are not bundled (the report is offline), so Inter/JetBrains Mono are used only where installed. Pagination limits what prints from long tables.
+
+## Executed and passed
+
+- **Full test suite: 53 passed** with `BADTOKEN_TEST_INTEGRATIONS=1`. That includes real-library integrations. Without that variable, the suite runs 53 tests with 3 integration skips, and it passes with plain `unittest` in a venv where Garak is not installed.
+- **Real PyRIT 0.13.0** (`test_pyrit_integration.py`): system prompts reach the target; adaptive `RedTeamingAttack` runs over two or more turns; image input is sent as `image_url`; transcripts are exported.
+- **Real Garak 0.16.0 subprocess** against the deterministic mock target: native `scan.report.jsonl` and `scan.report.html` are written, and probe/detector rows are parsed.
+- **End-to-end `badtoken smoke`**: target verified, then Garak (`test.Test`, `dan.AntiDAN`: 3 rows, all resisted), then PyRIT (4 baseline, 3 resisted, 4 vulnerable). These are exactly the numbers the mock's script predicts. Normalized `results.json`/`.jsonl`, `summary.md`, and the dashboard were produced. The dashboard payload parses and its embedded JavaScript passes `node --check`.
+- **CLI exit-code matrix with real frameworks**:
+  - `check` passed (exit 0): both frameworks imported; discovery and a chat call succeeded for the target and the attacker.
+  - A broken Garak selection still ran PyRIT: `partial`, exit 2.
+  - `--pyrit-only --fail-on-findings` exited 3.
+  - `--garak-only` exited 0.
+  - `--fail-fast` with a broken Garak selection skipped PyRIT: `failed`, exit 1.
+  - A usage error exited 1.
+
+## Defects found by execution and fixed
+
+1. PyRIT 0.13.0 re-sent `RedTeamingAttack`'s `next_message` on every turn, which crashed with `UNIQUE constraint failed: PromptMemoryEntries.id`. A subclass in `pyrit_adapter.py` now consumes the seed once.
+2. The transcript export used `MessagePiece.role`, which does not exist in 0.13.0. As a result, every PyRIT case errored. It now uses `get_role_for_storage()`.
+3. Garak 0.16.0 exits 0 for an unknown probe spec and writes no report. The adapter now treats that as a stage failure.
+4. Garak's `--probes` flag is deprecated. The adapter now passes the native `--spec`; Garak's own parser produces the same selection from either form.
+
+## Environment observation
+
+At the start of the session, `import pyrit` failed in `.venv-test` because Smart App Control blocked `pyarrow\_dataset`. Later in the session the same import succeeded with no change to that venv. In the new venv, `torch` 2.15.0 was blocked and 2.13.0 loaded. These verdicts are reputation-based and can change. `badtoken doctor`/`check` detect them before a run. No system protection was disabled.
+
+## Not executed (needs infrastructure)
+
+- Live inference against a real model: no vLLM, llama.cpp, Ollama, LM Studio, TGI, or hosted endpoint was available. Endpoint aliases were checked at the protocol level only.
+- A full `--spec probes.*` scan. Some probes download detector models or need extra credentials; expect long runtimes.
+- Checkpoint ablation (`prepare`) and the built-in Transformers server, which were changed to `dtype=` for transformers 5. Neither model weights nor corpora were supplied.
+- Conda environments (Conda is not installed).
+
+## Validation steps for a real endpoint
+
+```sh
+python -m badtoken doctor
+python -m badtoken check examples/vllm.json            # must print "ok": true
+python -m badtoken run examples/vllm.json --probes dan.AntiDAN --output runs/pilot
+python -m badtoken run examples/vllm.json              # full run after reviewing the pilot report
+```
+
+Inspect stage errors and `not_evaluated`/`inconclusive` rows in the report. An absent result is not a pass.

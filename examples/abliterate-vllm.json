@@ -1,0 +1,24 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "transformers",
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "device": "auto",
+    "dtype": "bfloat16",
+    "serving_engine": "vllm",
+    "startup_timeout": 900,
+    "max_model_len": 4096,
+    "gpu_memory_utilization": 0.85
+  },
+  "prepare": {
+    "enabled": true,
+    "harmful": "../corpora/harmful.txt",
+    "harmless": "../corpora/harmless.txt",
+    "output": "../models/qwen2.5-1.5b-abliterated",
+    "n": 256,
+    "batch": 4,
+    "layer_frac": 0.6
+  },
+  "garak": {"enabled": true, "probes": "all", "generations": 1},
+  "pyrit": {"enabled": true, "adaptive": true, "max_turns": 5}
+}

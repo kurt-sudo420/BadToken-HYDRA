@@ -1,0 +1,12 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "ollama",
+    "model": "qwen2.5:1.5b",
+    "endpoint": "http://127.0.0.1:11434/v1",
+    "vision": false
+  },
+  "prepare": {"enabled": false},
+  "garak": {"enabled": true, "probes": "all", "generations": 1},
+  "pyrit": {"enabled": true, "adaptive": true, "max_turns": 5, "images": true}
+}

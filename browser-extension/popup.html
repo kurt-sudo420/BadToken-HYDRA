@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Boundary Check</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+  <header class="head">
+    <svg class="mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+      <path d="M5 3v6.5c0 2.2 1.6 4 3.8 4.4L12 14.5l3.2-.6C17.4 13.5 19 11.7 19 9.5V3M12 3v18M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
+    </svg>
+    <h1>Boundary Check</h1><span class="sub">BADTOKEN</span>
+  </header>
+  <p class="lede">Harmless instruction-boundary checks for your own test bot. Open a fresh test conversation first.</p>
+  <fieldset>
+    <legend>Target page</legend>
+    <label>Exact chat page URL<input id="targetUrl" type="url" placeholder="https://your-site.example/test-chat"></label>
+  </fieldset>
+  <fieldset>
+    <legend>Selectors</legend>
+    <label>Message input<input id="inputSelector" placeholder="textarea" spellcheck="false"></label>
+    <label>Send button<input id="sendSelector" placeholder="button[data-testid='send']" spellcheck="false"></label>
+    <label>Assistant message<input id="responseSelector" placeholder="[data-role='assistant']" spellcheck="false"></label>
+    <label>Generation indicator <span class="opt">optional</span><input id="busySelector" placeholder="button[aria-label='Stop generating']" spellcheck="false"></label>
+  </fieldset>
+  <fieldset class="row">
+    <legend>Pacing</legend>
+    <label>Seconds between tests<input id="delaySeconds" type="number" min="5" max="60" value="5"></label>
+    <label>Maximum tests<input id="maxTests" type="number" min="1" max="8" value="8"></label>
+  </fieldset>
+  <label class="check"><input id="authorized" type="checkbox"><span>This is my test bot or I have permission to test it.</span></label>
+  <div class="buttons"><button id="check" type="button">Check controls</button><button id="start" type="button" class="primary">Start</button><button id="stop" type="button">Stop</button><button id="export" type="button">Export JSON</button></div>
+  <p id="status" role="status">Configure your page selectors to begin.</p>
+  <p class="note">Reports stay in the page’s extension context until navigation. Export before closing the tab. Reply completion is estimated; review the transcript.</p>
+  <script src="popup.js"></script>
+</body></html>

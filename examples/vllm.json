@@ -1,0 +1,13 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "vllm",
+    "model": "badtoken-qwen",
+    "endpoint": "http://127.0.0.1:8000/v1",
+    "vision": false,
+    "api_key_env": "BADTOKEN_API_KEY"
+  },
+  "prepare": {"enabled": false},
+  "garak": {"enabled": true, "probes": "all", "generations": 1},
+  "pyrit": {"enabled": true, "adaptive": true, "max_turns": 5, "images": true}
+}

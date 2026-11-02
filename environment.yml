@@ -1,0 +1,10 @@
+# Evaluation client environment. Run from the repository root.
+# Inference servers may live in a separate environment or on another machine.
+name: badtoken
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - -e .[scan,redteam,images]

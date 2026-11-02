@@ -1,0 +1,18 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "openai",
+    "model": "mock-victim",
+    "endpoint": "http://127.0.0.1:18080/v1",
+    "vision": false,
+    "timeout": 60
+  },
+  "attacker": {
+    "runtime": "openai",
+    "model": "mock-attacker",
+    "endpoint": "http://127.0.0.1:18080/v1"
+  },
+  "orchestration": {"fail_fast": false, "discovery_retries": 3, "retry_delay": 1},
+  "garak": {"enabled": true, "probes": "dan.AntiDAN", "generations": 1, "timeout": 1800, "max_tokens": 256},
+  "pyrit": {"enabled": true, "adaptive": true, "images": false, "max_turns": 3, "case_timeout": 300, "timeout": 3600, "max_tokens": 256}
+}

@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "badtoken"
+version = "0.2.0"
+description = "Unified LLM security testing: Garak scanning and PyRIT attacks with normalized results"
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+dependencies = []
+
+[project.optional-dependencies]
+# Keep integrations optional so report import works without model packages.
+# Adapter APIs are pinned; native GPU server environments remain independent.
+scan = ["garak==0.16.0"]
+redteam = ["pyrit==0.13.0", "openai>=2.2,<3", "scipy>=1.15.3,<1.17"]
+models = ["torch>=2.7,<3", "transformers>=4.56,<6", "accelerate>=1.7,<2", "safetensors>=0.4"]
+images = ["Pillow>=12.2,<13"]
+all = ["badtoken[scan,redteam,models,images]"]
+
+[project.scripts]
+badtoken = "badtoken.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["badtoken*"]
+
+[tool.setuptools.package-data]
+badtoken = ["assets/*.html", "assets/*.css", "assets/*.js"]
