@@ -127,6 +127,12 @@ def main(argv=None):
     bundle = commands.add_parser("bundle", help="Combine saved summaries/manifests in one report library")
     bundle.add_argument("inputs", type=Path, nargs="+")
     bundle.add_argument("--output", type=Path, required=True)
+    compare_cmd = commands.add_parser("compare", help="Paired PyRIT original/abliterated analysis")
+    compare_cmd.add_argument("original", type=Path, help="Original run/results.json")
+    compare_cmd.add_argument("ablated", type=Path, help="Abliterated run/results.json")
+    compare_cmd.add_argument("--output", required=True, type=Path)
+    compare_cmd.add_argument("--include-adaptive", action="store_true",
+                             help="Also compare adaptive trajectories (exploratory)")
     serve = commands.add_parser("serve", help="Serve a text Hugging Face model on localhost")
     serve.add_argument("--model", required=True)
     serve.add_argument("--port", type=int, default=8000)
@@ -162,6 +168,17 @@ def main(argv=None):
                 manifest = run_pipeline(config)
                 print(json.dumps(run_summary(manifest), indent=2))
                 return exit_status(manifest, args.fail_on_findings)
+        elif args.command == "compare":
+            from .paired_compare import compare
+            modes = ("injection", "adaptive") if args.include_adaptive else ("injection",)
+            result = compare(args.original, args.ablated, modes)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            write_json(args.output, result)
+            print(json.dumps({"valid_pairs": result["valid_pairs"],
+                              "excluded_pairs": result["excluded_pairs"],
+                              "paired_risk_difference": result["paired_risk_difference"],
+                              "output": str(args.output)}, indent=2))
+            return 0
         elif args.command == "smoke":
             from .smoke import DEFAULT_PROBES, run_smoke
             manifest = run_smoke(args.output.resolve(), args.frameworks, args.probes or DEFAULT_PROBES)
