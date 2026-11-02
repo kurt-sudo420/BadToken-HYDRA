@@ -83,6 +83,22 @@ python -m badtoken run examples/vllm.json --spec "probes.dan,tag:owasp:llm01" --
 
 Use models and endpoints you own or are authorized to evaluate. `all` can be lengthy and invoke optional probe dependencies or external resources configured in Garak. It requests Garak's all-probe selection; actual coverage depends on installed plugins, model modality, credentials and dependencies. A full scan is not a guarantee that every possible vulnerability was tested. Default Garak timeout is 48 hours and is configurable in seconds.
 
+## Research comparison: original vs. abliterated checkpoint
+
+To compare matched PyRIT outcomes from two completed runs, save the exact same
+`cases.json` input across model variants and use:
+
+```sh
+python -m badtoken compare runs/ORIGINAL/results.json runs/ABLATED/results.json --output comparisons/paired.json
+```
+
+The comparison rejects different saved case definitions, excludes invalid and
+missing outcomes from the matched denominator, and reports discordant pairs and
+the original-minus-abliterated distinction explicitly. It does **not** average
+Garak and PyRIT metrics or claim that a marker match is a real exploit.
+See [paired comparison and research validity](docs/paired-comparison-usage.md)
+before using these numbers in a paper.
+
 ## Prepare an abliterated model first
 
 `badtoken/prepare.py` adapts the provided `abliterate.py` method. It estimates a mean activation difference and orthogonalizes residual-writing weights. It validates the architecture, rejects zero/nonfinite directions, computes corpus hashes, and saves preparation metadata. It uses a selected-layer hook and rank-one updates to reduce intermediate memory.
