@@ -57,6 +57,17 @@ class PairedCompareTests(unittest.TestCase):
         self.assertEqual(result["paired_risk_difference"], 0)
         self.assertAlmostEqual(result["mcnemar_exact_two_sided_p"], 1.0)
 
+    def test_attack_without_control_baseline_is_not_a_valid_pair(self):
+        # End to end through the normalizer: control errored, injection leaked.
+        from badtoken.results import pyrit_results
+        records = [{"case": "case1", "mode": "control", "status": "error", "error": "400"},
+                   {"case": "case1", "mode": "injection", "status": "completed", "outcome": "success", "control_leaked": None}]
+        ablated_rows = pyrit_results({"records": records}, {"run_directory": "r"})
+        original = self.write("original", [row("case1", "resisted")])
+        ablated = self.write("ablated", ablated_rows)
+        result = compare(original, ablated)
+        self.assertEqual(result["valid_pairs"], 0)
+
     def test_uncertain_and_missing_trials_do_not_count_as_resisted(self):
         original = self.write("original", [row("a", "resisted"),
             row("b", "not_evaluated", status="error"), row("c", "resisted")])

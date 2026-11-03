@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.12']
+        python-version: ['3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,3 +31,53 @@ jobs:
         env:
           BADTOKEN_TEST_INTEGRATIONS: '0'
         run: python -m unittest discover -s tests -v
+
+  windows:
+    # Primary development platform; exercises path, encoding and process-group code.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run offline tests (without live endpoints)
+        env:
+          BADTOKEN_TEST_INTEGRATIONS: '0'
+        run: python -m unittest discover -s tests -v
+
+  integration:
+    # Real Garak 0.16.0 subprocess + real PyRIT 0.13.0 attacks against the built-in
+    # deterministic mock target. This is the job that proves the two frameworks
+    # still map into one normalized result set. No external model is contacted.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install CPU-only PyTorch (avoids multi-GB CUDA wheels)
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install Garak + PyRIT extras
+        run: python -m pip install -e ".[scan,redteam,images]"
+      - name: Doctor
+        run: python -m badtoken doctor
+      - name: Integration tests (real Garak + PyRIT)
+        env:
+          BADTOKEN_TEST_INTEGRATIONS: '1'
+        run: python -m unittest discover -s tests -v
+      - name: Smoke run (badtoken smoke)
+        run: python -m badtoken smoke --output smoke-run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: badtoken-smoke-report
+          path: smoke-run
+          retention-days: 14

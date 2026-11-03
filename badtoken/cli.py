@@ -75,12 +75,64 @@ def configure_logging(verbose):
 
 def run_summary(manifest):
     """Compact stdout summary; full evidence stays in the run directory."""
+    from .console import hints_for
     results = manifest.get("results", {})
+    errors = {s["name"]: s["error"] for s in manifest["stages"] if s.get("error")}
     return {"status": manifest["status"], "directory": manifest["directory"],
             "stages": {s["name"]: s["status"] for s in manifest["stages"]},
-            "errors": {s["name"]: s["error"] for s in manifest["stages"] if s.get("error")},
+            "errors": errors,
+            "hints": {name: hints for name, error in errors.items() if (hints := hints_for(error))},
             "verdicts": {name: info["verdicts"] for name, info in results.get("frameworks", {}).items()},
             "vulnerable": results.get("vulnerable"), "report": str(Path(manifest["directory"]) / "report.html")}
+
+
+def _result_rows(manifest):
+    path = (manifest.get("results") or {}).get("files", {}).get("results.json")
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8")).get("results", []) if path else []
+    except (OSError, ValueError):
+        return []
+
+
+def finish_run(manifest, code, open_report=False):
+    """Human summary on stderr (stdout stays JSON) and optionally open the report."""
+    from .console import run_summary_text
+    print("\n" + run_summary_text(manifest, code, _result_rows(manifest)), file=sys.stderr)
+    report = Path(manifest["directory"]) / "report.html"
+    if open_report and report.is_file():
+        import webbrowser
+        webbrowser.open(report.resolve().as_uri())
+    return code
+
+
+def check_summary_text(result):
+    """Readable pass/fail lines for `check`, with fix-it hints."""
+    from .console import hints_for
+    lines = ["=== BadToken check: " + ("READY" if result["ok"] else "NOT READY") + " ==="]
+    for name, entry in result["frameworks"].items():
+        ok = entry["version_ok"] and entry.get("import", {}).get("ok", True)
+        detail = f"{entry['installed'] or 'not installed'} (pinned {entry['pinned']})"
+        if entry.get("import", {}).get("ok") is False:
+            detail += f"; import failed: {entry['import']['error']}"
+        lines.append(f"[{'ok' if ok else '!!'}] {name:8} {detail}")
+    for role in ("target", "attacker"):
+        entry = result.get(role)
+        if not entry:
+            continue
+        if entry.get("error"):
+            lines.append(f"[!!] {role:8} {entry['model']} @ {entry.get('endpoint')}: {entry['error']}")
+        elif entry.get("note"):
+            lines.append(f"[--] {role:8} {entry['model']}: {entry['note']}")
+        elif entry.get("model_ok"):
+            reply = (entry.get("chat") or {}).get("reply_preview", "")
+            lines.append(f"[ok] {role:8} {entry['model']} @ {entry.get('endpoint')} replied {reply!r}")
+        else:
+            lines.append(f"[--] {role:8} {entry['model']} (network checks skipped)")
+    for problem in result["problems"]:
+        lines += [f"  hint: {hint}" for hint in hints_for(problem)]
+    if result["ok"]:
+        lines.append("Next: badtoken run <config>   (add --open to view the report when it finishes)")
+    return "\n".join(lines)
 
 
 def main(argv=None):
@@ -105,6 +157,7 @@ def main(argv=None):
     add_selection(run)
     run.add_argument("--dry-run", action="store_true", help="Validate config, dependencies and connectivity only (same as 'check')")
     run.add_argument("--fail-on-findings", action="store_true", help="Exit 3 when any test has a vulnerable verdict")
+    run.add_argument("--open", action="store_true", help="Open report.html in your browser when the run finishes")
     add_selection(commands.add_parser("plan", help="Show resolved configuration and stage order; no network"))
     check = commands.add_parser("check", help="Dry run: dependencies, imports, model discovery and one chat request")
     add_selection(check)
@@ -114,6 +167,7 @@ def main(argv=None):
     smoke.add_argument("--frameworks", type=frameworks_arg, default=list(FRAMEWORKS))
     smoke.add_argument("--probes", help="Garak probes for the smoke run")
     smoke.add_argument("--output", type=Path, default=Path("runs") / "smoke")
+    smoke.add_argument("--open", action="store_true", help="Open report.html in your browser when finished")
     mock = commands.add_parser("mock-target", help="Serve the deterministic mock OpenAI-compatible target")
     mock.add_argument("--port", type=int, default=8000)
     commands.add_parser("prepare").add_argument("config", type=Path)
@@ -177,14 +231,17 @@ def main(argv=None):
                 print(json.dumps(plan(config), indent=2))
             elif args.command == "check" or args.dry_run:
                 from .checks import run_checks
+                from .console import hints_for
                 result = run_checks(config, network=not getattr(args, "no_network", False),
                                     imports=not getattr(args, "no_imports", False))
+                result["hints"] = [hint for problem in result["problems"] for hint in hints_for(problem)]
                 print(json.dumps(result, indent=2))
+                print("\n" + check_summary_text(result), file=sys.stderr)
                 return 0 if result["ok"] else 1
             else:
                 manifest = run_pipeline(config)
                 print(json.dumps(run_summary(manifest), indent=2))
-                return exit_status(manifest, args.fail_on_findings)
+                return finish_run(manifest, exit_status(manifest, args.fail_on_findings), args.open)
         elif args.command == "compare":
             from .paired_compare import compare
             modes = ("injection", "adaptive") if args.include_adaptive else ("injection",)
@@ -201,7 +258,8 @@ def main(argv=None):
             manifest = run_smoke(args.output.resolve(), args.frameworks, args.probes or DEFAULT_PROBES)
             print(json.dumps(dict(run_summary(manifest), mock_requests=manifest["mock_requests"],
                                   note="Mock target: verifies integration wiring only, not real-model security."), indent=2))
-            return exit_status(manifest)
+            print("\nNote: mock target. This verifies Garak + PyRIT wiring only, not real-model security.", file=sys.stderr)
+            return finish_run(manifest, exit_status(manifest), args.open)
         elif args.command == "mock-target":
             from .mock_target import serve_forever
             serve_forever(args.port)

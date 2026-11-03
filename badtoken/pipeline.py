@@ -114,7 +114,8 @@ def plan(config):
 
 def garak_stage(c, target, directory):
     from .garak_adapter import scan
-    result = scan(target, c["garak"], directory / "garak")
+    options = dict(c["garak"], progress_interval=c["orchestration"].get("progress_interval", 30))
+    result = scan(target, options, directory / "garak")
     return ("partial" if result.get("parse_errors") else "completed"), result
 
 

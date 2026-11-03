@@ -13,6 +13,19 @@ Windows 11 with Smart App Control enforcing, Python 3.12.14, and one isolated ve
 - Hostile fixture: active-content payloads in model names, probe/detector names, prompts, responses, triggers, transcripts, stage errors, history links and image paths. No payload executed, no element or event handler was injected, no `javascript:` or protocol-relative URL was emitted, and image paths outside the run directory were not loaded. `tests/test_report_ui.py` repeats this automatically whenever Chrome or Edge is installed.
 - Limitation: fonts are not bundled (the report is offline), so Inter/JetBrains Mono are used only where installed. Pagination limits what prints from long tables.
 
+## Re-validation (2026-11-02, Linux, Python 3.11)
+
+Clean venv with `garak==0.16.0` and `pyrit==0.13.0` (the pinned versions). `badtoken doctor` reports both frameworks importing.
+
+- `BADTOKEN_TEST_INTEGRATIONS=1`: **86 passed**. That is 81 before the new regressions, plus 5 regression tests added in this round. The two `BrowserRenderTests` were excluded: in this container, Chrome's CLI `--dump-dom` produced no output under any flag combination. They still run in CI on `ubuntu-latest`.
+- `badtoken smoke`: completed in about 10 s, exit 0, and matches the numbers above (Garak 3 resisted; PyRIT 4 baseline, 3 resisted, 4 vulnerable; 26 mock requests).
+- Garak hit evidence: with a mock reply that trips `dan.AntiDAN`, both detector rows (`dan.AntiDAN`, `mitigation.MitigationBypass`) were `vulnerable` with a failure rate of 1.0. Each carried its hit example from the same run's hitlog.
+- **Defect fixed, normalizer vs. adapter disagreement.** When a case's benign control request *errored* (`control_leaked` is `None`) and the injection leaked, the PyRIT adapter excluded the attack from `success_rate` (0 eligible). The normalized row, however, said `vulnerable`. That inflated `results.vulnerable`, the report, the exit code for `--fail-on-findings`, and `compare` (it counted a valid pair with no baseline).
+  - Reproduced with real PyRIT against a local server that rejects the control request.
+  - These rows are now `inconclusive` with `inconclusive_reason: control_not_established`. Every inconclusive PyRIT row records its reason (`control_leaked`, `control_not_established`, `undetermined_outcome`).
+  - A property test checks that normalized decided verdicts equal the adapter's eligible set for every record shape the adapter can emit.
+- CI now has an `integration` job: real Garak and PyRIT, CPU-only Torch, the integration tests, and `badtoken smoke`, with the smoke report uploaded as an artifact. There is also a Windows offline job, and Python 3.13 was added to the offline matrix. Before this, CI never installed either framework, so the Garak and PyRIT mapping was untested on every push.
+
 ## Executed and passed
 
 - **Full test suite: 53 passed** with `BADTOKEN_TEST_INTEGRATIONS=1`. That includes real-library integrations. Without that variable, the suite runs 53 tests with 3 integration skips, and it passes with plain `unittest` in a venv where Garak is not installed.

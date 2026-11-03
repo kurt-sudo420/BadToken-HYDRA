@@ -28,7 +28,7 @@ class GarakAdapterTests(unittest.TestCase):
 
     def fake_garak(self, code=0, rows=None):
         """Stand in for the Garak child: optionally write a report, return an exit code."""
-        def run(command, log, timeout, env):
+        def run(command, log, timeout, env, **_progress):
             self.assertEqual(env["PYTHONUTF8"], "1")
             self.assertIn("OPENAICOMPATIBLE_API_KEY", env)
             Path(log).write_text("garak output\n", encoding="utf-8")

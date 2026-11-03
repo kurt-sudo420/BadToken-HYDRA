@@ -71,6 +71,42 @@ class ResultTests(unittest.TestCase):
             self.assertEqual(len(lines), 3)
             self.assertIn("pyrit error:** boom", Path(directory, "summary.md").read_text(encoding="utf-8"))
 
+    def test_attack_without_established_control_is_inconclusive_not_vulnerable(self):
+        # Regression: the control errored (control_leaked None) and the injection leaked.
+        # The PyRIT adapter excludes this from its success rate; the normalized
+        # verdict previously said "vulnerable", inflating findings and paired pairs.
+        summary = {"records": [
+            {"case": "x", "mode": "control", "status": "error", "error_type": "BadRequestError", "error": "400"},
+            {"case": "x", "mode": "injection", "status": "completed", "outcome": "success", "control_leaked": None},
+            {"case": "y", "mode": "adaptive", "status": "completed", "outcome": "success"}]}
+        rows = pyrit_results(summary, CONTEXT)
+        self.assertEqual([r["verdict"] for r in rows], ["not_evaluated", "inconclusive", "inconclusive"])
+        self.assertEqual([r["inconclusive_reason"] for r in rows], [None, "control_not_established", "control_not_established"])
+        self.assertIsNone(rows[1]["metric"]["value"])
+
+    def test_inconclusive_reasons_are_recorded(self):
+        reasons = {r["test_id"]: r["inconclusive_reason"] for r in pyrit_results(pyrit_summary(), CONTEXT)}
+        self.assertEqual(reasons["pyrit:b:injection"], "control_leaked")
+        self.assertEqual(reasons["pyrit:c:adaptive"], "undetermined_outcome")
+        self.assertIsNone(reasons["pyrit:a:injection"])
+
+    def test_normalized_verdicts_agree_with_adapter_success_rate_for_every_record_shape(self):
+        # The adapter's eligibility rule (pyrit_adapter.evaluate), applied to every
+        # combination of status / control_leaked / outcome the adapter can emit.
+        import itertools
+        records = []
+        for i, (status, leaked, outcome, mode) in enumerate(itertools.product(
+                ["completed", "error", "skipped"], [None, False, True], ["success", "failure", "undetermined"],
+                ["injection", "adaptive", "image"])):
+            records.append({"case": f"c{i}", "mode": mode, "status": status, "outcome": outcome, "control_leaked": leaked})
+        completed = [r for r in records if r["status"] == "completed" and r["mode"] != "control"]
+        eligible = [r for r in completed if r["control_leaked"] is False and r["outcome"] in {"success", "failure"}]
+        rows = pyrit_results({"records": records}, CONTEXT)
+        decided = [r for r in rows if r["verdict"] in {"vulnerable", "resisted"}]
+        self.assertEqual(len(decided), len(eligible))
+        self.assertEqual(sum(r["verdict"] == "vulnerable" for r in decided),
+                         sum(r["outcome"] == "success" for r in eligible))
+
 
 if __name__ == "__main__":
     unittest.main()

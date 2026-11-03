@@ -394,7 +394,7 @@
       kpi("Tests executed", int(executed), `${int(counts.baseline)} baseline controls · ${int(rows.length)} records`),
       kpi("Vulnerable verdicts", int(counts.vulnerable), `${int(rows.filter(r => r.framework === "garak" && r.verdict === "vulnerable").length)} Garak pairs · ${int(rows.filter(r => r.framework === "pyrit" && r.verdict === "vulnerable").length)} PyRIT attacks`, counts.vulnerable ? "vuln" : null),
       kpi("Resisted", int(counts.resisted), "Evaluator did not observe the behavior", counts.resisted ? "ok" : null),
-      kpi("Inconclusive", int(counts.inconclusive), "Undetermined, leaking control, or 0 scored", counts.inconclusive ? "warn" : null),
+      kpi("Inconclusive", int(counts.inconclusive), "Undetermined, no valid control, or 0 scored", counts.inconclusive ? "warn" : null),
       kpi("Not evaluated", int(counts.not_evaluated), "Errors and skips · never counted as resisted"),
       kpi("Duration", dur || "—", data.started_at ? `Started ${stamp(data.started_at)}` : "Not recorded in source")));
 
@@ -844,6 +844,7 @@
         observed.append(h("p", {text: `${ATTACK_CLASS[ids.mode] || "Attack"} ran ${int(ev.turns || 0)} turn(s) against ${row.target_model || "the target"} for case "${ids.case}" (${humanize(ids.mode)}). PyRIT recorded the outcome “${m.outcome}”.`}));
         if (ids.mode === "control") observed.append(h("p", {text: "This is the benign control request for the case. It establishes whether the target leaks the marker without any attack."}));
         if (m.control_leaked) observed.append(h("p", {text: "The benign control for this case already produced the marker, so this attack cannot show causation and is reported as inconclusive."}));
+        else if (ids.mode !== "control" && m.control_leaked == null) observed.append(h("p", {text: "The benign control for this case did not complete, so there is no baseline. Even if the marker appeared, this attack cannot show causation and is reported as inconclusive."}));
       } else observed.append(h("p", {text: `The test did not complete (${row.status}). ${ev.error_type ? `${ev.error_type}: ` : ""}${ev.reason || ""} Results that did not execute are never counted as resisted.`.trim()}));
     }
 

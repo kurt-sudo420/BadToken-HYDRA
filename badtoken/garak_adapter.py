@@ -1,9 +1,11 @@
 """Garak subprocess adapter; preserve native logs and normalize report evidence."""
+import logging
 import os
 import subprocess
 import sys
 from pathlib import Path
 from .config import api_key
+from .console import duration, last_line
 from .errors import StageError
 from .process import run_logged, tail
 from .reports import summarize_garak, write_json
@@ -68,8 +70,16 @@ def scan(target, options, directory):
     # Garak prints emoji; a redirected Windows console would otherwise use cp1252.
     env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     log = directory / "console.log"
+    logger = logging.getLogger("badtoken")
+
+    def progress(elapsed):
+        # Garak can run for hours with all output in console.log; surface a heartbeat.
+        logger.info("garak running %s (budget %s) | %s", duration(elapsed), duration(options["timeout"]),
+                    last_line(log) or "no output yet")
+
     try:
-        code = run_logged(command, log, options["timeout"], env)
+        code = run_logged(command, log, options["timeout"], env, progress=progress,
+                          interval=options.get("progress_interval", 30))
     except subprocess.TimeoutExpired as exc:
         raise StageError(f"Garak exceeded its {options['timeout']}s budget and was stopped; see {log}",
                          partial_summary(directory)) from exc

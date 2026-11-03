@@ -3,6 +3,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -28,17 +29,36 @@ def kill_tree(process):
     process.wait()
 
 
-def run_logged(command, log_path, timeout, env=None):
+def run_logged(command, log_path, timeout, env=None, progress=None, interval=30):
     """Run a command, stream stdout/stderr to a log file, and return its exit code.
 
     Raises subprocess.TimeoutExpired after killing the process tree. Interrupts
     also kill the tree before propagating so no orphaned scanner keeps running.
+    When ``progress`` is given it is called as ``progress(elapsed_seconds)``
+    every ``interval`` seconds while the child runs (0 disables it).
     """
+    started = time.monotonic()
     with Path(log_path).open("w", encoding="utf-8", errors="replace") as log:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env,
                                    stdin=subprocess.DEVNULL, **_group_options())
         try:
-            return process.wait(timeout=timeout)
+            if not progress or not interval or interval <= 0:
+                return process.wait(timeout=timeout)
+            deadline = None if timeout is None else started + timeout
+            while True:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    return process.wait(timeout=interval if remaining is None else min(interval, remaining))
+                except subprocess.TimeoutExpired:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    log.flush()
+                    try:
+                        progress(time.monotonic() - started)
+                    except Exception:
+                        pass  # progress output must never break a scan
         except BaseException:
             kill_tree(process)
             raise

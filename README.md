@@ -27,6 +27,23 @@ For noninteractive setup:
 python -m badtoken init --runtime ollama --model qwen2.5:1.5b --ack-authorized
 ```
 
+### What you'll see
+
+`check` prints a readable checklist on stderr, with a fix-it hint for each
+problem: server not running, model ID mismatch, missing key, missing framework,
+or blocked import. `run` shows progress while it works:
+
+```text
+badtoken: garak running 12m 40s (budget 48h 00m 00s) | probes.dan.AntiDAN: 60%|######    | 3/5
+badtoken: pyrit [3/11] direct_override / adaptive -> MARKER EMITTED, 2 turn(s), 4.1s
+```
+
+It finishes with a summary: per-framework verdicts, problems with hints, the
+top findings, the report path, and what to review next. stdout stays pure JSON
+(now with a `hints` field), so scripts and CI are unaffected. Add `--open` to
+open the report when the run ends. Set `orchestration.progress_interval` (in
+seconds, default 30, 0 = off) to change the Garak heartbeat.
+
 See [the full Windows/Linux quickstart](docs/quickstart.md) for virtual
 environments, API keys, other providers, common errors, and research safeguards.
 Use only endpoints you own or are explicitly authorized to evaluate.

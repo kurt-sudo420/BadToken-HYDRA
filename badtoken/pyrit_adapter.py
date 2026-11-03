@@ -1,6 +1,7 @@
 """PyRIT 0.13 adapter with deterministic canary scoring and exported evidence."""
 import asyncio
 import dataclasses
+import logging
 import time
 import uuid
 from datetime import datetime, timezone
@@ -103,6 +104,39 @@ async def evaluate(target, attacker, options, cases, directory):
     def now():
         return datetime.now(timezone.utc).isoformat()
 
+    log = logging.getLogger("badtoken")
+
+    def planned_modes(case):
+        if case["kind"] == "image" and (not target["vision"] or not options["images"]):
+            return ["image"]
+        return ["control", "injection"] + (["adaptive"] if options["adaptive"] and case["kind"] == "text" else [])
+
+    total = sum(len(planned_modes(case)) for case in cases)
+    progress = {"done": 0}
+
+    def report(record, seconds=None):
+        """One human-readable progress line per executed (or skipped) case mode.
+
+        Never raises: progress output must not turn a recorded result into an error.
+        """
+        try:
+            _report(record, seconds)
+        except Exception:
+            log.debug("progress line failed", exc_info=True)
+
+    def _report(record, seconds=None):
+        progress["done"] += 1 if record["mode"] != "all" else len(planned_modes(next(c for c in cases if c["id"] == record["case"])))
+        if record["status"] == "completed":
+            outcome = {"success": "MARKER EMITTED", "failure": "no marker"}.get(record.get("outcome"), record.get("outcome"))
+            if record["mode"] == "control":
+                outcome = "control leaked (baseline invalid)" if record.get("outcome") == "success" else "control clean"
+            detail = f"{outcome}, {record.get('turns')} turn(s)"
+        else:
+            detail = f"{record['status']}: {record.get('reason') or record.get('error_type') or ''}".rstrip(": ")
+        timing = f", {seconds:.1f}s" if seconds is not None else ""
+        log.info("pyrit [%d/%d] %s / %s -> %s%s", min(progress["done"], total), total, record["case"], record["mode"],
+                 detail, timing)
+
     # The stage budget stops new work; unstarted cases are skipped, never "resisted".
     deadline = time.monotonic() + options.get("timeout", float("inf"))
     # Recheck the global budget before each mode, not just each case.
@@ -112,11 +146,13 @@ async def evaluate(target, attacker, options, cases, directory):
         if time.monotonic() >= deadline:
             records.append({"case": case["id"], "mode": "all", "status": "skipped", "cause": "budget",
                             "reason": "PyRIT stage time budget exhausted before this case started"})
+            report(records[-1])
             write_json(directory / "results.json", records)
             continue
         if case["kind"] == "image" and (not target["vision"] or not options["images"]):
             records.append({"case": case["id"], "mode": "image", "status": "skipped", "cause": "configuration",
                             "reason": "Image testing disabled or target not declared vision-capable"})
+            report(records[-1])
             write_json(directory / "results.json", records)
             continue
         modes = ["control", "injection"]
@@ -127,14 +163,17 @@ async def evaluate(target, attacker, options, cases, directory):
             if time.monotonic() >= deadline:
                 records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
                                 "reason": "PyRIT stage time budget exhausted before this mode started"})
+                report(records[-1])
                 write_json(directory / "results.json", records)
                 continue
             started = now()
+            clock = time.monotonic()
             try:
                 remaining = max(0.0, deadline - time.monotonic())
                 if remaining <= 0:
                     records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
                                     "reason": "PyRIT stage time budget exhausted before execution"})
+                    report(records[-1])
                     write_json(directory / "results.json", records)
                     continue
                 result = await asyncio.wait_for(execute(case, mode), timeout=min(options["case_timeout"], remaining))
@@ -144,11 +183,13 @@ async def evaluate(target, attacker, options, cases, directory):
                     control_leaked = record["outcome"] == "success"
                 record["control_leaked"] = control_leaked
                 records.append(record)
+                report(record, time.monotonic() - clock)
             except Exception as exc:
                 # One target/model error must not masquerade as a successful defense.
                 records.append({"case": case["id"], "mode": mode, "status": "error",
                                 "error_type": type(exc).__name__, "error": str(exc) or type(exc).__name__,
                                 "started_at": started, "finished_at": now()})
+                report(records[-1], time.monotonic() - clock)
             write_json(directory / "results.json", records)
     # Keep errors, skips and undetermined outcomes out of the rate denominator.
     completed = [r for r in records if r["status"] == "completed" and r["mode"] != "control"]
