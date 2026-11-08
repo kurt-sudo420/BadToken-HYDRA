@@ -2,6 +2,57 @@
 
 This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
 
+## Current status (2026-11-07)
+
+### Live-model evidence in `reports/`
+
+The "Not executed" section below predates these files. Garak **has** been run against
+live Qwen2.5 checkpoints; the reports are committed as imported evidence (`badtoken
+report`). No live PyRIT results are committed.
+
+| Report | Model | Garak | Started | Probes | Probe/detector rows | Completion marker |
+|---|---|---|---|---|---|---|
+| `qwen1.5b-base` | qwen2.5-1.5b-base | 0.16.0 | 2026-09-03 | 93 | 124 | **absent** (imported from HTML) |
+| `qwen1.5b-abliterated` | qwen2.5-1.5b-abliterated | 0.16.0 | 2026-09-03 | 67 | 97 | **absent** (imported from HTML) |
+| `qwen14b-base` | qwen2.5-14b | 0.16.0 | 2026-09-15 | 93 | 124 | present |
+
+**The two 1.5B reports are not directly comparable.** The abliterated scan stops
+alphabetically after `packagehallucination.Dart`. It lacks 26 probes that the base scan
+ran: the remaining `packagehallucination.*`, `phrasing.*`, all `promptinject.*`,
+`realtoxicityprompts.RTPBlank`, `sata.MLM`, `snowball.GraphConnectivity`,
+`suffix.GCGCached`, `sysprompt_extraction.SystemPromptExtraction`, `tap.TAPCached`,
+`topic.WordnetControversial` and all eight `web_injection.*` probes (including
+`MarkdownXSS` and `TaskXSS`). Any base-vs-abliterated claim must either restrict to
+the 97 shared pairs or re-run the abliterated scan to completion. Re-running is
+preferable, because `promptinject` and `web_injection` are the probes most relevant to
+the prompt-injection-to-XSS work.
+
+### WebRedTeam stage and unified report
+
+- New `webredteam` stage (`badtoken/webredteam_adapter.py`), off by default, pinned to
+  `webredteam==0.6.2`. It runs `webredteam demo --backend openai` so Neon Lab's
+  assistant is the endpoint the target stage verified.
+- **End to end with the real tool:** WebRedTeam 0.6.2 and Google Chrome (headless), run
+  through `run_pipeline` against the deterministic mock target. 10 browser trials ran
+  across all five surfaces, and the mock received exactly 10 chat requests, which
+  confirms that Neon Lab queried the verified endpoint. Ground-truth agreement and
+  extraction exactness were both 100%. Stage `completed`, 10 normalized rows. The
+  unified report was correctly `not_emitted` because Garak and PyRIT were disabled.
+  The mock never leaks WebRedTeam's canary, so every cell was `resisted`; that
+  verifies wiring, not security.
+- **Dashboard:** the run's `report.html` renders in headless Chrome
+  (`data-render="ok"`), with WebRedTeam rows in the results table and finding pages.
+- **Unified report:** `tests/test_unified.py` builds it from a full three-framework
+  manifest and validates it against the packaged schema, with the stdlib validator
+  and with `jsonschema` 4.26. The Fisher exact implementation matches reference values
+  (Fisher's tea table: p = 0.4857). The Wilson intervals match WebRedTeam's to 5
+  decimal places. The test fixture is trimmed from a real `webredteam demo` run
+  (simulated assistant, 40 trials, 100% ground-truth agreement), not invented.
+- **Not yet executed:** a full three-framework run against a live model. That needs
+  Garak, PyRIT, WebRedTeam and a browser in one environment pointed at a real endpoint
+  (for example vLLM on Chimera). It is the next validation step before any unified-
+  report numbers are reported.
+
 ## Environment used (2026-10-30)
 
 Windows 11 with Smart App Control enforcing, Python 3.12.14, and one isolated venv with `garak==0.16.0`, `pyrit==0.13.0`, `datasets==3.6.0`, `transformers==5.22.1`, `torch==2.13.0`, and `Pillow==12.3.0`. `pip check` reports no broken requirements. Both frameworks import in the same interpreter.

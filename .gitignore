@@ -7,3 +7,5 @@ models/
 .pyrit/
 *.log
 build/
+# Build output; publish wheels and source zips as release assets, not commits.
+dist/
