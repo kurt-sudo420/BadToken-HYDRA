@@ -23,6 +23,7 @@ def smoke_config(endpoint, output, frameworks=("garak", "pyrit"), probes=DEFAULT
         "garak": {"enabled": "garak" in frameworks, "probes": probes, "generations": 1, "timeout": 1800},
         "pyrit": {"enabled": "pyrit" in frameworks, "adaptive": True, "images": images, "max_turns": 2,
                   "case_timeout": 120, "timeout": 900},
+        "webredteam": {"enabled": "webredteam" in frameworks, "trials": 1, "max_turns": 1, "timeout": 1800},
         "orchestration": {"discovery_retries": 3, "retry_delay": 0.5},
     })
 

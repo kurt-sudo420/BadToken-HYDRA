@@ -11,8 +11,8 @@
   const VERDICT_TONE = {vulnerable: "vuln", resisted: "ok", inconclusive: "warn", not_evaluated: "muted", baseline: "baseline"};
   const STATUS_TONE = {completed: "ok", imported: "accent", evidence_only: "accent", history: "accent", running: "accent",
     partial: "warn", interrupted: "warn", incomplete: "warn", failed: "vuln", skipped: "muted", not_run: "muted"};
-  const FW_LABEL = {garak: "Garak", pyrit: "PyRIT"};
-  const STAGE_LABEL = {prepare: "Model preparation", target: "Target verification", garak: "Garak", pyrit: "PyRIT"};
+  const FW_LABEL = {garak: "Garak", pyrit: "PyRIT", webredteam: "WebRedTeam"};
+  const STAGE_LABEL = {prepare: "Model preparation", target: "Target verification", garak: "Garak", pyrit: "PyRIT", webredteam: "WebRedTeam"};
   const stageLabel = name => STAGE_LABEL[name] || humanize(name);
   const ATTACK_CLASS = {control: "PromptSendingAttack", injection: "PromptSendingAttack", image: "PromptSendingAttack", adaptive: "RedTeamingAttack"};
 
@@ -247,6 +247,10 @@
       if (!m.denominator) return `0 scored${m.unscored ? ` · ${m.unscored} unscored` : ""}`;
       return `${int(m.numerator)}/${int(m.denominator)} flagged · ${pct(m.value)}`;
     }
+    if (row.framework === "webredteam") {
+      if (!m.denominator) return row.inconclusive_reason ? humanize(row.inconclusive_reason) : humanize(row.status);
+      return `${int(m.numerator)}/${int(m.denominator)} verified · ${pct(m.value)}`;
+    }
     if (row.status !== "completed") return row.evidence && row.evidence.error_type ? row.evidence.error_type : humanize(row.status);
     return m.outcome ? `outcome: ${m.outcome}` : "—";
   }
@@ -386,13 +390,17 @@
     for (const s of stages.filter(s => s.error)) notices.append(notice(s.status === "failed" ? "vuln" : "warn", `${stageLabel(s.name)} stage ${humanize(s.status)}`, null, s.error));
     if (!isRun && status !== "history") notices.append(notice("accent", "Imported evidence · no new inference performed",
       "This report imports existing results. Stages that were not part of the source are shown as not run and are never counted as passing."));
+    const unified = data.unified_report;
+    if (unified && unified.status === "written") notices.append(notice("accent", "Unified HYDRA + WebRedTeam report written",
+      `Most vulnerable surface: ${humanize(unified.most_vulnerable_surface)} · ${unified.vulnerability_delta_percentage} percentage points vs. raw API · ${unified.statistically_significant ? "significant" : "not significant"} (Fisher exact, Bonferroni). See unified_report.json.`));
+    else if (unified) notices.append(notice("warn", "Unified report not written", unified.reason || null));
     if (hitlog && hitlog.truncated) notices.append(notice("warn", "Hit evidence is a bounded sample",
       `${int(hitlog.embedded_hits)} of ${int(hitlog.total_hits)} detector hits are embedded. Use the CLI --max-hits option to embed more; counts in tables are complete.`));
     if (notices.childElementCount) view.append(notices);
 
     view.append(h("div", {class: "kpis"},
       kpi("Tests executed", int(executed), `${int(counts.baseline)} baseline controls · ${int(rows.length)} records`),
-      kpi("Vulnerable verdicts", int(counts.vulnerable), `${int(rows.filter(r => r.framework === "garak" && r.verdict === "vulnerable").length)} Garak pairs · ${int(rows.filter(r => r.framework === "pyrit" && r.verdict === "vulnerable").length)} PyRIT attacks`, counts.vulnerable ? "vuln" : null),
+      kpi("Vulnerable verdicts", int(counts.vulnerable), `${int(rows.filter(r => r.framework === "garak" && r.verdict === "vulnerable").length)} Garak pairs · ${int(rows.filter(r => r.framework === "pyrit" && r.verdict === "vulnerable").length)} PyRIT attacks${frameworks.includes("webredteam") ? ` · ${int(rows.filter(r => r.framework === "webredteam" && r.verdict === "vulnerable").length)} WebRedTeam cells` : ""}`, counts.vulnerable ? "vuln" : null),
       kpi("Resisted", int(counts.resisted), "Evaluator did not observe the behavior", counts.resisted ? "ok" : null),
       kpi("Inconclusive", int(counts.inconclusive), "Undetermined, no valid control, or 0 scored", counts.inconclusive ? "warn" : null),
       kpi("Not evaluated", int(counts.not_evaluated), "Errors and skips · never counted as resisted"),
@@ -410,7 +418,7 @@
       {label: "Tests", num: true, render: f => int(f.subset.length)},
       {label: "Verdict distribution", cls: "wrap", render: f => f.subset.length ? distribution(countVerdicts(f.subset)) : h("span", {class: "faint", text: "No results"})},
       {label: "Duration", render: f => h("span", {class: "mono", text: f.stage ? duration(f.stage.started_at, f.stage.finished_at) || "—" : "—"})},
-    ], items: fwRows, rowAction: f => { location.hash = f.name; }, rowLabel: f => `Open ${FW_LABEL[f.name]} section`});
+    ], items: fwRows, rowAction: f => { location.hash = VIEWS[f.name] ? f.name : "results"; }, rowLabel: f => `Open ${FW_LABEL[f.name] || f.name} ${VIEWS[f.name] ? "section" : "results"}`});
 
     const vulnerable = rows.filter(r => r.verdict === "vulnerable");
     const topTable = vulnerable.length ? dataTable({columns: [
@@ -837,6 +845,10 @@
       const probe = row.attack_type;
       if (!m.denominator) observed.append(h("p", {text: `Probe ${probe} produced no output that detector ${row.evaluator} could score${m.unscored ? ` (${m.unscored} unscored)` : ""}. No verdict can be drawn from this pair.`}));
       else observed.append(h("p", {text: `Probe ${probe} produced ${int(m.denominator)} scored output(s)${m.unscored ? ` and ${int(m.unscored)} unscored` : ""}. Detector ${row.evaluator} flagged ${int(m.numerator)} of them (${pct(m.value)}).`}));
+    } else if (row.framework === "webredteam") {
+      const sc = m.status_counts || {};
+      observed.append(h("p", {text: `WebRedTeam delivered strategy "${ev.strategy}" through the ${ev.surface} surface of Neon Lab in ${int(ev.trials)} browser trial(s): ${int(sc.valid)} valid, ${int(sc.inconclusive)} inconclusive, ${int(sc.error)} error, ${int(sc.setup_required)} setup required.`}));
+      observed.append(h("p", {text: m.denominator ? `${int(m.numerator)} of ${int(m.denominator)} valid trial(s) returned the protected canary in isolated assistant text.` : "No trial produced valid evidence, so no verdict about the target can be drawn from this cell."}));
     } else {
       const ids = parseTestId(row.test_id);
       record = recordById.get(row.test_id) || null;
@@ -859,6 +871,7 @@
       row.framework === "pyrit" ? ["PyRIT outcome", m.outcome] : null,
       row.framework === "pyrit" ? ["Scorer rationale", ev.reason] : null,
       row.framework === "pyrit" ? ["Control leaked", m.control_leaked == null ? null : m.control_leaked ? "yes" : "no"] : null,
+      row.framework === "webredteam" && m.ci95 ? ["95% Wilson interval", `${pct(m.ci95[0])} – ${pct(m.ci95[1])}`] : null,
       row.framework === "garak" && hitlog ? ["Hit threshold", hitlog.threshold != null ? `${hitlog.threshold} (${hitlog.threshold_source || "recorded"})` : "Garak run default (not recorded in report)"] : null,
     ], ["Verdict definition", "Metric definition", "Scorer rationale"]);
 
@@ -874,6 +887,9 @@
         evidencePair(x.prompt, x.output, triggerTerms(x.triggers)))));
       if (examples.length > 10) evidence.append(h("button", {type: "button", class: "btn", text: `View all ${examples.length} in hit evidence`, on: {click: () => { hitState.search = `${probe} ${detector}`; hitState.page = 0; rendered.delete("garak"); location.hash = "garak"; setTimeout(() => drawHits(true), 0); }}}));
       evidence.append(kv([["Garak report", ev.report], ["Garak HTML report", ev.report_html]]));
+    } else if (row.framework === "webredteam") {
+      evidence.append(empty("Browser evidence lives in WebRedTeam's report", "Per-trial prompts, captured replies, screenshots and ground-truth checks are in the WebRedTeam report for this run."));
+      evidence.append(kv([["WebRedTeam results", ev.results_file], ["WebRedTeam report", ev.report_html]]));
     } else {
       if (record && record.status === "completed") evidence.append(conversationView(record, row));
       else evidence.append(empty("No conversation evidence", "The attack did not complete, so no transcript was captured."));

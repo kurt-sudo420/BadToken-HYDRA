@@ -200,8 +200,10 @@ main { min-width: 0; padding: 20px 24px 48px; outline: none; }
 .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 2px; font: 500 10.5px/1 var(--font-mono); color: var(--muted); letter-spacing: .03em; white-space: nowrap; }
 .tag[data-fw="garak"] { color: #9fb6cc; }
 .tag[data-fw="pyrit"] { color: #b5a6d6; }
+.tag[data-fw="webredteam"] { color: #8fc7b3; }
 :root[data-theme="light"] .tag[data-fw="garak"] { color: #35597a; }
 :root[data-theme="light"] .tag[data-fw="pyrit"] { color: #5b4790; }
+:root[data-theme="light"] .tag[data-fw="webredteam"] { color: #2f6b56; }
 
 /* Notices */
 .notice { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--border-strong); border-left-width: 3px; border-radius: var(--radius); background: var(--surface); }

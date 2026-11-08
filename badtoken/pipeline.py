@@ -33,7 +33,7 @@ log = logging.getLogger("badtoken")
 def versions():
     """Record integration versions without importing their optional dependencies."""
     result = {}
-    for name in ("badtoken", "garak", "pyrit", "openai", "datasets", "torch", "transformers", "Pillow"):
+    for name in ("badtoken", "garak", "pyrit", "webredteam", "openai", "datasets", "torch", "transformers", "Pillow"):
         try:
             result[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -104,7 +104,11 @@ def plan(config):
                           "start local server" if config["target"]["runtime"] == "transformers" else "verify endpoint model",
                           "Garak --spec " + selection_spec(config["garak"]) if config["garak"]["enabled"] else "Garak disabled",
                           "PyRIT instruction and image tests" if config["pyrit"]["enabled"] else "PyRIT disabled",
-                          "normalize results and render consolidated report"],
+                          ("WebRedTeam Neon Lab across " + ", ".join(config["webredteam"]["surfaces"]))
+                          if config["webredteam"]["enabled"] else "WebRedTeam disabled",
+                          "normalize results and render consolidated report",
+                          "write unified HYDRA + WebRedTeam report" if config["webredteam"]["enabled"]
+                          else "unified report skipped (WebRedTeam disabled)"],
             "frameworks": enabled_frameworks(config),
             "failure_policy": "stop at first framework failure" if config["orchestration"]["fail_fast"]
                               else "isolate framework failures; continue with remaining frameworks",
@@ -132,8 +136,15 @@ def pyrit_stage(c, target, directory):
     return ("partial" if result["errors"] or result.get("budget_exhausted") else "completed"), result
 
 
+def webredteam_stage(c, target, directory):
+    from .webredteam_adapter import run, stage_status
+    options = dict(c["webredteam"], progress_interval=c["orchestration"].get("progress_interval", 30))
+    result = run(target, options, directory / "webredteam")
+    return stage_status(result), result
+
+
 # Registry of evaluation frameworks; new HYDRA modules register here.
-STAGES = {"garak": garak_stage, "pyrit": pyrit_stage}
+STAGES = {"garak": garak_stage, "pyrit": pyrit_stage, "webredteam": webredteam_stage}
 
 
 def now():
@@ -264,6 +275,9 @@ def run_pipeline(config):
             write_results(directory, manifest["results"])
             manifest["results"].pop("results")  # full rows live in results.json(l); keep the manifest small
             manifest["results"]["files"] = {k: str(directory / k) for k in ("results.json", "results.jsonl", "summary.md")}
+            if "webredteam" in frameworks:
+                from .unified import write_unified
+                manifest["unified_report"] = write_unified(manifest, directory / "unified_report.json")
             save()
             log.info("run %s finished: %s (%s)", run_id, manifest["status"], directory)
         finally:

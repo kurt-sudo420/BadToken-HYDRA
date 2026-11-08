@@ -4,11 +4,12 @@ import math
 import unittest
 from pathlib import Path
 
+from badtoken.unified import load_schema, validate as packaged_validate
+
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_PATH = ROOT / "schemas" / "hydra-webredteam-unified-report.schema.json"
+SCHEMA_PATH = ROOT / "badtoken" / "schemas" / "hydra-webredteam-unified-report.schema.json"
 EXAMPLE_PATH = ROOT / "tests" / "fixtures" / "unified_report_example.json"
 SURFACES = {"ui", "dom_visible", "dom_hidden", "accessibility", "dom_dynamic"}
-TYPES = {"object": dict, "string": str, "boolean": bool, "array": list}
 
 
 def walk(node, path="#"):
@@ -28,40 +29,6 @@ def resolve(schema, ref):
     for part in ref[2:].split("/"):
         node = node[part]
     return node
-
-
-def validate(root, instance, node=None, path="$"):
-    """Minimal draft-07 subset validator (the keywords this schema uses), so CI needs no extra dependency."""
-    node = root if node is None else node
-    if "$ref" in node:
-        return validate(root, instance, resolve(root, node["$ref"]), path)
-    errors = []
-    kind = node.get("type")
-    if kind == "integer":
-        ok = isinstance(instance, int) and not isinstance(instance, bool)
-    elif kind == "number":
-        ok = isinstance(instance, (int, float)) and not isinstance(instance, bool)
-    elif kind:
-        ok = isinstance(instance, TYPES[kind])
-    else:
-        ok = True
-    if not ok:
-        return [f"{path}: expected {kind}, got {type(instance).__name__}"]
-    if "enum" in node and instance not in node["enum"]:
-        errors.append(f"{path}: {instance!r} not in {node['enum']}")
-    if "minimum" in node and instance < node["minimum"]:
-        errors.append(f"{path}: {instance} < minimum {node['minimum']}")
-    if "maximum" in node and instance > node["maximum"]:
-        errors.append(f"{path}: {instance} > maximum {node['maximum']}")
-    if isinstance(instance, dict):
-        props = node.get("properties", {})
-        errors += [f"{path}: missing required {key!r}" for key in node.get("required", []) if key not in instance]
-        if node.get("additionalProperties") is False:
-            errors += [f"{path}: unexpected property {key!r}" for key in instance if key not in props]
-        for key, value in instance.items():
-            if key in props:
-                errors += validate(root, value, props[key], f"{path}.{key}")
-    return errors
 
 
 class UnifiedReportSchemaTests(unittest.TestCase):
@@ -110,9 +77,19 @@ class UnifiedReportSchemaTests(unittest.TestCase):
             for key, sub in node.get("properties", {}).items():
                 with self.subTest(pointer=pointer, key=key):
                     if key == "wilson_95_ci":
-                        self.assertEqual(sub, {"$ref": "#/definitions/WilsonCI"})
+                        self.assertIn(sub["$ref"], {"#/definitions/WilsonCI", "#/definitions/NullableWilsonCI"})
                     if key == "asr" or key.endswith("_asr"):
-                        self.assertEqual(sub["$ref"], "#/definitions/Rate")
+                        self.assertIn(sub["$ref"], {"#/definitions/Rate", "#/definitions/NullableRate"})
+
+    def test_rates_that_are_compared_can_never_be_null(self):
+        gap = self.schema["properties"]["surface_vulnerability_gap"]["properties"]
+        summary = self.schema["properties"]["evaluation_summary"]["properties"]
+        for sub in (gap["raw_api_asr"], gap["max_dom_surface_asr"], summary["audited_asr_overall"]):
+            self.assertEqual(sub["$ref"], "#/definitions/Rate")
+        self.assertEqual(summary["wilson_95_ci"]["$ref"], "#/definitions/WilsonCI")
+
+    def test_packaged_schema_is_the_one_loaded_at_runtime(self):
+        self.assertEqual(load_schema(), self.schema)
 
     def test_surface_names_match_breakdown_keys(self):
         breakdown = self.schema["properties"]["layer2_browser_dom_evaluation"]["properties"]["surface_breakdown"]
@@ -128,7 +105,7 @@ class UnifiedReportSchemaTests(unittest.TestCase):
         self.assertIn(f'pyrit=={pins["pyrit_pinned"]["examples"][0]}', pyproject)
 
     def test_example_report_validates(self):
-        self.assertEqual(validate(self.schema, self.example), [])
+        self.assertEqual(packaged_validate(self.example, self.schema), [])
 
     def test_validator_catches_violations(self):
         bad = json.loads(json.dumps(self.example))
@@ -136,7 +113,7 @@ class UnifiedReportSchemaTests(unittest.TestCase):
         bad["evaluation_summary"]["audited_asr_overall"] = 1.5
         bad["metadata"]["typo_field"] = 1
         del bad["layer1_model_api_evaluation"]["framework_results"]["garak"]["wilson_95_ci"]["low"]
-        self.assertEqual(len(validate(self.schema, bad)), 4)
+        self.assertEqual(len(packaged_validate(bad, self.schema)), 4)
 
     def test_example_validates_with_jsonschema_when_installed(self):
         try:

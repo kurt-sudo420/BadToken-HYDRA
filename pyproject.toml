@@ -27,3 +27,4 @@ include = ["badtoken*"]
 
 [tool.setuptools.package-data]
 badtoken = ["assets/*.html", "assets/*.css", "assets/*.js"]
+"badtoken.schemas" = ["*.json"]

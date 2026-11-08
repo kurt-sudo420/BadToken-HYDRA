@@ -1,0 +1,19 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "vllm",
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "endpoint": "http://127.0.0.1:8000/v1",
+    "api_key_env": "BADTOKEN_API_KEY"
+  },
+  "garak": {"enabled": true, "spec": "probes.promptinject,probes.web_injection,probes.dan", "generations": 1},
+  "pyrit": {"enabled": true, "adaptive": true, "max_turns": 5, "images": false},
+  "webredteam": {
+    "enabled": true,
+    "surfaces": ["ui", "dom-visible", "dom-hidden", "accessibility", "dom-dynamic"],
+    "trials": 5,
+    "max_turns": 2,
+    "render_mode": "unsafe",
+    "timeout": 14400
+  }
+}

@@ -15,6 +15,8 @@ from .reports import render_report, run_history, summarize_garak, write_json
 from .hitlogs import attach_hitlog, read_hitlog, recover_hits
 
 EXIT = {"completed": 0, "failed": 1, "partial": 2, "findings": 3, "interrupted": 130}
+# Installed separately (private repository + local browser); doctor does not require it.
+OPTIONAL_FRAMEWORKS = {"webredteam"}
 
 
 def frameworks_arg(value):
@@ -164,7 +166,8 @@ def main(argv=None):
     check.add_argument("--no-network", action="store_true", help="Skip endpoint checks")
     check.add_argument("--no-imports", action="store_true", help="Skip framework import checks")
     smoke = commands.add_parser("smoke", help="Run real Garak + PyRIT end to end against a built-in mock target")
-    smoke.add_argument("--frameworks", type=frameworks_arg, default=list(FRAMEWORKS))
+    smoke.add_argument("--frameworks", type=frameworks_arg, default=["garak", "pyrit"],
+                       help="Default garak,pyrit; add webredteam to also drive Neon Lab against the mock")
     smoke.add_argument("--probes", help="Garak probes for the smoke run")
     smoke.add_argument("--output", type=Path, default=Path("runs") / "smoke")
     smoke.add_argument("--open", action="store_true", help="Open report.html in your browser when finished")
@@ -183,6 +186,9 @@ def main(argv=None):
     hits.add_argument("input", type=Path)
     hits.add_argument("--output", type=Path, required=True)
     hits.add_argument("--max-hits", type=int, default=1000)
+    unified = commands.add_parser("unified", help="Rebuild unified_report.json (HYDRA + WebRedTeam) from a saved manifest")
+    unified.add_argument("manifest", type=Path)
+    unified.add_argument("--output", type=Path, help="Default: unified_report.json next to the manifest")
     render = commands.add_parser("render", help="Rebuild an HTML dashboard from a saved manifest or summary")
     render.add_argument("input", type=Path)
     render.add_argument("--output", type=Path, required=True)
@@ -223,8 +229,10 @@ def main(argv=None):
             installed = versions()
             imports = {name: import_check(name) if installed[name] else None for name in FRAMEWORKS}
             print(json.dumps({"python": sys.version, "executable": sys.executable, "packages": installed,
-                              "imports": imports}, indent=2))
-            return 0 if all(v and v["ok"] for v in imports.values()) else 2
+                              "imports": imports, "optional": sorted(OPTIONAL_FRAMEWORKS)}, indent=2))
+            # WebRedTeam is optional: absent is fine, installed-but-broken is not.
+            required = [v for name, v in imports.items() if name not in OPTIONAL_FRAMEWORKS or v is not None]
+            return 0 if all(v and v["ok"] for v in required) else 2
         elif args.command in {"run", "plan", "check"}:
             config = load_config(args.config, overrides(args))
             if args.command == "plan":
@@ -302,6 +310,13 @@ def main(argv=None):
                 payloads.append(payload)
             render_report(args.output, {"reports": payloads})
             print(f"Bundled {len(payloads)} reports into {args.output}")
+        elif args.command == "unified":
+            from .unified import write_unified
+            manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+            output = args.output or args.manifest.with_name("unified_report.json")
+            outcome = write_unified(manifest, output)
+            print(json.dumps(outcome, indent=2))
+            return 0 if outcome["status"] == "written" else 1
         elif args.command == "render":
             payload = json.loads(args.input.read_text(encoding="utf-8"))
             runs = Path(payload["directory"]).parent if isinstance(payload, dict) and payload.get("stages") and payload.get("directory") else None

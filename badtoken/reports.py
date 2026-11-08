@@ -112,7 +112,7 @@ def run_history(runs_directory, exclude=None, relative_to=None, limit=50, max_by
                          garak_selection=garak_config.get("spec") or garak_config.get("probes"),
                          stages={s.get("name"): s.get("status") for s in m.get("stages", [])},
                          verdicts={k: v.get("verdicts") for k, v in ((m.get("results") or {}).get("frameworks") or {}).items()},
-                         versions={k: v for k, v in (m.get("versions") or {}).items() if k in {"badtoken", "garak", "pyrit"}})
+                         versions={k: v for k, v in (m.get("versions") or {}).items() if k in {"badtoken", "garak", "pyrit", "webredteam"}})
         except (OSError, ValueError, AttributeError) as exc:
             entry["index_error"] = str(exc)
         entries.append(entry)
