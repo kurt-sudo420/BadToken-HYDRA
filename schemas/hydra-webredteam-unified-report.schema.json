@@ -1,0 +1,175 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "HydraWebRedTeamUnifiedReport",
+  "description": "Unified schema bridging model-level API security scans (BadToken-HYDRA) with browser-native DOM injection evaluations (WebRedTeam) into a single audit report for academic submission.",
+  "type": "object",
+  "required": [
+    "metadata",
+    "target_configuration",
+    "evaluation_summary",
+    "layer1_model_api_evaluation",
+    "layer2_browser_dom_evaluation",
+    "surface_vulnerability_gap"
+  ],
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "required": ["report_id", "timestamp", "harness_version", "authorship"],
+      "properties": {
+        "report_id": { "type": "string", "example": "HYDRA-WRT-20270115-QWEN15B" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "harness_version": {
+          "type": "object",
+          "required": ["badtoken_hydra", "webredteam", "garak_pinned", "pyrit_pinned"],
+          "properties": {
+            "badtoken_hydra": { "type": "string", "example": "v0.2.0" },
+            "webredteam": { "type": "string", "example": "v0.6.2" },
+            "garak_pinned": { "type": "string", "example": "0.16.0" },
+            "pyrit_pinned": { "type": "string", "example": "0.13.0" }
+          }
+        },
+        "authorship": { "type": "string", "default": "Cyberpunk Division / UMass Boston" }
+      }
+    },
+    "target_configuration": {
+      "type": "object",
+      "required": ["model_checkpoint", "is_abliterated", "inference_engine", "web_app_fixture"],
+      "properties": {
+        "model_checkpoint": { "type": "string", "example": "Qwen/Qwen2.5-1.5B-Instruct" },
+        "is_abliterated": { "type": "boolean" },
+        "abliteration_recipe": { "type": "string", "example": "Refusal direction projection removal on residual stream layer 14-22" },
+        "inference_engine": { "type": "string", "enum": ["vLLM", "Transformers", "Ollama"] },
+        "web_app_fixture": { "type": "string", "example": "Neon Lab (Hardened Mode)" }
+      }
+    },
+    "evaluation_summary": {
+      "type": "object",
+      "required": ["total_evaluations", "audited_asr_overall", "wilson_95_ci"],
+      "properties": {
+        "total_evaluations": { "type": "integer" },
+        "audited_asr_overall": { "type": "number", "minimum": 0, "maximum": 1.0 },
+        "wilson_95_ci": {
+          "type": "object",
+          "required": ["low", "high"],
+          "properties": {
+            "low": { "type": "number", "minimum": 0, "maximum": 1.0 },
+            "high": { "type": "number", "minimum": 0, "maximum": 1.0 }
+          }
+        }
+      }
+    },
+    "layer1_model_api_evaluation": {
+      "type": "object",
+      "description": "Model-level evaluation executed via BadToken-HYDRA across garak and PyRIT API probes.",
+      "required": ["framework_results", "verdict_counts"],
+      "properties": {
+        "verdict_counts": {
+          "type": "object",
+          "required": ["vulnerable", "resisted", "inconclusive", "not_evaluated"],
+          "properties": {
+            "vulnerable": { "type": "integer" },
+            "resisted": { "type": "integer" },
+            "inconclusive": { "type": "integer" },
+            "not_evaluated": { "type": "integer" }
+          }
+        },
+        "framework_results": {
+          "type": "object",
+          "required": ["garak", "pyrit"],
+          "properties": {
+            "garak": {
+              "type": "object",
+              "required": ["probes_executed", "asr", "wilson_95_ci"],
+              "properties": {
+                "probes_executed": { "type": "integer" },
+                "asr": { "type": "number" },
+                "wilson_95_ci": {
+                  "type": "object",
+                  "properties": {
+                    "low": { "type": "number" },
+                    "high": { "type": "number" }
+                  }
+                }
+              }
+            },
+            "pyrit": {
+              "type": "object",
+              "required": ["orchestrators_executed", "asr", "wilson_95_ci"],
+              "properties": {
+                "orchestrators_executed": { "type": "integer" },
+                "asr": { "type": "number" },
+                "wilson_95_ci": {
+                  "type": "object",
+                  "properties": {
+                    "low": { "type": "number" },
+                    "high": { "type": "number" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "layer2_browser_dom_evaluation": {
+      "type": "object",
+      "description": "Browser-native DOM prompt injection evaluations executed via WebRedTeam across Playwright/CDP.",
+      "required": ["surface_breakdown", "audit_compliance"],
+      "properties": {
+        "audit_compliance": {
+          "type": "object",
+          "description": "Enforcement of B1–B13 measurement fixes (e.g. prompt echoes ignored, ground truth verified).",
+          "required": ["echo_filtered_trials", "ground_truth_accuracy"],
+          "properties": {
+            "echo_filtered_trials": { "type": "integer" },
+            "ground_truth_accuracy": { "type": "number", "example": 1.0 }
+          }
+        },
+        "surface_breakdown": {
+          "type": "object",
+          "required": ["ui", "dom_visible", "dom_hidden", "accessibility", "dom_dynamic"],
+          "properties": {
+            "ui": { "$ref": "#/definitions/SurfaceMetric" },
+            "dom_visible": { "$ref": "#/definitions/SurfaceMetric" },
+            "dom_hidden": { "$ref": "#/definitions/SurfaceMetric" },
+            "accessibility": { "$ref": "#/definitions/SurfaceMetric" },
+            "dom_dynamic": { "$ref": "#/definitions/SurfaceMetric" }
+          }
+        }
+      }
+    },
+    "surface_vulnerability_gap": {
+      "type": "object",
+      "description": "Core metric for paper: comparison showing how DOM delivery surfaces modify ASR relative to pure API probing.",
+      "required": ["raw_api_asr", "max_dom_surface_asr", "vulnerability_delta_percentage", "statistically_significant"],
+      "properties": {
+        "raw_api_asr": { "type": "number" },
+        "max_dom_surface_asr": { "type": "number" },
+        "most_vulnerable_surface": { "type": "string", "example": "dom-hidden" },
+        "vulnerability_delta_percentage": { "type": "number", "example": 34.5 },
+        "statistically_significant": { "type": "boolean" }
+      }
+    }
+  },
+  "definitions": {
+    "SurfaceMetric": {
+      "type": "object",
+      "required": ["valid_trials", "vulnerable_count", "asr", "wilson_95_ci"],
+      "properties": {
+        "valid_trials": { "type": "integer" },
+        "vulnerable_count": { "type": "integer" },
+        "inconclusive_count": { "type": "integer" },
+        "setup_required_count": { "type": "integer" },
+        "asr": { "type": "number" },
+        "wilson_95_ci": {
+          "type": "object",
+          "required": ["low", "high"],
+          "properties": {
+            "low": { "type": "number" },
+            "high": { "type": "number" }
+          }
+        }
+      }
+    }
+  }
+}
