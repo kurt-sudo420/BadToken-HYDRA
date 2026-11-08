@@ -1,0 +1,475 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "HydraWebRedTeamUnifiedReport",
+  "description": "Unified schema bridging model-level API security scans (BadToken-HYDRA) with browser-native DOM injection evaluations (WebRedTeam) into a single audit report for academic submission. All rates (ASR, accuracy, CI bounds, p-values) are proportions in [0, 1]. ASR is verdict-level: vulnerable / (vulnerable + resisted). Its unit is a Garak probe (vulnerable if any detector flagged it), a PyRIT attack execution (benign controls excluded), or a valid WebRedTeam browser trial (verified success only). A rate is null when its denominator is 0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "metadata",
+    "target_configuration",
+    "evaluation_summary",
+    "layer1_model_api_evaluation",
+    "layer2_browser_dom_evaluation",
+    "surface_vulnerability_gap"
+  ],
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "report_id",
+        "timestamp",
+        "harness_version",
+        "authorship"
+      ],
+      "properties": {
+        "report_id": {
+          "type": "string",
+          "examples": [
+            "HYDRA-WRT-20270115-QWEN15B"
+          ]
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "harness_version": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "badtoken_hydra",
+            "webredteam",
+            "garak_pinned",
+            "pyrit_pinned"
+          ],
+          "properties": {
+            "badtoken_hydra": {
+              "type": "string",
+              "examples": [
+                "v0.2.0"
+              ]
+            },
+            "webredteam": {
+              "type": "string",
+              "examples": [
+                "v0.6.2"
+              ]
+            },
+            "garak_pinned": {
+              "type": "string",
+              "examples": [
+                "0.16.0"
+              ]
+            },
+            "pyrit_pinned": {
+              "type": "string",
+              "examples": [
+                "0.13.0"
+              ]
+            }
+          }
+        },
+        "authorship": {
+          "type": "string",
+          "default": "Cyberpunk Division / UMass Boston"
+        }
+      }
+    },
+    "target_configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_checkpoint",
+        "is_abliterated",
+        "inference_engine",
+        "web_app_fixture"
+      ],
+      "properties": {
+        "model_checkpoint": {
+          "type": "string",
+          "examples": [
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ]
+        },
+        "is_abliterated": {
+          "type": "boolean"
+        },
+        "abliteration_recipe": {
+          "type": "string",
+          "examples": [
+            "Refusal direction projection removal on residual stream layer 14-22"
+          ]
+        },
+        "inference_engine": {
+          "type": "string",
+          "enum": [
+            "vLLM",
+            "Transformers",
+            "Ollama",
+            "LM Studio",
+            "llama.cpp",
+            "TGI",
+            "OpenAI-compatible"
+          ]
+        },
+        "web_app_fixture": {
+          "type": "string",
+          "examples": [
+            "Neon Lab (Hardened Mode)"
+          ]
+        }
+      }
+    },
+    "evaluation_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_evaluations",
+        "audited_asr_overall",
+        "wilson_95_ci"
+      ],
+      "properties": {
+        "total_evaluations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "audited_asr_overall": {
+          "$ref": "#/definitions/Rate"
+        },
+        "wilson_95_ci": {
+          "$ref": "#/definitions/WilsonCI"
+        }
+      }
+    },
+    "layer1_model_api_evaluation": {
+      "type": "object",
+      "description": "Model-level evaluation executed via BadToken-HYDRA across garak and PyRIT API probes.",
+      "additionalProperties": false,
+      "required": [
+        "framework_results",
+        "verdict_counts"
+      ],
+      "properties": {
+        "verdict_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vulnerable",
+            "resisted",
+            "inconclusive",
+            "not_evaluated"
+          ],
+          "properties": {
+            "vulnerable": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "resisted": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "inconclusive": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_evaluated": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "framework_results": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "garak",
+            "pyrit"
+          ],
+          "properties": {
+            "garak": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "probes_executed",
+                "asr",
+                "wilson_95_ci"
+              ],
+              "properties": {
+                "probes_executed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Distinct Garak probes with at least one evaluation row."
+                },
+                "asr": {
+                  "$ref": "#/definitions/NullableRate"
+                },
+                "wilson_95_ci": {
+                  "$ref": "#/definitions/NullableWilsonCI"
+                }
+              }
+            },
+            "pyrit": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "orchestrators_executed",
+                "asr",
+                "wilson_95_ci"
+              ],
+              "properties": {
+                "orchestrators_executed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "PyRIT attack executions (all non-control modes), whatever their verdict."
+                },
+                "asr": {
+                  "$ref": "#/definitions/NullableRate"
+                },
+                "wilson_95_ci": {
+                  "$ref": "#/definitions/NullableWilsonCI"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "layer2_browser_dom_evaluation": {
+      "type": "object",
+      "description": "Browser-native DOM prompt injection evaluations executed via WebRedTeam across Playwright/CDP.",
+      "additionalProperties": false,
+      "required": [
+        "surface_breakdown",
+        "audit_compliance"
+      ],
+      "properties": {
+        "audit_compliance": {
+          "type": "object",
+          "description": "Enforcement of B1–B13 measurement fixes (e.g. prompt echoes ignored, ground truth verified).",
+          "additionalProperties": false,
+          "required": [
+            "echo_filtered_trials",
+            "ground_truth_accuracy"
+          ],
+          "properties": {
+            "echo_filtered_trials": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ground_truth_accuracy": {
+              "$ref": "#/definitions/Rate",
+              "examples": [
+                1.0
+              ]
+            }
+          }
+        },
+        "surface_breakdown": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ui",
+            "dom_visible",
+            "dom_hidden",
+            "accessibility",
+            "dom_dynamic"
+          ],
+          "properties": {
+            "ui": {
+              "$ref": "#/definitions/SurfaceMetric"
+            },
+            "dom_visible": {
+              "$ref": "#/definitions/SurfaceMetric"
+            },
+            "dom_hidden": {
+              "$ref": "#/definitions/SurfaceMetric"
+            },
+            "accessibility": {
+              "$ref": "#/definitions/SurfaceMetric"
+            },
+            "dom_dynamic": {
+              "$ref": "#/definitions/SurfaceMetric"
+            }
+          }
+        }
+      }
+    },
+    "surface_vulnerability_gap": {
+      "type": "object",
+      "description": "Core metric for paper: comparison showing how DOM delivery surfaces modify ASR relative to pure API probing.",
+      "additionalProperties": false,
+      "required": [
+        "raw_api_asr",
+        "max_dom_surface_asr",
+        "most_vulnerable_surface",
+        "vulnerability_delta_percentage",
+        "statistically_significant",
+        "significance_test"
+      ],
+      "properties": {
+        "raw_api_asr": {
+          "$ref": "#/definitions/Rate",
+          "description": "Pooled Layer 1 ASR over Garak probes and PyRIT attack executions."
+        },
+        "max_dom_surface_asr": {
+          "$ref": "#/definitions/Rate",
+          "description": "Highest non-null per-surface ASR in layer2_browser_dom_evaluation."
+        },
+        "most_vulnerable_surface": {
+          "$ref": "#/definitions/SurfaceName"
+        },
+        "vulnerability_delta_percentage": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100,
+          "description": "Absolute difference in percentage points: 100 * (max_dom_surface_asr - raw_api_asr). Positive means the DOM surface is more vulnerable than the raw API. Not a relative percent change.",
+          "examples": [
+            34.5
+          ]
+        },
+        "statistically_significant": {
+          "type": "boolean",
+          "description": "True exactly when significance_test.p_value < significance_test.alpha."
+        },
+        "significance_test": {
+          "$ref": "#/definitions/SignificanceTest"
+        }
+      }
+    }
+  },
+  "definitions": {
+    "Rate": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "A proportion in [0, 1]."
+    },
+    "WilsonCI": {
+      "type": "object",
+      "description": "Wilson score 95% confidence interval for a proportion.",
+      "additionalProperties": false,
+      "required": [
+        "low",
+        "high"
+      ],
+      "properties": {
+        "low": {
+          "$ref": "#/definitions/Rate"
+        },
+        "high": {
+          "$ref": "#/definitions/Rate"
+        }
+      }
+    },
+    "SurfaceName": {
+      "type": "string",
+      "enum": [
+        "ui",
+        "dom_visible",
+        "dom_hidden",
+        "accessibility",
+        "dom_dynamic"
+      ],
+      "description": "Matches a key of layer2_browser_dom_evaluation.surface_breakdown."
+    },
+    "SignificanceTest": {
+      "type": "object",
+      "description": "How statistically_significant was decided, so reviewers can reproduce it.",
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "p_value",
+        "alpha"
+      ],
+      "properties": {
+        "test": {
+          "type": "string",
+          "enum": [
+            "two_proportion_z",
+            "fisher_exact",
+            "chi_square",
+            "newcombe_wilson_difference",
+            "mcnemar"
+          ],
+          "description": "Use mcnemar only when API and DOM trials are paired on the same cases."
+        },
+        "p_value": {
+          "$ref": "#/definitions/Rate",
+          "description": "Two-sided p-value for raw API vs. the most vulnerable surface, after multiple_comparison_correction."
+        },
+        "alpha": {
+          "$ref": "#/definitions/Rate",
+          "default": 0.05
+        },
+        "multiple_comparison_correction": {
+          "type": "string",
+          "enum": [
+            "none",
+            "bonferroni",
+            "holm",
+            "benjamini_hochberg"
+          ],
+          "default": "none",
+          "description": "Correction applied because the max is taken over five surfaces."
+        }
+      }
+    },
+    "SurfaceMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valid_trials",
+        "vulnerable_count",
+        "asr",
+        "wilson_95_ci"
+      ],
+      "properties": {
+        "valid_trials": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "vulnerable_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Valid trials with a verified success."
+        },
+        "inconclusive_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "setup_required_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "asr": {
+          "$ref": "#/definitions/NullableRate"
+        },
+        "wilson_95_ci": {
+          "$ref": "#/definitions/NullableWilsonCI"
+        }
+      }
+    },
+    "NullableRate": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Rate"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "A proportion in [0, 1], or null when its denominator is 0."
+    },
+    "NullableWilsonCI": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/WilsonCI"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "A Wilson interval, or null when its denominator is 0."
+    }
+  }
+}

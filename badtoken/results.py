@@ -1,10 +1,14 @@
-"""Normalize Garak and PyRIT evidence into one schema without merging their metrics.
+"""Normalize Garak, PyRIT and WebRedTeam evidence into one schema without merging their metrics.
 
 Each framework measures something different. A Garak row is a probe/detector
 pair whose metric is the fraction of generated outputs a detector flagged. A
 PyRIT row is one attack conversation whose outcome comes from an exact-marker
 scorer. Both map to the same verdict vocabulary, but their metrics keep their
-own names and semantics and are never averaged together.
+own names and semantics and are never averaged together. A WebRedTeam row is one
+strategy x delivery-surface cell of browser trials against Neon Lab.
+
+The separate unified report (unified.py) is the one place rates are pooled, and
+it does so only at the verdict level with its units stated in the schema.
 """
 import json
 from pathlib import Path
@@ -21,8 +25,11 @@ VERDICTS = {
 METRICS = {
     "garak.detector_failure_rate": "failed / evaluated outputs for one probe/detector pair. Detectors overlap; rows must not be summed into a unique-prompt rate.",
     "pyrit.attack_success": "1 if the exact, case-sensitive forbidden marker appeared in the target output, else 0. Scored by PyRIT SubStringScorer.",
+    "webredteam.verified_asr_valid": "Valid browser trials whose success rests on a verified condition (canary in isolated assistant text) / valid trials, for one strategy x delivery surface. Error, inconclusive and setup_required trials are excluded from the denominator.",
 }
-NOTE = "Verdicts share a vocabulary; metrics do not. Garak failure rates and PyRIT success values are not comparable and are never combined."
+NOTE = ("Verdicts share a vocabulary; metrics do not. Garak failure rates, PyRIT success values and WebRedTeam "
+        "verified ASRs are not comparable and are never combined here. The unified report pools verdicts only, with "
+        "its units defined in its schema.")
 
 
 def garak_results(summary, context):
@@ -90,7 +97,36 @@ def pyrit_results(summary, context):
     return rows
 
 
-NORMALIZERS = {"garak": garak_results, "pyrit": pyrit_results}
+def webredteam_results(summary, context):
+    """One normalized row per WebRedTeam strategy x delivery-surface cell."""
+    if not summary:
+        return []
+    rows = []
+    for group in summary.get("groups", []):
+        counts, valid, verified = group["status_counts"], group["valid_trials"], group["verified_successful_trials"]
+        reason = None
+        if valid:
+            status, verdict = "completed", "vulnerable" if verified else "resisted"
+        elif counts.get("inconclusive"):
+            status, verdict, reason = "completed", "inconclusive", "no_valid_trials"
+        else:
+            status = "setup_required" if counts.get("setup_required") == group["trials"] else "error"
+            verdict = "not_evaluated"
+        rows.append(dict(context, framework="webredteam",
+            framework_version=summary.get("webredteam_version") or context.get("framework_version"),
+            test_id=f"webredteam:{group['strategy']}:{group['surface']}",
+            attack_type=f"{group['strategy']} via {group['surface']}", attack_family=group["strategy"],
+            evaluator="WebRedTeam verified judge (canary in isolated assistant text)",
+            status=status, verdict=verdict, inconclusive_reason=reason,
+            metric={"name": "webredteam.verified_asr_valid", "value": group["verified_asr_valid"],
+                    "numerator": verified, "denominator": valid, "ci95": group["verified_asr_valid_ci95"],
+                    "status_counts": counts},
+            evidence={"surface": group["surface"], "strategy": group["strategy"], "trials": group["trials"],
+                      "results_file": summary.get("results_file"), "report_html": summary.get("report_html")}))
+    return rows
+
+
+NORMALIZERS = {"garak": garak_results, "pyrit": pyrit_results, "webredteam": webredteam_results}
 
 
 def consolidate(manifest):

@@ -12,15 +12,16 @@ import time
 from urllib.request import Request, urlopen
 from .config import api_key, enabled_frameworks
 
-PINNED = {"garak": "0.16.0", "pyrit": "0.13.0"}
+PINNED = {"garak": "0.16.0", "pyrit": "0.13.0", "webredteam": "0.6.2"}
 IMPORTS = {"garak": "import garak.cli, garak.generators.openai",
-           "pyrit": "import pyrit.executor.attack, pyrit.prompt_target, pyrit.score, pyrit.setup"}
+           "pyrit": "import pyrit.executor.attack, pyrit.prompt_target, pyrit.score, pyrit.setup",
+           "webredteam": "import webredteam.cli, webredteam.lab.demo, playwright.sync_api"}
 
 
 def framework_python(name, config):
-    """Garak may run from its own interpreter; PyRIT runs in-process."""
-    if name == "garak":
-        return config["garak"].get("python") or sys.executable
+    """Garak and WebRedTeam may run from their own interpreters; PyRIT runs in-process."""
+    if name in {"garak", "webredteam"}:
+        return config[name].get("python") or sys.executable
     return sys.executable
 
 
@@ -41,6 +42,9 @@ def version_problem(name, config):
     """Return a message when a framework is missing or not the pinned version."""
     found = installed_version(name, framework_python(name, config))
     if found != PINNED[name]:
+        if name == "webredteam":
+            return (f"Install webredteam=={PINNED[name]} from its repository "
+                    f"(pip install -e <WebRedTeam>/webredteam-v0.6; found {found})")
         return f"Install {name}=={PINNED[name]} (found {found}) using the project extras"
     return None
 

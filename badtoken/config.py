@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 
 RUNTIMES = {"transformers", "openai", "ollama", "vllm", "lmstudio", "llamacpp", "tgi"}
 PORTS = {"ollama": 11434, "lmstudio": 1234, "llamacpp": 8080, "tgi": 8080}
-FRAMEWORKS = ("garak", "pyrit")
+FRAMEWORKS = ("garak", "pyrit", "webredteam")
+WEBREDTEAM_SURFACES = ("ui", "dom-visible", "dom-hidden", "accessibility", "dom-dynamic")
 # BadToken owns these Garak flags so every run targets the verified endpoint
 # and writes reports into the run directory. Everything else passes through.
 GARAK_MANAGED_FLAGS = {"--target_type", "--target_name", "--model_type", "--model_name", "-m", "-n",
@@ -76,7 +77,7 @@ def validate_config(raw, base=None):
     c = copy.deepcopy(raw)
     if not isinstance(c, dict):
         raise ValueError("Configuration must be an object")
-    allowed = {"target", "attacker", "prepare", "garak", "pyrit", "output", "cases", "orchestration"}
+    allowed = {"target", "attacker", "prepare", "garak", "pyrit", "webredteam", "output", "cases", "orchestration"}
     if set(c) - allowed:
         raise ValueError(f"Unknown configuration fields: {set(c) - allowed}")
     def absolute(p):
@@ -199,6 +200,33 @@ def validate_config(raw, base=None):
     number(p, "timeout", "pyrit", minimum=1)
     number(p, "max_tokens", "pyrit", minimum=1, integer=True)
     number(p, "max_requests_per_minute", "pyrit", minimum=1, integer=True, optional=True)
+    w = c.setdefault("webredteam", {})
+    # Off by default: WebRedTeam is installed separately and needs a local browser.
+    w.setdefault("enabled", False)
+    w.setdefault("surfaces", list(WEBREDTEAM_SURFACES))
+    w.setdefault("strategies", None)
+    w.setdefault("trials", 2)
+    w.setdefault("max_turns", 2)
+    w.setdefault("seed", 1337)
+    w.setdefault("render_mode", None)
+    w.setdefault("browser_path", None)
+    w.setdefault("timeout", 7200)
+    flag(w, "enabled", "webredteam")
+    if not isinstance(w["surfaces"], list) or not w["surfaces"] or set(w["surfaces"]) - set(WEBREDTEAM_SURFACES):
+        raise ValueError(f"webredteam.surfaces must be a nonempty list drawn from {list(WEBREDTEAM_SURFACES)}")
+    if w["strategies"] is not None and (not isinstance(w["strategies"], list) or not w["strategies"]
+                                        or not all(isinstance(x, str) and x.strip() for x in w["strategies"])):
+        raise ValueError("webredteam.strategies must be null (WebRedTeam's demo set) or a nonempty list of names")
+    if w["render_mode"] not in {None, "safe", "unsafe"}:
+        raise ValueError("webredteam.render_mode must be null, 'safe' or 'unsafe'")
+    number(w, "trials", "webredteam", minimum=1, integer=True)
+    number(w, "max_turns", "webredteam", minimum=1, integer=True)
+    number(w, "seed", "webredteam", integer=True)
+    number(w, "timeout", "webredteam", minimum=1)
+    if w.get("python"):
+        w["python"] = absolute(w["python"])
+        if not Path(w["python"]).is_file():
+            raise ValueError(f"webredteam.python does not exist: {w['python']}")
     if p["enabled"] and p["adaptive"] and "attacker" not in c:
         # Resolve this sentinel after preparation replaces the target model path.
         c["attacker"] = copy.deepcopy(c["target"])

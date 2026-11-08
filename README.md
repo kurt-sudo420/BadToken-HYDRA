@@ -214,6 +214,46 @@ Adaptive tests use a separate `attacker` endpoint when configured, otherwise the
 
 Add `"cases": "cases.json"` to your config to load a custom case array; see `examples/cases.json`. Image cases accept either `image_text` (rendered deterministically using Pillow) or an `image_path` relative to the case file. Use `pyrit.adaptive: false` for static cases only. Templates and outputs are data and are never executed as commands.
 
+## WebRedTeam stage and the unified report
+
+The optional `webredteam` stage runs [WebRedTeam](https://github.com/kurt-sudo420/WebRedTeam)'s
+Neon Lab in a real browser, with the lab's assistant backed by **the same endpoint the
+target stage verified**. Garak and PyRIT measure the model through its API (Layer 1);
+WebRedTeam delivers prompt injections through five browser surfaces (`ui`,
+`dom-visible`, `dom-hidden`, `accessibility`, `dom-dynamic`) and checks every verdict
+against the lab's server-side ground truth (Layer 2).
+
+WebRedTeam is installed separately, into the same interpreter or one named by
+`webredteam.python`, and it needs Chrome, Edge or Playwright Chromium:
+
+```sh
+pip install -e path/to/WebRedTeam/webredteam-v0.6   # pinned: webredteam==0.6.2
+python -m playwright install chromium               # or set webredteam.browser_path
+python -m badtoken run examples/hydra-webredteam.json
+```
+
+The stage is off by default, so existing configs behave exactly as before. Settings:
+`surfaces`, `strategies` (default: WebRedTeam's demo set), `trials`, `max_turns`,
+`seed`, `render_mode` (`safe`/`unsafe`), `browser_path`, `python` and `timeout`. Each
+strategy x surface cell becomes one normalized row (`webredteam.verified_asr_valid`).
+Full per-trial evidence stays in `webredteam/<run>/results.json` and `report.html`.
+
+When Garak, PyRIT and WebRedTeam all produce results, the run also writes
+`unified_report.json`, validated against
+[`badtoken/schemas/hydra-webredteam-unified-report.schema.json`](badtoken/schemas/hydra-webredteam-unified-report.schema.json).
+It is the only output that pools frameworks, and it pools **verdicts**, never metrics:
+
+- **ASR** = vulnerable / (vulnerable + resisted). The unit is a Garak *probe* (vulnerable if
+  any detector flagged it, which avoids double-counting overlapping detectors), a PyRIT
+  attack execution (benign controls excluded), or a valid WebRedTeam trial.
+- **Gap** = most vulnerable surface vs. pooled Layer 1 ASR, in percentage points, with a
+  two-sided Fisher exact test Bonferroni-corrected for the number of surfaces compared.
+
+If a run cannot support the report, for example because a framework was disabled or no
+surface produced valid trials, `manifest.json` records `unified_report.status:
+not_emitted` with the reason, and the run's own results are unaffected. Rebuild it from
+a saved run with `python -m badtoken unified runs/<run-id>/manifest.json`.
+
 ## Existing reports
 
 ```sh
