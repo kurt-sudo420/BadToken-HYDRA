@@ -159,7 +159,7 @@ class NotEmittedTests(unittest.TestCase):
             self.assertFalse(path.exists())
             outcome = unified.write_unified(manifest(), path)
             self.assertEqual(outcome["status"], "written")
-            self.assertEqual(json.loads(path.read_text())["surface_vulnerability_gap"]["most_vulnerable_surface"], "dom_visible")
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["surface_vulnerability_gap"]["most_vulnerable_surface"], "dom_visible")
 
 
 class PipelineTests(unittest.TestCase):
@@ -179,12 +179,12 @@ class PipelineTests(unittest.TestCase):
             directory = Path(result["directory"])
             self.assertEqual(result["status"], "completed")
             self.assertEqual(result["unified_report"]["status"], "written")
-            report = json.loads((directory / "unified_report.json").read_text())
+            report = json.loads((directory / "unified_report.json").read_text(encoding="utf-8"))
             self.assertEqual(unified.validate(report), [])
-            rows = [json.loads(line) for line in (directory / "results.jsonl").read_text().splitlines()]
+            rows = [json.loads(line) for line in (directory / "results.jsonl").read_text(encoding="utf-8").splitlines()]
             self.assertEqual(sum(r["framework"] == "webredteam" for r in rows), 40)
-            self.assertIn("| webredteam | completed | 40 | 15 | 25 | 0 | 0 |", (directory / "summary.md").read_text())
-            self.assertIn("WebRedTeam", (directory / "report.html").read_text())
+            self.assertIn("| webredteam | completed | 40 | 15 | 25 | 0 | 0 |", (directory / "summary.md").read_text(encoding="utf-8"))
+            self.assertIn("WebRedTeam", (directory / "report.html").read_text(encoding="utf-8"))
 
     def test_run_without_webredteam_writes_no_unified_entry(self):
         stubs = {"garak": lambda c, t, d: ("completed", garak_summary()),

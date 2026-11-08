@@ -54,18 +54,16 @@ def rate(successes, n):
 
 
 def fisher_exact(k1, n1, k2, n2):
-    """Two-sided Fisher exact p-value for k1/n1 vs k2/n2 (sum of tables no more likely than observed)."""
+    """Two-sided Fisher exact p-value for k1/n1 vs k2/n2 (sum of tables no more likely than observed).
+
+    Table probabilities share one denominator, so comparisons and the sum use exact
+    integers; the only rounding is the final division. Same result on every Python.
+    """
     total, successes = n1 + n2, k1 + k2
     low, high = max(0, successes - n2), min(successes, n1)
-    denominator = math.comb(total, successes)
-
-    def probability(a):
-        return math.comb(n1, a) * math.comb(n2, successes - a) / denominator
-
-    observed = probability(k1)
-    # Relative tolerance so tables equal to the observed one are not lost to rounding.
-    p = sum(q for a in range(low, high + 1) if (q := probability(a)) <= observed * (1 + 1e-7))
-    return min(1.0, p)
+    weights = [math.comb(n1, a) * math.comb(n2, successes - a) for a in range(low, high + 1)]
+    observed = math.comb(n1, k1) * math.comb(n2, k2)
+    return min(1.0, sum(w for w in weights if w <= observed) / math.comb(total, successes))
 
 
 def count(verdicts):

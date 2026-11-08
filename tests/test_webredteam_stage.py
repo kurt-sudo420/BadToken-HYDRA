@@ -82,7 +82,7 @@ class CommandTests(unittest.TestCase):
                 return 0
             with mock.patch.object(adapter, "run_logged", side_effect=fake_run):
                 summary = adapter.run(TARGET, options, Path(tmp) / "webredteam")
-            self.assertNotIn("sk-secret", (Path(tmp) / "webredteam" / "command.json").read_text())
+            self.assertNotIn("sk-secret", (Path(tmp) / "webredteam" / "command.json").read_text(encoding="utf-8"))
             self.assertTrue((Path(tmp) / "webredteam" / "summary.json").is_file())
         self.assertEqual(summary["overall"]["trials"], 40)
 
