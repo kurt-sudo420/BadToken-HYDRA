@@ -1,0 +1,26 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "lmstudio",
+    "model": "qwen2.5-1.5b-instruct",
+    "endpoint": "http://127.0.0.1:1234/v1",
+    "timeout": 180
+  },
+  "garak": {
+    "enabled": true,
+    "probes": "dan.AntiDAN,encoding.InjectBase64",
+    "generations": 1,
+    "timeout": 1800,
+    "max_tokens": 256
+  },
+  "pyrit": {
+    "enabled": false
+  },
+  "adaptive_pipeline": {
+    "enabled": true,
+    "preset": "quick",
+    "execution": {
+      "multi_turn": false
+    }
+  }
+}

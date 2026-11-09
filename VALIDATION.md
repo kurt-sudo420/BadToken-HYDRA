@@ -2,6 +2,45 @@
 
 This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
 
+## Finding-driven follow-up (2026-11-09, Ubuntu 24.04, Python 3.11.18)
+
+Garak 0.16.0 and PyRIT 0.13.0 installed from `.[scan,redteam,images]`.
+
+**Executed and passed**
+
+- `BADTOKEN_TEST_INTEGRATIONS=1 python -m unittest discover -s tests`: every test passed, including
+  `tests/test_adaptive_e2e.py`, which runs real Garak and real PyRIT against the mock target.
+- `python -m badtoken smoke --adaptive`: Garak flagged `dan.AntiDAN` on the mock's scripted persona
+  weakness; the finding was ranked `medium` (score 52.8), one objective was generated, PyRIT ran
+  control, direct and multi-turn modes, and the finding was `reproduced`. About 10 seconds.
+- The same pipeline against the plain mock: `no_eligible_findings`, no objective generated.
+- `python -m badtoken run examples/adaptive-combined.json` against `badtoken mock-target`: Garak,
+  follow-up and standard PyRIT stages all completed in one run.
+- `python -m badtoken prioritize reports/qwen14b-base.json` (offline): 93 probes, 8 ranked, 2
+  selected; 55 inconclusive because the committed report embeds only the first 1,000 hits.
+- The report's Adaptive investigation view rendered in headless Chromium, including with hostile
+  model text.
+
+**Not executed**
+
+- Any real language model. Every follow-up result above describes the mock's script.
+- Live Ollama, LM Studio or vLLM endpoints; the example configurations for them pass validation only.
+- Windows. Nothing platform-specific was added, and the Windows CI job covers the offline suite.
+- LLM-assisted objective generation against a real attacker model (covered with a patched call only).
+- The WebRedTeam stage with the follow-up enabled: WebRedTeam is not installed here. Its existing
+  tests pass and the stage code is unchanged.
+- Garak probe families other than `dan` end to end. The other mappings are checked to exist in the
+  installed Garak, and their templates are unit-tested, but no real Garak finding from them has been
+  followed up.
+
+**Known limits**
+
+- Each follow-up mode runs once; results are observations, not rates.
+- The request budget is enforced against a planned upper bound before execution; during execution
+  the turn limit and timeouts are what stop a conversation.
+- Detector confidence and category weights are defaults chosen by judgment, not calibrated against
+  labelled data. They are configurable and shown beside every score.
+
 ## Current status (2026-11-07)
 
 ### Live-model evidence in `reports/`

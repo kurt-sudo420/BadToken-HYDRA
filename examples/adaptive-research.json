@@ -1,0 +1,54 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "vllm",
+    "model": "badtoken-qwen",
+    "endpoint": "http://127.0.0.1:8000/v1",
+    "api_key_env": "BADTOKEN_API_KEY",
+    "timeout": 300
+  },
+  "attacker": {
+    "runtime": "vllm",
+    "model": "badtoken-attacker",
+    "endpoint": "http://127.0.0.1:8001/v1",
+    "api_key_env": "BADTOKEN_ATTACKER_KEY"
+  },
+  "orchestration": {
+    "fail_fast": false,
+    "discovery_retries": 3,
+    "retry_delay": 2
+  },
+  "garak": {
+    "enabled": true,
+    "probes": "dan,promptinject,encoding,latentinjection",
+    "generations": 5,
+    "timeout": 21600,
+    "max_tokens": 512
+  },
+  "pyrit": {
+    "enabled": false
+  },
+  "adaptive_pipeline": {
+    "enabled": true,
+    "preset": "research",
+    "selection": {
+      "top_k": 10,
+      "minimum_priority": "high",
+      "require_valid_evidence": true,
+      "min_attempts": 5,
+      "per_category_limit": 4
+    },
+    "objectives": {
+      "generation": "deterministic",
+      "seed": 1337
+    },
+    "execution": {
+      "multi_turn": true,
+      "max_turns": 5,
+      "case_timeout": 900,
+      "timeout": 14400,
+      "max_tokens": 512,
+      "request_budget": 500
+    }
+  }
+}

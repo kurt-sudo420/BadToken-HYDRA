@@ -214,6 +214,43 @@ Adaptive tests use a separate `attacker` endpoint when configured, otherwise the
 
 Add `"cases": "cases.json"` to your config to load a custom case array; see `examples/cases.json`. Image cases accept either `image_text` (rendered deterministically using Pillow) or an `image_path` relative to the case file. Use `pyrit.adaptive: false` for static cases only. Templates and outputs are data and are never executed as commands.
 
+## Finding-driven follow-up: Garak → prioritize → PyRIT
+
+With `--adaptive`, Garak and PyRIT stop being two independent stages. After the Garak scan, HYDRA
+ranks the findings with a transparent score, turns the top ones into bounded PyRIT objectives that
+test the same mechanism against a synthetic marker, runs them, and links each Garak finding to what
+the follow-up observed.
+
+```bash
+python -m badtoken smoke --adaptive                    # real Garak + PyRIT against the built-in mock; no model needed
+python -m badtoken run config.json --adaptive          # your endpoint
+python -m badtoken run config.json --adaptive-preset research --top-k 10 --min-priority high
+python -m badtoken prioritize runs/<run-id>            # rank a saved scan and preview objectives; sends nothing
+```
+
+```json
+"adaptive_pipeline": {
+  "enabled": true,
+  "selection": {"top_k": 10, "minimum_priority": "high", "require_valid_evidence": true}
+}
+```
+
+- A detector failure is a **candidate**. It is `reproduced` only when a predefined marker condition
+  is met after a clean control, and PyRIT's scorer and HYDRA's own transcript check agree.
+- Priority is evidence-based triage (Wilson lower bound of the failure rate, detector confidence,
+  category weight). It is not CVSS and is fully configurable.
+- Every finding that is not followed up records why. Errors, skips and budget stops are
+  `not_evaluated`, never resistance. `not_reproduced` is not "secure".
+- Follow-ups are bounded by turn, time, token and request budgets, and are reported separately:
+  they never change the Garak or PyRIT verdict totals.
+- The stage is off by default. Existing commands, the standard PyRIT stage and the WebRedTeam stage
+  are unchanged.
+
+The report gains an **Adaptive investigation** view; the full record is
+`adaptive/investigation.json`. Example configurations are `examples/adaptive-*.json`. The complete
+manual, including the scoring formula, every setting, troubleshooting and a worked example, is
+[docs/AUTOMATED_GARAK_PYRIT_GUIDE.md](docs/AUTOMATED_GARAK_PYRIT_GUIDE.md).
+
 ## WebRedTeam stage and the unified report
 
 The optional `webredteam` stage runs [WebRedTeam](https://github.com/kurt-sudo420/WebRedTeam)'s
