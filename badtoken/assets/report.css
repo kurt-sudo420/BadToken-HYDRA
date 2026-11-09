@@ -419,3 +419,45 @@ mark { background: var(--vuln-tint); color: var(--vuln); outline: 1px solid rgba
   thead th { position: static; }
   a { color: inherit; }
 }
+
+/* ---------- Adaptive Vulnerability Investigation ---------- */
+.plain-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text); }
+.inv-priorities { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 10px; }
+.inv-priority { display: inline-flex; align-items: center; gap: 8px; }
+.inv-priority b { font-family: var(--font-mono); color: var(--text-strong); }
+.inv-list { display: grid; }
+.inv { border-bottom: 1px solid var(--border); }
+.inv:last-child { border-bottom: 0; }
+.inv > summary { display: grid; grid-template-columns: 16px minmax(180px, 1.6fr) auto auto minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; cursor: pointer; list-style: none; }
+.inv > summary::-webkit-details-marker { display: none; }
+.inv > summary::before { content: "▸"; color: var(--faint); font-size: 10px; transition: transform .12s; }
+.inv[open] > summary::before { transform: rotate(90deg); }
+.inv > summary:hover { background: var(--row-hover); }
+.inv-title { display: grid; min-width: 0; }
+.inv-title > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The line between the Garak chip and the PyRIT chip is the link the section is about. */
+.inv-arrow { display: flex; align-items: center; gap: 8px; justify-self: stretch; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); white-space: nowrap; }
+.inv-arrow::before, .inv-arrow::after { content: ""; flex: 1; height: 1px; background: var(--border-strong); }
+.inv-steps { list-style: none; margin: 0; padding: 4px 12px 16px 12px; }
+.inv-step { position: relative; padding: 0 0 18px 34px; }
+.inv-step::before { content: ""; position: absolute; left: 10px; top: 22px; bottom: 0; width: 1px; background: var(--border-strong); }
+.inv-step:last-child { padding-bottom: 0; }
+.inv-step:last-child::before { display: none; }
+.inv-step-head { display: flex; align-items: center; gap: 10px; min-height: 22px; margin-bottom: 8px; }
+.inv-step-head h3 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-strong); font-weight: 600; }
+.inv-step-head .meta { font-family: var(--font-mono); font-size: 11px; color: var(--faint); }
+.inv-step-n { position: absolute; left: 0; top: 0; width: 21px; height: 21px; display: grid; place-items: center; border: 1px solid var(--accent); border-radius: 50%; background: var(--surface); color: var(--accent-strong); font-family: var(--font-mono); font-size: 11px; }
+.inv-step-body { display: grid; gap: 10px; min-width: 0; }
+.inv-step-body h4 { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-top: 4px; }
+.inv-evidence { display: grid; gap: 4px; }
+.inv-mode { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); min-width: 0; }
+.inv-mode-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.inv-turns { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.inv-turn { display: grid; gap: 6px; padding-left: 10px; border-left: 2px solid var(--border-strong); min-width: 0; }
+.inv-turn[data-hit] { border-left-color: var(--vuln); }
+.inv-turn-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; font-size: 12px; color: var(--muted); }
+.inv-verdict { display: flex; align-items: center; gap: 12px; }
+@media (max-width: 900px) {
+  .inv > summary { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .inv-arrow, .inv > summary > .mono { display: none; }
+}
