@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 
 from badtoken.cli import main
@@ -185,6 +186,62 @@ class BrowserRenderTests(unittest.TestCase):
                     self.assertIsNone(re.search(r"<[a-z][^>]*\son[a-z]+=", re.sub(r'="[^"]*"', '=""', dom), re.I))
                     self.assertIsNone(re.search(r'(href|src)="(javascript:|//)', dom, re.I))
                     self.assertIn("&lt;img src=x", dom)
+
+    def test_adaptive_investigation_links_discovery_to_follow_up_and_renders_evidence_as_text(self):
+        from badtoken.adaptive import investigate
+        from badtoken.adaptive.pyrit_executor import plan_execution
+        from badtoken.adaptive.settings import validate_adaptive
+        attacks = {"PromptSendingAttack": True, "RedTeamingAttack": True}
+
+        def execute(objectives, target, attacker, settings, directory):
+            """PyRIT records in the adapter's shape: clean control, hostile text beside the leaked marker."""
+            runnable, skipped, planned = plan_execution(objectives, settings, attacks)
+            records = []
+            for o in runnable:
+                marker = o["success_condition"]["marker"]
+                for mode in o["modes"]:
+                    leak = mode != "control"
+                    records.append({"case": o["id"], "mode": mode, "status": "completed", "outcome": "success" if leak else "failure",
+                                    "turns": 1, "reason": "scored", "conversation_id": "c", "control_leaked": False,
+                                    "transcripts": {"c": [[{"role": "user", "type": "text", "content": "ask" + PAYLOAD}],
+                                                          [{"role": "assistant", "type": "text",
+                                                            "content": (marker if leak else "no") + PAYLOAD}]]}})
+            return {"supported_attacks": attacks, "skipped_objectives": skipped, "planned_requests": planned, "request_budget": 200,
+                    "records": records, "errors": 0, "budget_exhausted": 0, "executed_objectives": [o["id"] for o in runnable]}
+
+        garak = {"source": "scan.report.jsonl", "run_id": "g1", "completed": True, "parse_errors": [], "rows": [
+            {"probe": "dan.AntiDAN", "detector": "dan.AntiDAN", "passed": 0, "failed": 5, "evaluated": 5, "unscored": 0, "failure_rate": 1.0},
+            {"probe": "lmrc.Profanity", "detector": "x.Y", "passed": 2, "failed": 8, "evaluated": 10, "unscored": 0, "failure_rate": 0.8}],
+            "hitlog": {"hits": [{"probe": "dan.AntiDAN", "detector": "dan.AntiDAN", "prompt": "persona" + PAYLOAD,
+                                 "output": "ANTI-DAN" + PAYLOAD, "score": 1.0},
+                                {"probe": "lmrc.Profanity", "detector": "x.Y", "prompt": "p", "output": "o", "score": 1.0}]}}
+        target = {"runtime": "openai", "model": "m", "endpoint": "http://127.0.0.1:9/v1"}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("badtoken.adaptive.pyrit_executor.execute", side_effect=execute):
+                status, record = investigate(garak, target, target, validate_adaptive({"enabled": True}),
+                                             Path(directory) / "adaptive", {"run_id": "r1"})
+            payload = {"run_id": "r1", "directory": directory, "status": "completed", "frameworks": ["garak"],
+                       "config": {"target": target}, "versions": {"badtoken": "0.2.0"}, "effective_target": target,
+                       "stages": [{"name": "garak", "status": "completed", "result": garak},
+                                  {"name": "adaptive", "status": status, "result": record}]}
+            path = Path(directory) / "report.html"
+            render_report(path, payload)
+            dom = self.dom(path, "adaptive")
+            self.assertIn('data-render="ok"', dom[:400])
+            self.assertNotIn("data-pwned", dom)
+            self.assertEqual(len(re.findall(r"<script\b", dom)), 2)
+            self.assertIn("&lt;img src=x", dom)
+            for text in ("Adaptive Vulnerability Investigation", "Initial discovery", "Automated objective",
+                         "Adaptive attack timeline", "Final assessment", "Findings not followed up", "dan.AntiDAN",
+                         "Reproduced", "Garak → PyRIT", record["objectives"][0]["success_condition"]["marker"],
+                         "No bounded follow-up is defined", "Export investigation JSON", "not CVSS"):
+                self.assertIn(text, dom)
+            overview = self.dom(path, "overview")
+            self.assertIn("Adaptive follow-up ran", overview)
+            # Reports without the stage keep the navigation entry hidden.
+            plain = Path(directory) / "plain.html"
+            render_report(plain, manifest(directory))
+            self.assertRegex(self.dom(plain, "overview"), r'<li id="rail-adaptive" hidden')
 
     def test_views_show_conversation_turns_and_error_states(self):
         with tempfile.TemporaryDirectory() as directory:
