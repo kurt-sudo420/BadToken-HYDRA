@@ -38,6 +38,14 @@ def add_selection(parser):
     parser.add_argument("--spec", help="Override with a native Garak --spec (e.g. 'probes.dan,tag:owasp:llm01')")
     parser.add_argument("--output", type=Path, help="Override the runs output directory")
     parser.add_argument("--fail-fast", action="store_true", help="Skip remaining frameworks after the first failure")
+    adaptive = parser.add_argument_group("finding-driven follow-up (Garak -> prioritize -> PyRIT)")
+    adaptive.add_argument("--adaptive", action="store_true",
+                          help="After Garak, rank its findings and follow up the top ones with PyRIT")
+    adaptive.add_argument("--adaptive-preset", choices=["quick", "research"],
+                          help="Budget preset for --adaptive (implies --adaptive)")
+    adaptive.add_argument("--top-k", type=int, help="How many prioritized findings go to PyRIT (implies --adaptive)")
+    adaptive.add_argument("--min-priority", choices=["critical", "high", "medium", "low", "informational"],
+                          help="Lowest priority that may be followed up (implies --adaptive)")
 
 
 def overrides(args):
@@ -53,6 +61,14 @@ def overrides(args):
         result["output"] = str(args.output.resolve())
     if args.fail_fast:
         result["orchestration.fail_fast"] = True
+    if args.adaptive or args.adaptive_preset or args.top_k is not None or args.min_priority:
+        result["adaptive_pipeline.enabled"] = True
+    if args.adaptive_preset:
+        result["adaptive_pipeline.preset"] = args.adaptive_preset
+    if args.top_k is not None:
+        result["adaptive_pipeline.selection.top_k"] = args.top_k
+    if args.min_priority:
+        result["adaptive_pipeline.selection.minimum_priority"] = args.min_priority
     return result
 
 
@@ -85,7 +101,8 @@ def run_summary(manifest):
             "errors": errors,
             "hints": {name: hints for name, error in errors.items() if (hints := hints_for(error))},
             "verdicts": {name: info["verdicts"] for name, info in results.get("frameworks", {}).items()},
-            "vulnerable": results.get("vulnerable"), "report": str(Path(manifest["directory"]) / "report.html")}
+            "vulnerable": results.get("vulnerable"), "adaptive": manifest.get("adaptive"),
+            "report": str(Path(manifest["directory"]) / "report.html")}
 
 
 def _result_rows(manifest):
@@ -137,6 +154,53 @@ def check_summary_text(result):
     return "\n".join(lines)
 
 
+def load_garak_summary(path, hitlog=None):
+    """Accept the Garak evidence in any of the forms a run leaves on disk."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / "manifest.json" if (path / "manifest.json").is_file() else path / "garak" / "summary.json"
+    if path.suffix.lower() == ".jsonl":
+        summary = summarize_garak(path)
+        hitlog = hitlog or path.with_name(path.name.replace(".report.jsonl", ".hitlog.jsonl"))
+        if Path(hitlog).is_file() and Path(hitlog) != path:
+            attach_hitlog(summary, hitlog)
+        return summary
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(payload, dict) and payload.get("stages"):
+        stage = next((s for s in payload["stages"] if s.get("name") == "garak"), None)
+        if not stage or not stage.get("result"):
+            raise ValueError("This manifest has no Garak results to prioritize")
+        return stage["result"]
+    if not isinstance(payload, dict) or "rows" not in payload:
+        raise ValueError("Expected a run directory, manifest.json, Garak summary.json or scan.report.jsonl")
+    return payload
+
+
+def prioritize_command(args):
+    """Offline: rank findings and generate objectives. No request is made to any model."""
+    from .adaptive import SCHEMA, plan_followups
+    from .adaptive.settings import validate_adaptive
+    settings = load_config(args.config)["adaptive_pipeline"] if args.config else validate_adaptive({})
+    if args.preset:
+        settings = validate_adaptive(dict({k: v for k, v in settings.items() if k == "mapping"}, preset=args.preset))
+    # LLM-assisted openings need a live attacker; this command stays offline and deterministic.
+    settings["objectives"] = dict(settings["objectives"], generation="deterministic")
+    findings, objectives = plan_followups(load_garak_summary(args.input, args.hitlog), settings)
+    result = {"schema": SCHEMA, "status": "planned", "settings": settings, "findings": findings, "objectives": objectives,
+              "note": "Planned only. No objective was executed and nothing was sent to a model."}
+    if args.output:
+        write_json(args.output, result)
+    print(json.dumps({"ranked": [{"rank": f["rank"], "probe": f["probe"], "detector": f["detector"], "score": f["score"],
+                                  "priority": f["priority"], "selected": f["selected"], "category": f["category"],
+                                  "omitted_reason": f["omitted_reason"]} for f in findings],
+                      "objectives": [{"id": o["id"], "source_finding": o["source_finding"], "type": o.get("type"),
+                                      "strategy": o.get("strategy"), "valid": o["validation"]["ok"]} for o in objectives],
+                      "output": str(args.output) if args.output else None}, indent=2))
+    selected = sum(f["selected"] for f in findings)
+    print(f"\n{len(findings)} Garak probe(s), {selected} selected for follow-up. Nothing was executed.", file=sys.stderr)
+    return 0
+
+
 def main(argv=None):
     """Parse user arguments and return a conventional process exit status."""
     parser = argparse.ArgumentParser(prog="badtoken", description="Unified LLM security testing: Garak + PyRIT",
@@ -171,6 +235,15 @@ def main(argv=None):
     smoke.add_argument("--probes", help="Garak probes for the smoke run")
     smoke.add_argument("--output", type=Path, default=Path("runs") / "smoke")
     smoke.add_argument("--open", action="store_true", help="Open report.html in your browser when finished")
+    smoke.add_argument("--adaptive", action="store_true",
+                       help="Also run the Garak -> PyRIT follow-up; the mock is given a scripted weakness to find")
+    prioritize = commands.add_parser("prioritize", help="Rank saved Garak findings and show the PyRIT objectives "
+                                                        "they would produce; nothing is sent to a model")
+    prioritize.add_argument("input", type=Path, help="A run directory, manifest.json, Garak summary.json or scan.report.jsonl")
+    prioritize.add_argument("--config", type=Path, help="Take adaptive_pipeline settings from this configuration file")
+    prioritize.add_argument("--preset", choices=["quick", "research"])
+    prioritize.add_argument("--hitlog", type=Path, help="Garak hitlog to attach when the input is a bare report")
+    prioritize.add_argument("--output", type=Path, help="Write the full ranking and objectives as JSON")
     mock = commands.add_parser("mock-target", help="Serve the deterministic mock OpenAI-compatible target")
     mock.add_argument("--port", type=int, default=8000)
     commands.add_parser("prepare").add_argument("config", type=Path)
@@ -263,11 +336,15 @@ def main(argv=None):
             return 0
         elif args.command == "smoke":
             from .smoke import DEFAULT_PROBES, run_smoke
-            manifest = run_smoke(args.output.resolve(), args.frameworks, args.probes or DEFAULT_PROBES)
+            if args.adaptive and not {"garak"} <= set(args.frameworks):
+                raise ValueError("smoke --adaptive needs garak among --frameworks")
+            manifest = run_smoke(args.output.resolve(), args.frameworks, args.probes or DEFAULT_PROBES, args.adaptive)
             print(json.dumps(dict(run_summary(manifest), mock_requests=manifest["mock_requests"],
                                   note="Mock target: verifies integration wiring only, not real-model security."), indent=2))
             print("\nNote: mock target. This verifies Garak + PyRIT wiring only, not real-model security.", file=sys.stderr)
             return finish_run(manifest, exit_status(manifest), args.open)
+        elif args.command == "prioritize":
+            return prioritize_command(args)
         elif args.command == "mock-target":
             from .mock_target import serve_forever
             serve_forever(args.port)

@@ -109,7 +109,15 @@ async def evaluate(target, attacker, options, cases, directory):
     def planned_modes(case):
         if case["kind"] == "image" and (not target["vision"] or not options["images"]):
             return ["image"]
-        return ["control", "injection"] + (["adaptive"] if options["adaptive"] and case["kind"] == "text" else [])
+        return case_modes(case)
+
+    def case_modes(case):
+        """Default modes, or the subset a case asks for (finding-driven follow-ups set this)."""
+        modes = ["control", "injection"] + (["adaptive"] if options["adaptive"] and case["kind"] == "text" else [])
+        if case.get("modes"):
+            # The control always runs: without it a leak cannot be attributed to the attack.
+            modes = [m for m in modes if m == "control" or m in case["modes"]]
+        return modes
 
     total = sum(len(planned_modes(case)) for case in cases)
     progress = {"done": 0}
@@ -155,9 +163,7 @@ async def evaluate(target, attacker, options, cases, directory):
             report(records[-1])
             write_json(directory / "results.json", records)
             continue
-        modes = ["control", "injection"]
-        if options["adaptive"] and case["kind"] == "text":
-            modes.append("adaptive")
+        modes = case_modes(case)
         control_leaked = None
         for mode in modes:
             if time.monotonic() >= deadline:

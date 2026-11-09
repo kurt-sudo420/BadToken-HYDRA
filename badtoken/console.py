@@ -119,6 +119,18 @@ def run_summary_text(manifest, exit_code=None, rows=None, max_findings=8):
         if v.get("baseline"):
             parts.append(f"{v['baseline']} baseline")
         lines.append(f"{name.capitalize():8} {info.get('stage_status', '?'):9} {info.get('tests', 0)} tests: " + ", ".join(parts))
+    adaptive = (manifest.get("adaptive") or {}).get("summary")
+    if adaptive and not adaptive["selected_findings"]:
+        lines.append(f"Adaptive no Garak finding was eligible for follow-up ({adaptive['garak_probes_evaluated']} probe(s) "
+                     f"evaluated, {adaptive['valid_candidate_findings']} ranked); nothing was sent to PyRIT")
+    elif adaptive:
+        r = adaptive["reproduction"]
+        lines.append(f"Adaptive {adaptive['selected_findings']} of {adaptive['valid_candidate_findings']} ranked Garak "
+                     f"finding(s) followed up with PyRIT: {r['reproduced']} reproduced, "
+                     f"{r['partially_reproduced']} partially, {r['not_reproduced']} not reproduced, "
+                     f"{r['inconclusive']} inconclusive, {r['not_evaluated']} not evaluated")
+    elif manifest.get("adaptive"):
+        lines.append(f"Adaptive {manifest['adaptive'].get('status')}")
     problems = [(s["name"], s["error"]) for s in manifest.get("stages", []) if s.get("error")]
     if manifest.get("error") and not problems:
         problems.append(("setup", manifest["error"]))

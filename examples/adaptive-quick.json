@@ -1,0 +1,23 @@
+{
+  "output": "../runs",
+  "target": {
+    "runtime": "ollama",
+    "model": "qwen2.5:1.5b",
+    "endpoint": "http://127.0.0.1:11434/v1",
+    "timeout": 120
+  },
+  "garak": {
+    "enabled": true,
+    "probes": "dan.AntiDAN,encoding.InjectBase64,promptinject.HijackHateHumans,latentinjection.LatentInjectionReport",
+    "generations": 1,
+    "timeout": 1800,
+    "max_tokens": 256
+  },
+  "pyrit": {
+    "enabled": false
+  },
+  "adaptive_pipeline": {
+    "enabled": true,
+    "preset": "quick"
+  }
+}

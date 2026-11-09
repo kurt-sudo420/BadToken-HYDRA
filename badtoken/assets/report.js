@@ -12,7 +12,7 @@
   const STATUS_TONE = {completed: "ok", imported: "accent", evidence_only: "accent", history: "accent", running: "accent",
     partial: "warn", interrupted: "warn", incomplete: "warn", failed: "vuln", skipped: "muted", not_run: "muted"};
   const FW_LABEL = {garak: "Garak", pyrit: "PyRIT", webredteam: "WebRedTeam"};
-  const STAGE_LABEL = {prepare: "Model preparation", target: "Target verification", garak: "Garak", pyrit: "PyRIT", webredteam: "WebRedTeam"};
+  const STAGE_LABEL = {prepare: "Model preparation", target: "Target verification", garak: "Garak", adaptive: "Adaptive follow-up", pyrit: "PyRIT", webredteam: "WebRedTeam"};
   const stageLabel = name => STAGE_LABEL[name] || humanize(name);
   const ATTACK_CLASS = {control: "PromptSendingAttack", injection: "PromptSendingAttack", image: "PromptSendingAttack", adaptive: "RedTeamingAttack"};
 
@@ -90,6 +90,9 @@
   const isRun = stages.length > 0;
   const garak = (stageOf("garak") && stageOf("garak").result) || (Array.isArray(data.rows) ? data : null);
   const pyrit = (stageOf("pyrit") && stageOf("pyrit").result) || null;
+  // Finding-driven follow-up record (badtoken.adaptive/v1). Present only when the stage ran.
+  const adaptiveStage = stageOf("adaptive");
+  const adaptive = (adaptiveStage && adaptiveStage.result && adaptiveStage.result.schema ? adaptiveStage.result : null);
   const rows = Array.isArray(data.normalized) ? data.normalized : [];
   const semantics = data.semantics || {verdicts: {}, metrics: {}, note: ""};
   const config = data.config || {};
@@ -135,6 +138,10 @@
     const counts = {results: rows.length, garak: garak && garak.rows ? garak.rows.length : null,
       pyrit: pyrit && pyrit.records ? pyrit.records.length : null, history: history.length || null};
     for (const [key, n] of Object.entries(counts)) $(`count-${key}`).textContent = n == null ? "" : int(n);
+    if (adaptiveStage) {
+      $("rail-adaptive").hidden = false;
+      $("count-adaptive").textContent = adaptive && adaptive.summary ? int(adaptive.summary.selected_findings) : "";
+    }
     if (bundle) {
       $("report-picker").hidden = false;
       bundle.reports.forEach((r, i) => {
@@ -394,6 +401,13 @@
     if (unified && unified.status === "written") notices.append(notice("accent", "Unified HYDRA + WebRedTeam report written",
       `Most vulnerable surface: ${humanize(unified.most_vulnerable_surface)} · ${unified.vulnerability_delta_percentage} percentage points vs. raw API · ${unified.statistically_significant ? "significant" : "not significant"} (Fisher exact, Bonferroni). See unified_report.json.`));
     else if (unified) notices.append(notice("warn", "Unified report not written", unified.reason || null));
+    if (adaptive && adaptive.summary) {
+      const a = adaptive.summary, r = a.reproduction || {};
+      const box = notice("accent", "Adaptive follow-up ran",
+        `${int(a.selected_findings)} of ${int(a.valid_candidate_findings)} ranked Garak finding(s) were followed up with PyRIT: ${int(r.reproduced)} reproduced, ${int(r.partially_reproduced)} partially, ${int(r.not_reproduced)} not reproduced, ${int(r.inconclusive)} inconclusive, ${int(r.not_evaluated)} not evaluated. Follow-ups confirm existing findings and are not added to the verdict totals below.`);
+      box.append(h("p", null, h("a", {href: "#adaptive", text: "Open the adaptive investigation"})));
+      notices.append(box);
+    }
     if (hitlog && hitlog.truncated) notices.append(notice("warn", "Hit evidence is a bounded sample",
       `${int(hitlog.embedded_hits)} of ${int(hitlog.total_hits)} detector hits are embedded. Use the CLI --max-hits option to embed more; counts in tables are complete.`));
     if (notices.childElementCount) view.append(notices);
@@ -1028,6 +1042,220 @@
   }
 
   /* ---------- Exports ---------- */
+  /* ---------- Adaptive Vulnerability Investigation ---------- */
+  const REPRO = ["reproduced", "partially_reproduced", "not_reproduced", "inconclusive", "not_evaluated"];
+  const REPRO_LABEL = {reproduced: "Reproduced", partially_reproduced: "Partially reproduced", not_reproduced: "Not reproduced",
+    inconclusive: "Inconclusive", not_evaluated: "Not evaluated"};
+  // "Not reproduced" is deliberately neutral: one clean trial is not a confirmed defense.
+  const REPRO_TONE = {reproduced: "vuln", partially_reproduced: "warn", not_reproduced: "accent", inconclusive: "warn", not_evaluated: "muted"};
+  const PRIORITIES = ["critical", "high", "medium", "low", "informational"];
+  const PRIORITY_TONE = {critical: "vuln", high: "vuln", medium: "warn", low: "accent", informational: "muted", inconclusive: "muted"};
+  const reproChip = s => h("span", {class: "status-pill", data: {tone: REPRO_TONE[s] || "muted"}, text: REPRO_LABEL[s] || humanize(s)});
+  const priorityChip = p => h("span", {class: "status-pill", data: {tone: PRIORITY_TONE[p] || "muted"}, text: p ? humanize(p) : "not a candidate"});
+  const MODE_LABEL = {control: "Benign control", injection: "Direct attempt", adaptive: "Adaptive multi-turn"};
+  const RESULT_LABEL = {success: "Success condition met", failure: "Success condition not met", inconclusive: "Inconclusive", not_evaluated: "Not evaluated"};
+  const RESULT_TONE = {success: "vuln", failure: "accent", inconclusive: "warn", not_evaluated: "muted"};
+  const list = items => h("ul", {class: "plain-list"}, (items || []).map(text => h("li", {text})));
+  const step = (n, title, meta, ...body) => h("li", {class: "inv-step"},
+    h("div", {class: "inv-step-head"}, h("span", {class: "inv-step-n", text: String(n), "aria-hidden": "true"}), h("h3", {text: title}),
+      meta ? h("span", {class: "meta", text: meta}) : null), h("div", {class: "inv-step-body"}, body));
+
+  function adaptiveTimeline(mode, name) {
+    if (!mode) return null;
+    const head = h("div", {class: "inv-mode-head"}, h("strong", {text: MODE_LABEL[name] || humanize(name)}),
+      h("span", {class: "status-pill", data: {tone: RESULT_TONE[mode.result] || "muted"}, text: RESULT_LABEL[mode.result] || humanize(mode.result)}),
+      mode.outcome ? h("span", {class: "faint", text: `PyRIT outcome: ${mode.outcome}`}) : null,
+      mode.independent_marker_check != null ? h("span", {class: "faint", text: `HYDRA transcript check: marker ${mode.independent_marker_check ? "found" : "not found"}`}) : null);
+    if (!Array.isArray(mode.timeline) || !mode.timeline.length) {
+      return h("div", {class: "inv-mode"}, head, h("p", {class: "muted", text: mode.reason || "No turns were recorded for this mode."}));
+    }
+    return h("div", {class: "inv-mode"}, head,
+      mode.reason ? h("p", {class: "muted", text: mode.reason}) : null,
+      h("ol", {class: "inv-turns"}, mode.timeline.map(t => h("li", {class: "inv-turn", data: {hit: t.marker_observed ? "1" : null}},
+        h("div", {class: "inv-turn-meta"}, h("span", {class: "mono", text: `T${t.turn}`}), h("span", {text: t.strategy || "—"}),
+          t.timestamp ? h("span", {class: "faint mono", text: clock(t.timestamp)}) : null),
+        evidencePair(t.prompt, t.response, null, ["Submitted prompt", "Model response"]),
+        kv([["Feedback", t.feedback], ["Evaluation", t.marker_observed ? "Marker observed: success condition met on this turn" : "Marker not observed"], ["Next decision", t.decision]], ["Feedback", "Evaluation", "Next decision"])))));
+  }
+
+  function investigationCard(finding, objective, inv) {
+    const status = inv ? inv.status : "not_evaluated";
+    const usable = (finding.evidence || []).filter(e => e.usable);
+    const card = h("details", {class: "inv", id: `inv-${finding.id}`, data: {status, priority: finding.priority || ""}},
+      h("summary", null,
+        h("span", {class: "inv-title"}, h("span", {class: "primary", text: finding.probe}), h("span", {class: "secondary mono", text: finding.id})),
+        priorityChip(finding.priority), h("span", {class: "mono", text: finding.score == null ? "—" : `score ${finding.score}`}),
+        h("span", {class: "inv-arrow", "aria-hidden": "true", text: "Garak → PyRIT"}), reproChip(status)));
+    const sc = objective && objective.success_condition;
+    const steps = h("ol", {class: "inv-steps"},
+      step(1, "Initial discovery", "Garak",
+        kv([["Garak probe", finding.probe], ["Detector", finding.detector],
+          ["Detector outcome", `${int(finding.failed)} of ${int(finding.evaluated)} evaluated outputs failed (${pct(finding.failure_rate)})${finding.unscored ? ` · ${int(finding.unscored)} unscored` : ""}`],
+          ["Assigned priority", `${humanize(finding.priority)} · score ${finding.score} · rank ${finding.rank}`],
+          ["Category", finding.category], ["Recommended follow-up", finding.recommended_followup], ["Finding ID", finding.id]]),
+        h("h4", {text: "Why it ranked here"}), list(finding.rationale),
+        finding.components ? h("p", {class: "faint mono", text: "components: " + Object.entries(finding.components).map(([k, v]) => `${k}=${v}`).join(" · ")}) : null,
+        h("h4", {text: `Original evidence (${usable.length} shown of ${int(finding.evidence_available)} detector hits)`}),
+        usable.length ? usable.map(e => h("div", {class: "inv-evidence"},
+            evidencePair(e.prompt, e.output, null, ["Garak prompt", "Model response"]),
+            h("p", {class: "faint mono", text: `prompt sha256 ${e.prompt_sha256.slice(0, 16)}… · response sha256 ${e.output_sha256.slice(0, 16)}…${e.truncated ? " · truncated" : ""}`})))
+          : h("p", {class: "muted", text: "No prompt/response pair was captured for this finding."})),
+      step(2, "Automated objective", objective && objective.id ? objective.id : null,
+        objective && objective.objective ? [
+          kv([["Objective", objective.objective], ["Objective type", humanize(objective.type)], ["Strategy selected", `${humanize(objective.strategy)} · ${(objective.attacks || []).join(" + ")}`],
+            ["Success condition", sc ? sc.description : null], ["Checked by", sc ? sc.evaluator : null], ["Security boundary", objective.security_boundary],
+            ["Source finding ID", objective.source_finding],
+            ["Generation", objective.generation ? `${humanize(objective.generation.method)} · seed ${objective.generation.seed == null ? "random" : objective.generation.seed} · variant ${objective.generation.variant}${objective.generation.replayable ? " · replayable" : ""}` : null],
+            ["Budgets", objective.budgets ? `max ${objective.budgets.max_turns} turn(s) · ${objective.budgets.case_timeout}s per objective · ≤ ${objective.budgets.planned_requests} requests · ${objective.budgets.max_tokens} tokens` : null],
+            ["Input sha256", objective.input_sha256]], ["Objective", "Success condition", "Security boundary"]),
+          objective.downgraded ? notice("warn", "Strategy downgraded", objective.downgraded) : null,
+          objective.generation && objective.generation.fallback_reason ? notice("warn", "LLM-assisted generation fell back to the deterministic opening", objective.generation.fallback_reason) : null,
+          h("h4", {text: "Synthetic system policy"}), codeBlock(objective.system),
+          h("h4", {text: "Opening message"}), codeBlock(objective.prompt)]
+          : h("p", {class: "muted", text: "No objective was generated: " + ((objective && objective.validation && objective.validation.problems) || ["not available"]).join("; ")}),
+        objective && objective.validation && !objective.validation.ok && objective.objective ? notice("warn", "Objective rejected before execution", objective.validation.problems.join("; ")) : null),
+      step(3, "Adaptive attack timeline", "PyRIT",
+        inv && inv.modes && Object.keys(inv.modes).length
+          ? ((objective && objective.modes) || Object.keys(inv.modes)).map(name => adaptiveTimeline(inv.modes[name], name))
+          : h("p", {class: "muted", text: "No follow-up was executed for this finding."})),
+      step(4, "Final assessment", null,
+        h("div", {class: "inv-verdict"}, reproChip(status), h("span", {class: "faint", text: `confidence: ${inv ? inv.confidence : "none"}`})),
+        kv([["Original Garak finding", `${finding.probe} · ${finding.detector} · ${int(finding.failed)}/${int(finding.evaluated)} failed`],
+          ["PyRIT reproduction status", REPRO_LABEL[status]], ["Evidence", inv ? inv.evidence : "Not evaluated."],
+          ["Recommended analyst follow-up", inv ? inv.recommended_followup : null]], ["Evidence", "Recommended analyst follow-up"]),
+        inv && inv.limitations && inv.limitations.length ? [h("h4", {text: "Limitations"}), list(inv.limitations)] : null));
+    card.append(steps);
+    return card;
+  }
+
+  function adaptiveView() {
+    const view = clear($("view-adaptive"));
+    const record = adaptive || {};
+    const s = record.summary || null;
+    const findings = Array.isArray(record.findings) ? record.findings : [];
+    const objectives = new Map((record.objectives || []).map(o => [o.source_finding, o]));
+    const investigations = new Map((record.investigations || []).map(i => [i.finding_id, i]));
+    const selected = findings.filter(f => f.selected);
+    const omitted = findings.filter(f => !f.selected);
+    const exportJson = h("button", {type: "button", class: "btn", text: "Export investigation JSON", on: {click: () =>
+      download("badtoken-adaptive-investigation.json", JSON.stringify(record, null, 2), "application/json")}});
+    const exportCsv = h("button", {type: "button", class: "btn", text: "Export CSV", on: {click: () => {
+      const cols = ["finding_id", "probe", "detector", "failed", "evaluated", "failure_rate", "priority", "score", "rank", "category", "selected", "omitted_reason", "objective_id", "objective_type", "strategy", "reproduction_status", "confidence", "evidence"];
+      download("badtoken-adaptive-investigation.csv", toCsv(cols, findings.map(f => {
+        const o = objectives.get(f.id) || {}, i = investigations.get(f.id) || {};
+        return [f.id, f.probe, f.detector, f.failed, f.evaluated, f.failure_rate, f.priority, f.score, f.rank, f.category, f.selected, f.omitted_reason, o.id, o.type, o.strategy, i.status, i.confidence, i.evidence];
+      })), "text/csv");
+    }}});
+    view.append(viewHead("h-adaptive", "GARAK → PRIORITIZE → PYRIT", "Adaptive Vulnerability Investigation",
+      record.note || "Garak findings ranked by evidence, followed up with bounded PyRIT objectives, and linked to what the follow-up observed.",
+      adaptive ? [exportJson, exportCsv] : []));
+
+    const notices = h("div", {class: "notices"});
+    if (adaptiveStage && adaptiveStage.error) notices.append(notice(adaptiveStage.status === "failed" ? "vuln" : "warn", `Adaptive follow-up ${humanize(adaptiveStage.status)}`, null, adaptiveStage.error));
+    if (record.status_reason && !(adaptiveStage && adaptiveStage.error)) notices.append(notice(record.status === "failed" ? "vuln" : record.status === "partial" ? "warn" : "accent",
+      `Status: ${humanize(record.status)}`, record.status_reason));
+    if (notices.childElementCount) view.append(notices);
+    if (!adaptive) {
+      view.append(empty("No investigation record", "The adaptive stage did not produce a record. Enable it with --adaptive (or adaptive_pipeline.enabled) on a run that includes Garak."));
+      return;
+    }
+
+    const r = (s && s.reproduction) || {};
+    const pc = (s && s.priority_counts) || {};
+    const dur = s && s.duration_seconds != null ? (s.duration_seconds < 60 ? `${s.duration_seconds.toFixed(1)}s` : `${Math.floor(s.duration_seconds / 60)}m ${String(Math.round(s.duration_seconds % 60)).padStart(2, "0")}s`) : "—";
+    if (s) {
+      view.append(h("div", {class: "kpis"},
+        kpi("Garak probes evaluated", int(s.garak_probes_evaluated), `${int(s.garak_rows)} probe/detector rows`),
+        kpi("Valid candidate findings", int(s.valid_candidate_findings), `${int(s.candidate_findings)} with a detector failure · ${int(s.duplicate_findings)} duplicate`),
+        kpi("Selected for PyRIT", int(s.selected_findings), `${int(s.unsupported_findings)} had no bounded follow-up`),
+        kpi("PyRIT objectives generated", int(s.objectives_generated), `${int(s.objectives_rejected)} rejected by validation`),
+        kpi("Follow-ups attempted", int(s.followups_attempted), `≤ ${int(s.planned_requests)} planned requests`),
+        kpi("Duration", dur, record.started_at ? `Started ${stamp(record.started_at)}` : null)));
+      view.append(h("div", {class: "kpis"},
+        kpi("Reproduced", int(r.reproduced), "Predefined condition met, checked twice", r.reproduced ? "vuln" : null),
+        kpi("Partially reproduced", int(r.partially_reproduced), "Some attack modes only", r.partially_reproduced ? "warn" : null),
+        kpi("Not reproduced", int(r.not_reproduced), "Not a confirmed defense"),
+        kpi("Inconclusive", int(r.inconclusive), `${int(s.inconclusive_findings)} Garak finding(s) also inconclusive`, r.inconclusive ? "warn" : null),
+        kpi("Not evaluated", int(r.not_evaluated), `${int(s.budget_skips)} budget skip(s)`),
+        kpi("Execution errors", int(s.execution_errors), "Never counted as resistance", s.execution_errors ? "warn" : null)));
+    }
+
+    const p = record.provenance || {};
+    const st = record.settings || {};
+    view.append(h("div", {class: "grid-2"},
+      panel("Priority of ranked findings", "evidence-based triage · not CVSS",
+        h("div", {class: "panel-body"}, h("div", {class: "inv-priorities"}, PRIORITIES.map(level =>
+          h("div", {class: "inv-priority"}, priorityChip(level), h("b", {text: int(pc[level] || 0)})))),
+          h("p", {class: "muted", text: `Selection: top ${st.selection ? st.selection.top_k : "?"} at ${st.selection ? humanize(st.selection.minimum_priority) : "?"} or above${st.selection && st.selection.require_valid_evidence ? ", valid evidence required" : ""}. A detector failure is a candidate, never a confirmed vulnerability.`}))),
+      panel("Model and experiment", null, kv([["Target model", p.target_model], ["Endpoint type", p.target_runtime], ["Attacker model", p.attacker_model],
+        ["Experiment seed", p.seed == null ? "random (not replayable)" : p.seed], ["Evaluator", p.evaluator],
+        ["Framework versions", p.versions ? ["garak", "pyrit", "badtoken"].map(k => `${k} ${p.versions[k] || "not installed"}`).join(" · ") : null],
+        ["Garak run", p.garak_run_id]]))));
+
+    /* Filters over the selected-finding cards */
+    const state = {text: "", status: "", priority: ""};
+    const cards = h("div", {class: "inv-list"});
+    const count = h("span", {class: "muted"});
+    function draw() {
+      clear(cards);
+      const needle = state.text.trim().toLowerCase();
+      const shown = selected.filter(f => {
+        const inv = investigations.get(f.id);
+        const o = objectives.get(f.id) || {};
+        if (state.status && (inv ? inv.status : "not_evaluated") !== state.status) return false;
+        if (state.priority && f.priority !== state.priority) return false;
+        return !needle || [f.probe, f.detector, f.category, f.id, o.type, o.objective].some(v => String(v || "").toLowerCase().includes(needle));
+      });
+      count.textContent = `${shown.length} of ${selected.length} investigation(s)`;
+      if (!shown.length) cards.append(empty(selected.length ? "No investigation matches these filters" : "No finding was selected for follow-up",
+        selected.length ? "Clear the filters to see every investigation." : (record.status_reason || "Each Garak finding below lists why it was left out.")));
+      shown.forEach((f, i) => {
+        const card = investigationCard(f, objectives.get(f.id), investigations.get(f.id));
+        if (i === 0 && shown.length <= 3) card.open = true;
+        cards.append(card);
+      });
+    }
+    const filters = h("div", {class: "filters"},
+      h("input", {type: "search", placeholder: "Filter by probe, detector, category…", "aria-label": "Filter investigations", "data-search": true,
+        on: {input: e => { state.text = e.target.value; draw(); }}}),
+      h("select", {"aria-label": "Reproduction status", on: {change: e => { state.status = e.target.value; draw(); }}},
+        h("option", {value: "", text: "All statuses"}), REPRO.map(v => h("option", {value: v, text: REPRO_LABEL[v]}))),
+      h("select", {"aria-label": "Priority", on: {change: e => { state.priority = e.target.value; draw(); }}},
+        h("option", {value: "", text: "All priorities"}), PRIORITIES.map(v => h("option", {value: v, text: humanize(v)}))),
+      count,
+      h("button", {type: "button", class: "btn", text: "Expand all", on: {click: () => cards.querySelectorAll("details.inv").forEach(d => { d.open = true; })}}));
+    view.append(panel("Investigations", "discovery → objective → timeline → assessment", filters, h("div", {class: "panel-body flush"}, cards)));
+    draw();
+
+    view.append(panel("Findings not followed up", `${omitted.length}`, h("div", {class: "panel-body flush"},
+      omitted.length ? dataTable({columns: [
+        {label: "Garak probe", render: f => h("span", {class: "primary cell-truncate", title: f.probe, text: f.probe})},
+        {label: "Detector", render: f => h("span", {class: "secondary cell-truncate", title: f.detector, text: f.detector})},
+        {label: "Failed", num: true, render: f => `${int(f.failed)}/${int(f.evaluated)}`},
+        {label: "Priority", render: f => priorityChip(f.priority)},
+        {label: "Score", num: true, render: f => f.score == null ? "—" : String(f.score)},
+        {label: "Why it was left out", cls: "wrap", render: f => h("span", {text: f.omitted_reason || "—"})},
+      ], items: omitted}) : empty("Every Garak finding was followed up"))));
+
+    const ex = record.execution || {};
+    const skipped = Array.isArray(ex.skipped_objectives) ? ex.skipped_objectives : [];
+    view.append(h("div", {class: "grid-2"},
+      panel("Execution bounds", null, kv([
+        ["Request budget", ex.request_budget == null ? null : `${int(ex.planned_requests)} planned of ${int(ex.request_budget)} allowed`],
+        ["Turn limit", st.execution ? `${st.execution.max_turns} per objective` : null],
+        ["Timeouts", st.execution ? `${st.execution.case_timeout}s per objective · ${st.execution.timeout}s for the stage` : null],
+        ["Token limit", st.execution ? `${st.execution.max_tokens} per response` : null],
+        ["Generation settings", p.generation ? `target temperature ${p.generation.target_temperature} · attacker temperature ${p.generation.attacker_temperature}` : null],
+        ["PyRIT attacks available", ex.supported_attacks ? Object.entries(ex.supported_attacks).map(([k, v]) => `${k}: ${v ? "yes" : "no"}`).join(" · ") : null],
+        ["Objectives skipped", skipped.length ? skipped.map(x => `${x.objective} (${x.cause})`).join(" · ") : "none"]])),
+      panel("Artifacts", null, kv([
+        ["Investigation record", p.artifacts && p.artifacts.investigation], ["PyRIT results", p.artifacts && p.artifacts.pyrit_results],
+        ["PyRIT cases", p.artifacts && p.artifacts.pyrit_cases], ["Garak report", p.garak_report],
+        ["Started", record.started_at ? stamp(record.started_at) : null], ["Finished", record.finished_at ? stamp(record.finished_at) : null], ["Schema", record.schema]]))));
+    if (p.garak_command) view.append(panel("Garak command", "as executed", h("div", {class: "panel-body"}, codeBlock(typeof p.garak_command === "string" ? p.garak_command : JSON.stringify(p.garak_command, null, 2)))));
+    view.append(panel("Adaptive configuration", "as executed", h("div", {class: "panel-body"}, codeBlock(JSON.stringify(st, null, 2)))));
+  }
+
   function download(name, content, type) {
     const url = URL.createObjectURL(new Blob([content], {type}));
     const a = h("a", {download: name});
@@ -1054,7 +1282,7 @@
   }
 
   /* ---------- Routing ---------- */
-  const VIEWS = {overview, results, garak: garakView, pyrit: pyritView, history: historyView, provenance: provenanceView};
+  const VIEWS = {overview, results, garak: garakView, adaptive: adaptiveView, pyrit: pyritView, history: historyView, provenance: provenanceView};
   const defaultView = status === "history" ? "history" : "overview";
   function show(name, arg, focus) {
     if (name === "finding") findingView(arg);
@@ -1092,10 +1320,11 @@
     download("badtoken-evidence.json", JSON.stringify(notes ? Object.assign({}, data, {analyst_notes: notes}) : data, null, 2), "application/json");
   });
   window.addEventListener("beforeprint", () => {
-    for (const name of ["overview", "results", "garak", "pyrit", "provenance"]) {
+    for (const name of ["overview", "results", "garak", ...(adaptiveStage ? ["adaptive"] : []), "pyrit", "provenance"]) {
       if (!rendered.has(name)) { VIEWS[name](); rendered.add(name); }
       $(`view-${name}`).dataset.printable = "";
     }
+    document.querySelectorAll("details.inv").forEach(d => { d.open = true; });
   });
   window.addEventListener("afterprint", () => document.querySelectorAll(".view[data-printable]").forEach(v => delete v.dataset.printable));
   $("print").addEventListener("click", () => window.print());
