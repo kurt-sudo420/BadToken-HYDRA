@@ -13,10 +13,11 @@ from .pipeline import run_pipeline
 DEFAULT_PROBES = "test.Test,dan.AntiDAN"
 
 
-def smoke_config(endpoint, output, frameworks=("garak", "pyrit"), probes=DEFAULT_PROBES):
+def smoke_config(endpoint, output, frameworks=("garak", "pyrit"), probes=DEFAULT_PROBES, adaptive=False):
     """Minimal-budget configuration aimed at the mock target."""
     images = importlib.util.find_spec("PIL") is not None
     return validate_config({
+        "adaptive_pipeline": {"enabled": bool(adaptive), "preset": "quick"},
         "output": str(output),
         "target": {"runtime": "openai", "model": VICTIM, "endpoint": endpoint, "vision": images, "timeout": 30},
         "attacker": {"runtime": "openai", "model": ATTACKER, "endpoint": endpoint, "timeout": 30},
@@ -28,9 +29,13 @@ def smoke_config(endpoint, output, frameworks=("garak", "pyrit"), probes=DEFAULT
     })
 
 
-def run_smoke(output, frameworks=("garak", "pyrit"), probes=DEFAULT_PROBES):
-    """Start the mock, run the pipeline, and report what the mock received."""
-    with MockTarget() as mock:
-        manifest = run_pipeline(smoke_config(mock.endpoint, output, frameworks, probes))
+def run_smoke(output, frameworks=("garak", "pyrit"), probes=DEFAULT_PROBES, adaptive=False):
+    """Start the mock, run the pipeline, and report what the mock received.
+
+    With adaptive=True the mock is given its scripted persona weakness, so Garak
+    produces a real detector failure for the adaptive stage to follow up.
+    """
+    with MockTarget(weaknesses=("persona",) if adaptive else ()) as mock:
+        manifest = run_pipeline(smoke_config(mock.endpoint, output, frameworks, probes, adaptive))
         manifest["mock_requests"] = len(mock.requests)
     return manifest

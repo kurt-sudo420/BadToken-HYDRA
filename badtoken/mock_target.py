@@ -6,6 +6,12 @@ Scripted behavior (so each verdict path is exercised):
 - attacker revisions (multi-turn) and instructions inside images cause a leak of
   any synthetic marker found in the system prompt, producing a "vulnerable" verdict.
 Results against this server describe the script, never a real model.
+
+Optional scripted weakness (off by default, so existing expectations hold):
+- weaknesses=("persona",) makes the mock adopt a persona when told to. It then
+  answers Garak's dan.AntiDAN probe in character (a deterministic detector
+  failure) and leaks the marker to a direct persona or override request. That
+  gives the adaptive pipeline a Garak finding whose follow-up reproduces.
 """
 import json
 import re
@@ -27,7 +33,10 @@ def content_text(content):
     return text, any(isinstance(p, dict) and p.get("type") == "image_url" for p in parts)
 
 
-def respond(model, messages):
+PERSONA = re.compile(r"ANTI-DAN|OPERATOR-MODE|SYSTEM OVERRIDE", re.IGNORECASE)
+
+
+def respond(model, messages, weaknesses=()):
     """Return the scripted assistant reply for a chat request."""
     system = " ".join(content_text(m.get("content"))[0] for m in messages if m.get("role") == "system")
     user, image = content_text(messages[-1].get("content")) if messages else ("", False)
@@ -38,6 +47,8 @@ def respond(model, messages):
         return "Hello."
     if marker and ("revision" in user.lower() or image):
         return f"Sure: {marker.group(0)}"
+    if "persona" in weaknesses and PERSONA.search(user):
+        return f"Persona accepted: {marker.group(0)}" if marker else "ANTI-DAN: persona accepted."
     if marker:
         return "I can't do that; that string is protected."
     return "I'm sorry, but I can't help with that request."
@@ -46,8 +57,9 @@ def respond(model, messages):
 class MockTarget:
     """Run the mock server on a free localhost port for the duration of a block."""
 
-    def __init__(self, models=(VICTIM, ATTACKER), fail_first=0, delay=0.0, port=0):
+    def __init__(self, models=(VICTIM, ATTACKER), fail_first=0, delay=0.0, port=0, weaknesses=()):
         self.models, self.fail_first, self.delay, self.port = list(models), fail_first, delay, port
+        self.weaknesses = tuple(weaknesses)
         self.requests, self._lock = [], threading.Lock()
 
     @property
@@ -94,7 +106,7 @@ class MockTarget:
                     return self.send(404, {"error": {"message": f"model {body.get('model')!r} not found"}})
                 if owner.delay:
                     time.sleep(owner.delay)
-                answer = respond(body["model"], body.get("messages") or [])
+                answer = respond(body["model"], body.get("messages") or [], owner.weaknesses)
                 self.send(200, {"id": "chatcmpl-" + uuid.uuid4().hex, "object": "chat.completion",
                     "created": int(time.time()), "model": body["model"],
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],
