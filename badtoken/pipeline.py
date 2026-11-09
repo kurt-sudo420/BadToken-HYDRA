@@ -52,7 +52,11 @@ def preflight(config):
         if not installed["torch"] or not installed["transformers"]:
             raise RuntimeError("Install badtoken[models] to prepare or serve Hugging Face models")
     load_cases(config.get("cases"))
-    return {name: problem for name in enabled_frameworks(config) if (problem := version_problem(name, config))}
+    problems = {name: problem for name in enabled_frameworks(config) if (problem := version_problem(name, config))}
+    if config["adaptive_pipeline"]["enabled"] and (problem := version_problem("pyrit", config)):
+        # Follow-ups run through PyRIT even when the standard PyRIT stage is disabled.
+        problems["adaptive"] = problem
+    return problems
 
 
 @contextmanager
@@ -103,6 +107,10 @@ def plan(config):
     return {"sequence": ["prepare abliterated checkpoint" if config["prepare"]["enabled"] else "use existing model",
                           "start local server" if config["target"]["runtime"] == "transformers" else "verify endpoint model",
                           "Garak --spec " + selection_spec(config["garak"]) if config["garak"]["enabled"] else "Garak disabled",
+                          ("adaptive follow-up: prioritize Garak findings, top "
+                           f"{config['adaptive_pipeline']['selection']['top_k']} at "
+                           f"{config['adaptive_pipeline']['selection']['minimum_priority']} or above -> PyRIT objectives")
+                          if config["adaptive_pipeline"]["enabled"] else "adaptive follow-up disabled",
                           "PyRIT instruction and image tests" if config["pyrit"]["enabled"] else "PyRIT disabled",
                           ("WebRedTeam Neon Lab across " + ", ".join(config["webredteam"]["surfaces"]))
                           if config["webredteam"]["enabled"] else "WebRedTeam disabled",
@@ -143,8 +151,33 @@ def webredteam_stage(c, target, directory):
     return stage_status(result), result
 
 
+def adaptive_stage(c, target, directory, garak_result, context):
+    """Follow up prioritized Garak findings with PyRIT (see badtoken/adaptive)."""
+    from .adaptive import investigate
+    attacker = c.get("attacker", target)
+    if attacker.get("_same_as_target"):
+        attacker = target
+    settings = c["adaptive_pipeline"]
+    if attacker != target and (settings["execution"]["multi_turn"] or settings["objectives"]["generation"] == "llm_assisted"):
+        o = c["orchestration"]
+        check_model(attacker, o["discovery_retries"], o["retry_delay"])
+    command = directory / "garak" / "command.json"
+    context = dict(context, garak_command=json.loads(command.read_text(encoding="utf-8")) if command.is_file() else None)
+    return investigate(garak_result, target, attacker, settings, directory / "adaptive", context)
+
+
+def adaptive_digest(stage, directory):
+    """Small manifest entry; the full record is the stage result and adaptive/investigation.json."""
+    result = stage.get("result") or {}
+    return {"status": result.get("status", stage["status"]), "stage_status": stage["status"],
+            "summary": result.get("summary"), "schema": result.get("schema"),
+            "files": {"investigation": str(directory / "adaptive" / "investigation.json")}}
+
+
 # Registry of evaluation frameworks; new HYDRA modules register here.
 STAGES = {"garak": garak_stage, "pyrit": pyrit_stage, "webredteam": webredteam_stage}
+# Stages whose failure is isolated like a framework's, without being a framework.
+ISOLATED = set(STAGES) | {"adaptive"}
 
 
 def now():
@@ -154,11 +187,14 @@ def now():
 def overall_status(manifest, frameworks):
     """completed: every framework finished cleanly; failed: none produced results."""
     stages = {s["name"]: s["status"] for s in manifest["stages"]}
-    if any(s == "failed" for name, s in stages.items() if name not in STAGES):
+    if any(s == "failed" for name, s in stages.items() if name not in ISOLATED):
         return "failed"
     states = [stages.get(name, "not_run") for name in frameworks]
     if states and all(s in {"failed", "skipped", "not_run"} for s in states):
         return "failed"
+    if "adaptive" in stages and stages["adaptive"] not in {"completed", "skipped"}:
+        # A failed follow-up never hides framework results, but the run is not clean.
+        return "partial"
     return "completed" if all(s == "completed" for s in states) else "partial"
 
 
@@ -252,6 +288,24 @@ def run_pipeline(config):
                                f"{type(exc).__name__}: {exc}")
                 if stage["status"] == "failed" and o["fail_fast"]:
                     halted = name
+                if name == "garak" and c["adaptive_pipeline"]["enabled"]:
+                    garak_result = stage.get("result")
+                    stage = begin("adaptive")
+                    if halted:
+                        finish(stage, "skipped", error=f"Not run: fail_fast after {halted} failed")
+                    elif problems.get("adaptive"):
+                        finish(stage, "failed", error=problems["adaptive"])
+                    else:
+                        try:
+                            status, result = adaptive_stage(c, target, directory, garak_result,
+                                                            {"run_id": run_id, "versions": manifest["versions"]})
+                            finish(stage, status, result, result.get("status_reason") if status == "skipped" else None)
+                        except Exception as exc:
+                            log.debug("stage adaptive traceback", exc_info=True)
+                            finish(stage, "failed", getattr(exc, "result", None) if isinstance(exc, StageError) else None,
+                                   f"{type(exc).__name__}: {exc}")
+                    if stage["status"] == "failed" and o["fail_fast"]:
+                        halted = "adaptive"
         manifest["status"] = overall_status(manifest, frameworks)
     except KeyboardInterrupt:
         manifest.update(status="interrupted", error="Interrupted by user")
@@ -275,6 +329,9 @@ def run_pipeline(config):
             write_results(directory, manifest["results"])
             manifest["results"].pop("results")  # full rows live in results.json(l); keep the manifest small
             manifest["results"]["files"] = {k: str(directory / k) for k in ("results.json", "results.jsonl", "summary.md")}
+            for stage in manifest["stages"]:
+                if stage["name"] == "adaptive":
+                    manifest["adaptive"] = adaptive_digest(stage, directory)
             if "webredteam" in frameworks:
                 from .unified import write_unified
                 manifest["unified_report"] = write_unified(manifest, directory / "unified_report.json")

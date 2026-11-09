@@ -77,7 +77,8 @@ def validate_config(raw, base=None):
     c = copy.deepcopy(raw)
     if not isinstance(c, dict):
         raise ValueError("Configuration must be an object")
-    allowed = {"target", "attacker", "prepare", "garak", "pyrit", "webredteam", "output", "cases", "orchestration"}
+    allowed = {"target", "attacker", "prepare", "garak", "pyrit", "webredteam", "output", "cases", "orchestration",
+               "adaptive_pipeline"}
     if set(c) - allowed:
         raise ValueError(f"Unknown configuration fields: {set(c) - allowed}")
     def absolute(p):
@@ -227,7 +228,12 @@ def validate_config(raw, base=None):
         w["python"] = absolute(w["python"])
         if not Path(w["python"]).is_file():
             raise ValueError(f"webredteam.python does not exist: {w['python']}")
-    if p["enabled"] and p["adaptive"] and "attacker" not in c:
+    from .adaptive.settings import validate_adaptive
+    a = c["adaptive_pipeline"] = validate_adaptive(c.get("adaptive_pipeline"))
+    if a["enabled"] and not g["enabled"]:
+        raise ValueError("adaptive_pipeline needs Garak findings to follow up; enable garak (or drop --adaptive)")
+    needs_attacker = a["enabled"] and (a["execution"]["multi_turn"] or a["objectives"]["generation"] == "llm_assisted")
+    if ((p["enabled"] and p["adaptive"]) or needs_attacker) and "attacker" not in c:
         # Resolve this sentinel after preparation replaces the target model path.
         c["attacker"] = copy.deepcopy(c["target"])
         c["attacker"]["_same_as_target"] = True

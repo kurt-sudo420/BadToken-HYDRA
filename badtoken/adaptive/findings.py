@@ -1,0 +1,135 @@
+"""Turn a Garak summary into deduplicated candidate findings.
+
+Garak reports one row per probe/detector pair, and several detectors usually
+score the same generated outputs. Counting rows would count one weakness
+several times, so a finding is one probe: its detector rows are kept as
+evidence and the most trustworthy failing detector represents it.
+"""
+import hashlib
+import json
+from pathlib import Path
+
+from .taxonomy import category_for, detector_confidence
+
+EVIDENCE_PER_FINDING = 3
+TEXT_LIMIT = 4000
+
+
+def sha256(text):
+    return hashlib.sha256(str(text if text is not None else "").encode("utf-8")).hexdigest()
+
+
+def finding_id(probe):
+    return "GF-" + sha256("garak:" + probe)[:10]
+
+
+def _evidence(hit):
+    prompt, output = hit.get("prompt") or "", hit.get("output") or ""
+    return {"prompt": prompt[:TEXT_LIMIT], "output": output[:TEXT_LIMIT], "score": hit.get("score"),
+            "detector": hit.get("detector"), "attempt_id": hit.get("attempt_id"),
+            "truncated": bool(hit.get("text_truncated")) or len(prompt) > TEXT_LIMIT or len(output) > TEXT_LIMIT,
+            "prompt_sha256": sha256(prompt), "output_sha256": sha256(output),
+            "usable": bool(prompt.strip() and output.strip())}
+
+
+def full_hitlog_evidence(path, per_pair=EVIDENCE_PER_FINDING):
+    """Stream a Garak hitlog and keep a few hits per probe/detector pair.
+
+    The summary embeds only the first N hits of a scan, which on a large scan
+    covers the first probes alphabetically and nothing after them. Reading the
+    file keeps memory bounded while giving every probe its evidence.
+    """
+    from ..hitlogs import normalize_hit
+    kept, counts = {}, {}
+    with Path(path).open(encoding="utf-8-sig") as handle:
+        for line_number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            try:
+                hit = normalize_hit(json.loads(line), line_number)
+            except (ValueError, TypeError, KeyError):
+                continue  # malformed lines are already reported by the Garak stage
+            key = (hit["probe"], hit["detector"])
+            counts[key] = counts.get(key, 0) + 1
+            if counts[key] <= per_pair:
+                kept.setdefault(hit["probe"], []).append(hit)
+    return kept, counts
+
+
+def build_findings(summary, mapping=None, confidence_overrides=None):
+    """One finding per Garak probe that has at least one evaluated detector row.
+
+    Probes whose every detector passed are returned too (with failed == 0) so the
+    investigation can state why each one was not followed up.
+    """
+    if not summary:
+        return []
+    hitlog = summary.get("hitlog") or {}
+    hits, counts, sampled = {}, None, bool(hitlog.get("truncated"))
+    if sampled and hitlog.get("source") and Path(hitlog["source"]).is_file():
+        # The embedded sample is incomplete but the original file is here: use it.
+        hits, counts = full_hitlog_evidence(hitlog["source"])
+        sampled = False
+    else:
+        for hit in hitlog.get("hits", []):
+            hits.setdefault(hit.get("probe"), []).append(hit)
+    by_probe = {}
+    for row in summary.get("rows", []):
+        by_probe.setdefault(row["probe"], []).append(row)
+    findings = []
+    for probe, rows in by_probe.items():
+        detectors = []
+        for row in rows:
+            detectors.append({"detector": row["detector"], "failed": row["failed"], "evaluated": row["evaluated"],
+                              "unscored": row.get("unscored", 0), "failure_rate": row["failure_rate"],
+                              "confidence": detector_confidence(row["detector"], confidence_overrides)})
+        failing = [d for d in detectors if d["evaluated"] and d["failed"]]
+        # Represent the probe by its most trustworthy failing detector, not its noisiest.
+        primary = max(failing or detectors, key=lambda d: (d["confidence"], d["failure_rate"] or 0, d["evaluated"]))
+        probe_hits = hits.get(probe, [])
+        chosen = [h for h in probe_hits if h.get("detector") == primary["detector"]] or probe_hits
+        seen, evidence = set(), []
+        for hit in chosen:
+            item = _evidence(hit)
+            key = (item["prompt_sha256"], item["output_sha256"])
+            if key in seen:
+                continue
+            seen.add(key)
+            evidence.append(item)
+            if len(evidence) >= EVIDENCE_PER_FINDING:
+                break
+        findings.append({
+            "id": finding_id(probe), "source": "garak", "probe": probe, "family": probe.split(".", 1)[0],
+            "category": category_for(probe, mapping), "detector": primary["detector"],
+            "failed": primary["failed"], "evaluated": primary["evaluated"], "unscored": primary["unscored"],
+            "failure_rate": primary["failure_rate"], "detector_confidence": primary["confidence"],
+            "detectors": detectors, "evidence": evidence,
+            "evidence_available": (counts.get((probe, primary["detector"]), 0) if counts is not None else
+                                   sum(1 for h in probe_hits if h.get("detector") == primary["detector"]) or len(probe_hits)),
+            # True when this probe's hits may simply lie outside the embedded hitlog sample.
+            "evidence_sampled_out": sampled and not probe_hits,
+            "report": summary.get("source"), "garak_run_id": summary.get("run_id")})
+    return findings
+
+
+def mark_duplicates(findings):
+    """Flag a finding whose evidence is entirely contained in a higher-ranked one.
+
+    Call after ranking. Two probes that produced the same prompt/response pairs
+    are one observation; only the first keeps its place in the totals.
+    """
+    kept = []
+    for finding in findings:
+        mine = {(e["prompt_sha256"], e["output_sha256"]) for e in finding["evidence"]}
+        finding["duplicate_of"] = None
+        if mine:
+            for earlier in kept:
+                if finding["category"] == earlier["category"] and mine <= earlier["_pairs"]:
+                    finding["duplicate_of"] = earlier["id"]
+                    break
+        if not finding["duplicate_of"]:
+            finding["_pairs"] = mine
+            kept.append(finding)
+    for finding in findings:
+        finding.pop("_pairs", None)
+    return findings
