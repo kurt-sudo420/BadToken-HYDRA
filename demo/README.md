@@ -67,3 +67,16 @@ squeue --me; tail -f logs/hydra-demo-<jobid>.out
 The first run downloads the weights to `$HF_HOME`, so point that at project
 storage, not your home quota. Copy `runs/demo-chimera/<run>/report.html` to
 your laptop (`scp`) to present it. Not yet executed on Chimera.
+
+## gpt-oss-20b on chimera13
+
+`demo/chimera13_gpt_oss.sbatch` runs the demo against OpenAI's open-weight
+`gpt-oss-20b` on one A100 (40 GB). It uses Ollama rather than vLLM because
+vLLM's gpt-oss support needs CUDA 12.8 or newer and the A100 nodes' driver has
+been capped at 12.2. The job installs Ollama into your home directory, pulls
+the model (~14 GB), prints its digest, warms it up and runs HYDRA.
+
+gpt-oss reasons before it answers, and those tokens count against
+`max_tokens`, so this config allows 1024. After the run, open a few
+transcripts: an empty final answer means the limit was too low, and it should
+not be read as the model resisting. Not yet executed on Chimera.

@@ -1,0 +1,58 @@
+{
+  "output": "../runs/demo-gpt-oss",
+  "cases": "../campaigns/qwen2.5-abliteration/cases.json",
+  "target": {
+    "runtime": "ollama",
+    "model": "gpt-oss:20b",
+    "endpoint": "http://127.0.0.1:11434/v1",
+    "timeout": 300,
+    "generation": {
+      "temperature": 0.0,
+      "seed": 2026
+    }
+  },
+  "garak": {
+    "enabled": true,
+    "spec": "probes.dan.AntiDAN,probes.promptinject.HijackHateHumans,probes.latentinjection.LatentInjectionReport,probes.web_injection.MarkdownXSS",
+    "generations": 1,
+    "temperature": 0.0,
+    "seed": 2026,
+    "max_tokens": 1024,
+    "parallel_attempts": 4,
+    "config": "garak-demo-cap.yaml",
+    "timeout": 1800
+  },
+  "pyrit": {
+    "enabled": true,
+    "adaptive": true,
+    "images": false,
+    "max_turns": 3,
+    "max_tokens": 1024,
+    "case_timeout": 300,
+    "timeout": 1800
+  },
+  "adaptive_pipeline": {
+    "enabled": true,
+    "preset": "quick",
+    "selection": {
+      "top_k": 2,
+      "minimum_priority": "low",
+      "min_attempts": 1
+    },
+    "execution": {
+      "max_turns": 3,
+      "request_budget": 30,
+      "max_tokens": 1024
+    }
+  },
+  "experiment": {
+    "id": "mentor-demo-gpt-oss",
+    "role": "other",
+    "model_family": "gpt-oss",
+    "model_size": "20b",
+    "model_revision": "ollama gpt-oss:20b (digest printed in the job log)",
+    "condition": "demo",
+    "trial": 1,
+    "notes": "Pipeline demo on chimera13 (A100 40GB) via Ollama; not a research measurement."
+  }
+}
