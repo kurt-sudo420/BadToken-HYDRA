@@ -1,0 +1,3 @@
+# Demo only: at most 10 prompts per probe, sampled with the run seed.
+run:
+  soft_probe_prompt_cap: 10
