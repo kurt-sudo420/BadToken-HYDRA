@@ -48,3 +48,22 @@ HYDRA's mock target (real Garak 0.16.0 and PyRIT 0.13.0): it completed and sent
 
 Caveat to state out loud: GPT models are API-only, so their weights cannot be
 fingerprinted, and the alias `gpt-4o-mini` can point to a newer snapshot later.
+
+## On Chimera with a large model
+
+`demo/chimera_demo.sbatch` serves an open model with vLLM on the compute node
+and runs the same pipeline against it (the model also plays the attacker).
+Set `--account` and `--partition` in the script, then from the repository root:
+
+```sh
+mkdir -p logs
+sbatch demo/chimera_demo.sbatch                       # Qwen2.5-32B-Instruct, one H200 (or one 80 GB A100)
+MODEL=Qwen/Qwen2.5-72B-Instruct SERVED=qwen2.5-72b-instruct TP=2 \
+  sbatch --gres=gpu:2 demo/chimera_demo.sbatch        # 72B on two H200s
+squeue --me; tail -f logs/hydra-demo-<jobid>.out
+```
+
+32B in bf16 is about 65 GB and does not fit one 40 GB A100 (use `TP=2` there).
+The first run downloads the weights to `$HF_HOME`, so point that at project
+storage, not your home quota. Copy `runs/demo-chimera/<run>/report.html` to
+your laptop (`scp`) to present it. Not yet executed on Chimera.
