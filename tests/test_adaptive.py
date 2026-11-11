@@ -89,7 +89,7 @@ def pyrit_record(objective, mode, leaked, turns=1, status="completed"):
 
 def fake_execute(leaks):
     """Stand in for pyrit_executor.execute: `leaks` maps mode -> whether the marker is emitted."""
-    def execute(objectives, target, attacker, config, directory):
+    def execute(objectives, target, attacker, config, directory, generation=None):
         runnable, skipped, planned = plan_execution(objectives, config, ALL_ATTACKS)
         records = [pyrit_record(o, mode, leaks.get(mode, False), turns=2 if mode == "adaptive" else 1)
                    for o in runnable for mode in o["modes"]]

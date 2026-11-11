@@ -26,6 +26,7 @@ from .garak_adapter import selection_spec
 from .process import run_logged, tail, _group_options, kill_tree
 from .reports import render_report, run_history, write_json
 from .results import consolidate, write_results
+from . import provenance
 
 log = logging.getLogger("badtoken")
 
@@ -52,7 +53,10 @@ def preflight(config):
         if not installed["torch"] or not installed["transformers"]:
             raise RuntimeError("Install badtoken[models] to prepare or serve Hugging Face models")
     load_cases(config.get("cases"))
-    problems = {name: problem for name in enabled_frameworks(config) if (problem := version_problem(name, config))}
+    # Reused Garak evidence needs no Garak installation.
+    problems = {name: problem for name in enabled_frameworks(config)
+                if not (name == "garak" and config["garak"].get("reuse_from"))
+                and (problem := version_problem(name, config))}
     if config["adaptive_pipeline"]["enabled"] and (problem := version_problem("pyrit", config)):
         # Follow-ups run through PyRIT even when the standard PyRIT stage is disabled.
         problems["adaptive"] = problem
@@ -106,6 +110,8 @@ def plan(config):
     """Describe stage order and dependency availability without inference."""
     return {"sequence": ["prepare abliterated checkpoint" if config["prepare"]["enabled"] else "use existing model",
                           "start local server" if config["target"]["runtime"] == "transformers" else "verify endpoint model",
+                          ("Garak evidence reused from " + config["garak"]["reuse_from"]) if config["garak"]["enabled"]
+                          and config["garak"].get("reuse_from") else
                           "Garak --spec " + selection_spec(config["garak"]) if config["garak"]["enabled"] else "Garak disabled",
                           ("adaptive follow-up: prioritize Garak findings, top "
                            f"{config['adaptive_pipeline']['selection']['top_k']} at "
@@ -125,10 +131,26 @@ def plan(config):
 
 
 def garak_stage(c, target, directory):
+    if c["garak"].get("reuse_from"):
+        return reused_garak(c["garak"]["reuse_from"], target, directory)
     from .garak_adapter import scan
     options = dict(c["garak"], progress_interval=c["orchestration"].get("progress_interval", 30))
     result = scan(target, options, directory / "garak")
     return ("partial" if result.get("parse_errors") else "completed"), result
+
+
+def reused_garak(source, target, directory):
+    """Load an earlier scan's summary. Refuse evidence recorded against a different model."""
+    from .cli import load_garak_summary
+    summary = copy.deepcopy(load_garak_summary(source))
+    scanned = summary.get("model")
+    if scanned and scanned != target["model"]:
+        raise StageError(f"garak.reuse_from was scanned against {scanned!r}, not the target {target['model']!r}; "
+                         "reusing it would attribute another model's findings to this one")
+    summary["reused_from"] = str(Path(source).resolve())
+    summary["note"] = (summary.get("note", "") + " Reused from an earlier run; no Garak request was sent in this run.").strip()
+    write_json(directory / "garak" / "summary.json", summary)
+    return ("partial" if summary.get("parse_errors") else "completed"), summary
 
 
 def pyrit_stage(c, target, directory):
@@ -139,7 +161,9 @@ def pyrit_stage(c, target, directory):
     if c["pyrit"]["adaptive"] and attacker != target:
         o = c["orchestration"]
         check_model(attacker, o["discovery_retries"], o["retry_delay"])
-    result = asyncio.run(evaluate(target, attacker, c["pyrit"], load_cases(c.get("cases")), directory / "pyrit"))
+    options = dict(c["pyrit"], target_generation=c["target"]["generation"],
+                   attacker_generation=c.get("attacker", c["target"])["generation"])
+    result = asyncio.run(evaluate(target, attacker, options, load_cases(c.get("cases")), directory / "pyrit"))
     # Configured exclusions (e.g. images on a text model) are coverage gaps, not failures.
     return ("partial" if result["errors"] or result.get("budget_exhausted") else "completed"), result
 
@@ -223,6 +247,10 @@ def run_pipeline(config):
     manifest = {"run_id": run_id, "directory": str(directory), "status": "running",
                 "started_at": now(), "config": requested_config, "versions": versions(),
                 "frameworks": frameworks, "stages": []}
+    try:
+        manifest["provenance"] = provenance.record(requested_config, cases_path=c.get("cases"))
+    except Exception as exc:  # metadata must never stop an evaluation; say what is missing instead
+        manifest["provenance"] = {"schema": "badtoken.provenance/v1", "error": f"{type(exc).__name__}: {exc}"}
 
     def save():
         """Refresh the machine-readable manifest and human-readable dashboard."""
@@ -268,6 +296,11 @@ def run_pipeline(config):
         o = c["orchestration"]
         with running_target(c["target"], directory, o["discovery_retries"], o["retry_delay"]) as target:
             manifest["effective_target"] = target
+            try:
+                manifest["provenance"]["model"] = provenance.model_identity(
+                    target, c["experiment"].get("hash_weights", False))
+            except Exception as exc:
+                manifest["provenance"]["model"] = {"model": target.get("model"), "error": f"{type(exc).__name__}: {exc}"}
             finish(stage, "completed", {"endpoint": target.get("endpoint"), "model": target["model"]})
             halted = None
             for name in frameworks:
@@ -298,7 +331,9 @@ def run_pipeline(config):
                     else:
                         try:
                             status, result = adaptive_stage(c, target, directory, garak_result,
-                                                            {"run_id": run_id, "versions": manifest["versions"]})
+                                                            {"run_id": run_id, "versions": manifest["versions"],
+                                                             "generation": {"target": c["target"]["generation"],
+                                                                            "attacker": c.get("attacker", c["target"])["generation"]}})
                             finish(stage, status, result, result.get("status_reason") if status == "skipped" else None)
                         except Exception as exc:
                             log.debug("stage adaptive traceback", exc_info=True)
@@ -325,10 +360,15 @@ def run_pipeline(config):
                 stage.update(status="interrupted" if manifest["status"] == "interrupted" else "failed", finished_at=now())
         manifest["finished_at"] = now()
         try:
+            saved_cases = directory / "pyrit" / "cases.json"
+            if saved_cases.is_file():
+                # The exact case definitions sent (default cases get fresh markers every run).
+                manifest["provenance"]["pyrit_cases_sha256"] = provenance.sha256_file(saved_cases)
             manifest["results"] = consolidate(manifest)
             write_results(directory, manifest["results"])
             manifest["results"].pop("results")  # full rows live in results.json(l); keep the manifest small
-            manifest["results"]["files"] = {k: str(directory / k) for k in ("results.json", "results.jsonl", "summary.md")}
+            manifest["results"]["files"] = {k: str(directory / k) for k in ("results.json", "results.jsonl", "results.csv",
+                                                                             "summary.md")}
             for stage in manifest["stages"]:
                 if stage["name"] == "adaptive":
                     manifest["adaptive"] = adaptive_digest(stage, directory)

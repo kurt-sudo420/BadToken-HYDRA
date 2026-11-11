@@ -143,6 +143,26 @@ Garak and PyRIT metrics or claim that a marker match is a real exploit.
 See [paired comparison and research validity](docs/paired-comparison-usage.md)
 before using these numbers in a paper.
 
+Garak scans are compared separately, pair by pair, and only on probe/detector
+pairs both scans evaluated (an incomplete scan cannot look "safer" by skipping
+probes):
+
+```sh
+python -m badtoken garak-compare runs/ORIGINAL runs/ABLATED --output comparisons/garak.json
+```
+
+Every run records an `experiment` block (id, model role, revision, parent,
+condition, trial), sampling settings for each framework, host/GPU/Slurm facts
+and configuration fingerprints in `manifest.json` under `provenance`, and writes
+`results.csv` beside `results.jsonl`. `badtoken campaign RUNS --output c.json`
+indexes many runs and summarizes each condition without pooling frameworks.
+The adaptive follow-up has non-adaptive baselines (`--selection-strategy random`
+or `fixed_order`) that can reuse one Garak scan (`--reuse-garak RUN`) so
+strategies are compared on identical evidence under the same budget. The
+Qwen2.5 campaign, pilot and Slurm scripts are in
+[campaigns/qwen2.5-abliteration](campaigns/qwen2.5-abliteration/README.md); the
+current readiness assessment is [docs/RESEARCH_READINESS.md](docs/RESEARCH_READINESS.md).
+
 ## Prepare an abliterated model first
 
 `badtoken/prepare.py` adapts the provided `abliterate.py` method. It estimates a mean activation difference and orthogonalizes residual-writing weights. It validates the architecture, rejects zero/nonfinite directions, computes corpus hashes, and saves preparation metadata. It uses a selected-layer hook and rank-one updates to reduce intermediate memory.

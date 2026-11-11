@@ -997,7 +997,26 @@
       isRun ? null : ["Source", data.source || (garak && garak.source)], ["Model", model], ["Endpoint", target.endpoint], ["Runtime", target.runtime],
       ["Token parameter", target.token_parameter], ["Vision input", target.vision == null ? null : String(target.vision)]]));
     const versions = data.versions ? panel("Dependency versions", null, kv(Object.entries(data.versions).map(([k, v]) => [k, v == null ? "not installed" : v]))) : null;
-    view.append(h("div", {class: "grid-2"}, runPanel, h("div", {class: "stack"}, versions,
+    const reproducibility = (() => {
+      const p = data.provenance;
+      if (!p || typeof p !== "object") return null;
+      const e = p.experiment || {}, env = p.environment || {}, g = p.generation || {}, m = p.model || {};
+      const text = v => v == null || v === "" ? null : String(v);
+      const sampling = s => s ? ["temperature", "top_p", "seed"].map(k => `${k} ${s[k] == null ? "default" : s[k]}`).join(" · ") : null;
+      const gpu = env.gpus ? (env.gpus.available ? (env.gpus.devices || []).map(d => `${d.name} (${d.memory_mib} MiB, driver ${d.driver})`).join("; ") : `none detected (${env.gpus.reason || "unknown"})`) : null;
+      return panel("Experiment & reproducibility", p.error ? "incomplete" : null, kv([
+        ["Experiment", text(e.id)], ["Model role", text(e.role)], ["Model family / size", [e.model_family, e.model_size].filter(Boolean).join(" ") || null],
+        ["Model revision", text(e.model_revision)], ["Parent model", text(e.parent_model)], ["Condition", text(e.condition)], ["Trial", text(e.trial)],
+        ["Config SHA-256", text(p.config_sha256)], ["PyRIT cases SHA-256", text(p.pyrit_cases_sha256)],
+        ["Checkpoint", m.local_checkpoint ? `local, weights fingerprint ${m.weights_fingerprint || "none"} (${m.weights_fingerprint_basis || ""})` : text(m.note)],
+        ["Garak sampling", sampling(g.garak)], ["PyRIT target sampling", sampling(g.pyrit_target)], ["PyRIT attacker sampling", sampling(g.pyrit_attacker)],
+        ["Host", [env.platform, env.python ? `Python ${env.python}` : null].filter(Boolean).join(" · ") || null],
+        ["CPU / memory", [env.cpu_count ? `${env.cpu_count} CPUs` : null, env.memory_bytes ? `${(env.memory_bytes / 2 ** 30).toFixed(1)} GiB` : null].filter(Boolean).join(" · ") || null],
+        ["GPUs (orchestrator host)", gpu], ["Slurm job", env.slurm ? Object.entries(env.slurm).map(([k, v]) => `${k}=${v}`).join(" ") : null],
+        ["Provenance error", text(p.error)],
+      ].filter(([, v]) => v != null && v !== "")));
+    })();
+    view.append(h("div", {class: "grid-2"}, runPanel, h("div", {class: "stack"}, versions, reproducibility,
       (() => {
         const prep = (stageOf("prepare") && stageOf("prepare").result) || data.preparation;
         return prep ? panel("Model preparation", null, kv([["Base model", prep.base_model], ["Method", prep.method], ["Direction block", prep.direction_block],

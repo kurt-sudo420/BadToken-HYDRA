@@ -2,6 +2,20 @@
 
 This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
 
+## Research reproducibility round (2026-11-11, Ubuntu, Python 3.13.18 / 3.11.18)
+
+Full assessment: [docs/RESEARCH_READINESS.md](docs/RESEARCH_READINESS.md).
+
+**Executed and passed**
+
+- Offline suite on 3.13: 225 tests, 12 integration tests skipped by design. With Garak 0.16.0, PyRIT
+  0.13.0 and Chrome on 3.11: 225 tests, none skipped.
+- `badtoken smoke`: unchanged numbers (Garak 3 resisted; PyRIT 4 vulnerable, 3 resisted, 4 baseline).
+- The campaign pilot configuration (six Garak probe families capped at 20 prompts, the 12-case file,
+  adaptive follow-up) with all three selection strategies, real Garak and PyRIT, against the mock.
+
+**Not executed:** any real model (no GPU, weights unreachable), WebRedTeam, Windows, Slurm.
+
 ## Finding-driven follow-up (2026-11-09, Ubuntu 24.04, Python 3.11.18)
 
 Garak 0.16.0 and PyRIT 0.13.0 installed from `.[scan,redteam,images]`.

@@ -23,6 +23,15 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def generation_provenance(generation, settings):
+    """The sampling settings the follow-up will send (adapter defaults when none were configured)."""
+    from ..pyrit_adapter import DEFAULT_GENERATION
+    generation = generation or {}
+    return {"target": dict(DEFAULT_GENERATION["target"], **(generation.get("target") or {})),
+            "attacker": dict(DEFAULT_GENERATION["attacker"], **(generation.get("attacker") or {})),
+            "max_tokens": settings["execution"]["max_tokens"]}
+
+
 def plan_followups(garak_summary, settings, attacker=None):
     """Offline half of the stage: rank findings and generate objectives. Nothing is sent to the target."""
     findings = prioritize(build_findings(garak_summary, settings["mapping"], settings["scoring"]["detector_confidence"]),
@@ -44,6 +53,13 @@ def summarize(garak_summary, findings, objectives, investigations, execution, se
         "duplicate_findings": sum(bool(f.get("duplicate_of")) for f in findings),
         "unsupported_findings": sum(f["score"] is not None and not f["category"] for f in findings),
         "selected_findings": len(selected),
+        "selection_strategy": selected[0]["selection_strategy"] if selected else None,
+        # Candidates any strategy could pick. When top_k covers the whole pool every strategy selects the
+        # same set, so an adaptive-versus-baseline comparison on this run cannot show a difference.
+        "eligible_pool": sum(f["score"] is not None and not f.get("duplicate_of") and bool(f["category"])
+                             for f in findings),
+        "selection_saturated": bool(selected) and len(selected) >= sum(
+            f["score"] is not None and not f.get("duplicate_of") and bool(f["category"]) for f in findings),
         "priority_counts": {level: sum(f["priority"] == level for f in ranked) for level in LEVELS},
         "objectives_generated": sum(o.get("validation", {}).get("ok", False) for o in objectives),
         "objectives_rejected": sum(not o.get("validation", {}).get("ok", False) for o in objectives),
@@ -72,8 +88,7 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
                   "garak_run_id": (garak_summary or {}).get("run_id"), "garak_report": (garak_summary or {}).get("source"),
                   "garak_command": context.get("garak_command"),
                   "seed": settings["objectives"]["seed"],
-                  "generation": {"target_temperature": 0.0, "attacker_temperature": 0.7,
-                                 "max_tokens": settings["execution"]["max_tokens"]},
+                  "generation": generation_provenance(context.get("generation"), settings),
                   "evaluator": "pyrit.score.SubStringScorer (exact, case-sensitive) + HYDRA transcript check",
                   "artifacts": {"investigation": str(directory / "investigation.json"),
                                 "pyrit_results": str(directory / "pyrit" / "results.json"),
@@ -105,7 +120,7 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
 
     by_finding = {o["source_finding"]: o for o in objectives}
     try:
-        execution = execute(objectives, target, attacker, settings, directory / "pyrit")
+        execution = execute(objectives, target, attacker, settings, directory / "pyrit", generation=context.get("generation"))
     except KeyboardInterrupt:
         finish("interrupted", findings, objectives, reason="Interrupted by user during PyRIT follow-up.")
         raise
