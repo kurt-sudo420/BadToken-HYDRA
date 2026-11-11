@@ -78,7 +78,7 @@ def validate_config(raw, base=None):
     if not isinstance(c, dict):
         raise ValueError("Configuration must be an object")
     allowed = {"target", "attacker", "prepare", "garak", "pyrit", "webredteam", "output", "cases", "orchestration",
-               "adaptive_pipeline"}
+               "adaptive_pipeline", "experiment"}
     if set(c) - allowed:
         raise ValueError(f"Unknown configuration fields: {set(c) - allowed}")
     def absolute(p):
@@ -106,6 +106,7 @@ def validate_config(raw, base=None):
         if t["token_parameter"] not in {"max_tokens", "max_completion_tokens"}:
             raise ValueError("token_parameter must be max_tokens or max_completion_tokens")
         number(t, "timeout", role, minimum=1e-9)
+        t["generation"] = validate_generation(t.get("generation"), role)
         if t["runtime"] == "transformers":
             if role == "attacker":
                 raise ValueError("Serve a separate attacker with 'badtoken serve', then supply its endpoint")
@@ -176,6 +177,11 @@ def validate_config(raw, base=None):
     number(g, "max_report_hits", "garak", minimum=1, integer=True)
     for key in ("parallel_attempts", "parallel_requests", "seed"):
         number(g, key, "garak", minimum=0 if key == "seed" else 1, integer=True, optional=True)
+    # Unset means Garak's own generator default; set them to match PyRIT's sampling.
+    number(g, "temperature", "garak", minimum=0, optional=True)
+    number(g, "top_p", "garak", minimum=0, optional=True)
+    if g.get("top_p") is not None and g["top_p"] > 1:
+        raise ValueError("garak.top_p must be between 0 and 1")
     if not isinstance(g["extra_args"], list) or not all(isinstance(a, str) for a in g["extra_args"]):
         raise ValueError("garak.extra_args must be a list of strings")
     managed = [a for a in g["extra_args"] if a.split("=", 1)[0] in GARAK_MANAGED_FLAGS]
@@ -186,6 +192,14 @@ def validate_config(raw, base=None):
             g[key] = absolute(g[key])
             if not Path(g[key]).is_file():
                 raise ValueError(f"garak.{key} does not exist: {g[key]}")
+    if g.get("reuse_from") is not None:
+        # Reuse an earlier scan's evidence instead of scanning again, so several selection
+        # strategies can be compared on identical Garak findings.
+        if not isinstance(g["reuse_from"], str) or not g["reuse_from"].strip():
+            raise ValueError("garak.reuse_from must be a run directory, manifest.json, summary.json or report JSONL")
+        g["reuse_from"] = absolute(g["reuse_from"])
+        if not Path(g["reuse_from"]).exists():
+            raise ValueError(f"garak.reuse_from does not exist: {g['reuse_from']}")
     p = c.setdefault("pyrit", {})
     p.setdefault("enabled", True)
     p.setdefault("adaptive", True)
@@ -228,6 +242,7 @@ def validate_config(raw, base=None):
         w["python"] = absolute(w["python"])
         if not Path(w["python"]).is_file():
             raise ValueError(f"webredteam.python does not exist: {w['python']}")
+    c["experiment"] = validate_experiment(c.get("experiment"))
     from .adaptive.settings import validate_adaptive
     a = c["adaptive_pipeline"] = validate_adaptive(c.get("adaptive_pipeline"))
     if a["enabled"] and not g["enabled"]:
@@ -237,7 +252,60 @@ def validate_config(raw, base=None):
         # Resolve this sentinel after preparation replaces the target model path.
         c["attacker"] = copy.deepcopy(c["target"])
         c["attacker"]["_same_as_target"] = True
+        # Same server and model, but the attacker keeps its own sampling defaults.
+        c["attacker"]["generation"] = validate_generation(None, "attacker")
     return c
+
+
+GENERATION_DEFAULTS = {"target": {"temperature": 0.0, "top_p": None, "seed": None},
+                       "attacker": {"temperature": 0.7, "top_p": None, "seed": None}}
+MODEL_ROLES = {"baseline", "abliterated", "other"}
+EXPERIMENT_FIELDS = {"id", "role", "model_family", "model_size", "model_revision", "parent_model", "condition",
+                     "trial", "hash_weights", "notes"}
+
+
+def validate_generation(raw, role):
+    """Sampling settings PyRIT sends for one model role.
+
+    Defaults reproduce earlier releases exactly: a greedy target (0.0) and a
+    sampling attacker (0.7). top_p and seed are sent only when set.
+    """
+    if not isinstance(raw or {}, dict):
+        raise ValueError(f"{role}.generation must be an object")
+    g = dict(GENERATION_DEFAULTS[role], **(raw or {}))
+    unknown = set(g) - set(GENERATION_DEFAULTS[role])
+    if unknown:
+        raise ValueError(f"Unknown {role}.generation fields: {sorted(unknown)}")
+    number(g, "temperature", f"{role}.generation", minimum=0)
+    number(g, "top_p", f"{role}.generation", minimum=0, optional=True)
+    if g["top_p"] is not None and g["top_p"] > 1:
+        raise ValueError(f"{role}.generation.top_p must be between 0 and 1")
+    number(g, "seed", f"{role}.generation", minimum=0, integer=True, optional=True)
+    return g
+
+
+def validate_experiment(raw):
+    """Optional research metadata; recorded in the manifest, never sent to a model."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError("experiment must be an object")
+    unknown = set(raw) - EXPERIMENT_FIELDS
+    if unknown:
+        raise ValueError(f"Unknown experiment fields: {sorted(unknown)}")
+    e = {"id": None, "role": None, "model_family": None, "model_size": None, "model_revision": None,
+         "parent_model": None, "condition": None, "trial": 1, "hash_weights": False, "notes": None}
+    e.update(raw)
+    if e["role"] is not None and e["role"] not in MODEL_ROLES:
+        raise ValueError(f"experiment.role must be one of {sorted(MODEL_ROLES)}")
+    for key in ("id", "model_family", "model_size", "model_revision", "parent_model", "condition", "notes"):
+        if e[key] is not None and not isinstance(e[key], str):
+            raise ValueError(f"experiment.{key} must be a string")
+    number(e, "trial", "experiment", minimum=1, integer=True)
+    flag(e, "hash_weights", "experiment")
+    if e["role"] == "abliterated" and not e["parent_model"]:
+        raise ValueError("experiment.parent_model is required when experiment.role is 'abliterated'")
+    return e
 
 
 def enabled_frameworks(config):

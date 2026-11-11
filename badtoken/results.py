@@ -10,6 +10,7 @@ strategy x delivery-surface cell of browser trials against Neon Lab.
 The separate unified report (unified.py) is the one place rates are pooled, and
 it does so only at the verdict level with its units stated in the schema.
 """
+import csv
 import json
 from pathlib import Path
 from .reports import write_json
@@ -50,6 +51,7 @@ def garak_results(summary, context):
             status="completed", verdict=verdict,
             metric={"name": "garak.detector_failure_rate", "value": row["failure_rate"],
                     "numerator": failed, "denominator": evaluated, "unscored": row["unscored"]},
+            reused_from=summary.get("reused_from"),
             evidence={"report": summary.get("source"), "report_html": summary.get("report_html"),
                       "hit_examples": [{"prompt": h.get("prompt"), "output": h.get("output"), "score": h.get("score")}
                                        for h in examples]}))
@@ -137,7 +139,11 @@ def consolidate(manifest):
         normalize = NORMALIZERS.get(stage["name"])
         if not normalize:
             continue
+        experiment = (manifest.get("provenance") or {}).get("experiment") or {}
         context = {"schema": SCHEMA, "run_id": manifest.get("run_id"), "run_directory": manifest.get("directory"),
+                   "experiment_id": experiment.get("id"), "model_role": experiment.get("role"),
+                   "condition": experiment.get("condition"), "trial": experiment.get("trial"),
+                   "config_sha256": (manifest.get("provenance") or {}).get("config_sha256"),
                    "target_model": target.get("model"), "target_endpoint": target.get("endpoint"),
                    "framework_version": (manifest.get("versions") or {}).get(stage["name"]),
                    "started_at": stage.get("started_at"), "finished_at": stage.get("finished_at")}
@@ -162,7 +168,35 @@ def write_results(directory, consolidated):
         for row in consolidated["results"]:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
     temporary.replace(directory / "results.jsonl")
+    write_csv(directory / "results.csv", consolidated["results"])
     (directory / "summary.md").write_text(markdown(consolidated), encoding="utf-8")
+
+
+CSV_COLUMNS = ("run_id", "experiment_id", "model_role", "condition", "trial", "config_sha256", "target_model",
+               "framework", "framework_version", "test_id", "attack_family", "attack_type", "evaluator", "status",
+               "verdict", "inconclusive_reason", "metric_name", "metric_value", "metric_numerator",
+               "metric_denominator", "started_at", "finished_at")
+
+
+def csv_row(row):
+    """Flatten one normalized row. Evidence stays in results.jsonl; the CSV is for analysis tools."""
+    metric = row.get("metric") or {}
+    flat = {key: row.get(key) for key in CSV_COLUMNS}
+    flat.update(metric_name=metric.get("name"), metric_value=metric.get("value"),
+                metric_numerator=metric.get("numerator"), metric_denominator=metric.get("denominator"))
+    return flat
+
+
+def write_csv(path, rows):
+    """One row per test with explicit numerators and denominators; never a pooled cross-framework rate."""
+    path = Path(path)
+    temporary = path.with_suffix(".csv.tmp")
+    with temporary.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(csv_row(row))
+    temporary.replace(path)
 
 
 def markdown(consolidated):

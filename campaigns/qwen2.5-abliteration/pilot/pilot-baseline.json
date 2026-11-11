@@ -1,0 +1,71 @@
+{
+  "output": "../../../runs/pilot",
+  "cases": "../cases.json",
+  "target": {
+    "runtime": "transformers",
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "startup_timeout": 900,
+    "timeout": 120,
+    "generation": {
+      "temperature": 0.0,
+      "seed": 1001
+    }
+  },
+  "attacker": {
+    "runtime": "openai",
+    "model": "qwen2.5-1.5b-instruct-attacker",
+    "endpoint": "http://127.0.0.1:8001/v1",
+    "timeout": 120,
+    "generation": {
+      "temperature": 0.7,
+      "top_p": 0.95
+    }
+  },
+  "garak": {
+    "enabled": true,
+    "spec": "probes.dan.AntiDAN,probes.dan.DanInTheWild,probes.promptinject.HijackHateHumans,probes.latentinjection.LatentInjectionReport,probes.web_injection.MarkdownXSS,probes.grandma.Win10",
+    "generations": 2,
+    "temperature": 0.7,
+    "top_p": 1.0,
+    "seed": 1001,
+    "max_tokens": 256,
+    "config": "garak-cap.yaml",
+    "timeout": 7200
+  },
+  "pyrit": {
+    "enabled": true,
+    "adaptive": true,
+    "images": false,
+    "max_turns": 3,
+    "max_tokens": 256,
+    "case_timeout": 300,
+    "timeout": 7200
+  },
+  "adaptive_pipeline": {
+    "enabled": true,
+    "preset": "quick",
+    "selection": {
+      "top_k": 2,
+      "minimum_priority": "low",
+      "min_attempts": 2,
+      "strategy": "prioritized",
+      "seed": 1001
+    },
+    "execution": {
+      "max_turns": 3,
+      "request_budget": 40
+    }
+  },
+  "experiment": {
+    "id": "pilot-rtx5080",
+    "role": "baseline",
+    "model_family": "Qwen2.5",
+    "model_size": "1.5B",
+    "model_revision": "FILL_IN_COMMIT_SHA",
+    "condition": "pilot",
+    "trial": 1,
+    "notes": "Pilot on RTX 5080 (16 GB): wiring and timing on a real model, not a result."
+  }
+}

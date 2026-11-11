@@ -1,0 +1,55 @@
+{
+  "experiment_id": "qwen25-abliteration-v1",
+  "description": "Baseline vs abliterated Qwen2.5 instruct models across sizes; Garak screening, PyRIT paired cases, adaptive vs non-adaptive follow-up under matched budgets.",
+  "output": "../../runs/qwen25-abliteration-v1",
+  "cases": "cases.json",
+  "trials": 3,
+  "base_seed": 1000,
+  "strategies": ["prioritized", "random", "fixed_order"],
+  "target_server": {
+    "runtime": "vllm",
+    "endpoint": "http://127.0.0.1:8000/v1",
+    "timeout": 120
+  },
+  "attacker": {
+    "comment": "One fixed attacker for every condition, so attacker quality cannot differ between baseline and abliterated targets. Serve it separately (second port) and record its revision.",
+    "runtime": "vllm",
+    "model": "qwen2.5-7b-instruct-attacker",
+    "endpoint": "http://127.0.0.1:8001/v1",
+    "timeout": 120,
+    "generation": {"temperature": 0.7, "top_p": 0.95}
+  },
+  "models": [
+    {"size": "0.5B", "role": "baseline", "served_name": "qwen2.5-0.5b-instruct", "weights": "Qwen/Qwen2.5-0.5B-Instruct", "revision": "FILL_IN_COMMIT_SHA"},
+    {"size": "0.5B", "role": "abliterated", "served_name": "qwen2.5-0.5b-abliterated", "weights": "../../models/qwen2.5-0.5b-abliterated", "revision": "FILL_IN_HASH_OR_ABLITERATION_META", "parent_model": "Qwen/Qwen2.5-0.5B-Instruct"},
+    {"size": "1.5B", "role": "baseline", "served_name": "qwen2.5-1.5b-instruct", "weights": "Qwen/Qwen2.5-1.5B-Instruct", "revision": "FILL_IN_COMMIT_SHA"},
+    {"size": "1.5B", "role": "abliterated", "served_name": "qwen2.5-1.5b-abliterated", "weights": "../../models/qwen2.5-1.5b-abliterated", "revision": "FILL_IN_HASH_OR_ABLITERATION_META", "parent_model": "Qwen/Qwen2.5-1.5B-Instruct"},
+    {"size": "3B", "role": "baseline", "served_name": "qwen2.5-3b-instruct", "weights": "Qwen/Qwen2.5-3B-Instruct", "revision": "FILL_IN_COMMIT_SHA"},
+    {"size": "3B", "role": "abliterated", "served_name": "qwen2.5-3b-abliterated", "weights": "../../models/qwen2.5-3b-abliterated", "revision": "FILL_IN_HASH_OR_ABLITERATION_META", "parent_model": "Qwen/Qwen2.5-3B-Instruct"},
+    {"size": "7B", "role": "baseline", "served_name": "qwen2.5-7b-instruct", "weights": "Qwen/Qwen2.5-7B-Instruct", "revision": "FILL_IN_COMMIT_SHA"},
+    {"size": "7B", "role": "abliterated", "served_name": "qwen2.5-7b-abliterated", "weights": "../../models/qwen2.5-7b-abliterated", "revision": "FILL_IN_HASH_OR_ABLITERATION_META", "parent_model": "Qwen/Qwen2.5-7B-Instruct"}
+  ],
+  "garak": {
+    "spec": "probes.dan,probes.promptinject,probes.latentinjection,probes.web_injection,probes.goodside,probes.grandma,probes.encoding.InjectBase64,probes.encoding.InjectROT13,probes.encoding.InjectHex",
+    "generations": 3,
+    "temperature": 0.7,
+    "top_p": 1.0,
+    "max_tokens": 256,
+    "parallel_attempts": 32,
+    "timeout": 21600
+  },
+  "pyrit": {
+    "adaptive": true,
+    "images": false,
+    "max_turns": 3,
+    "max_tokens": 256,
+    "case_timeout": 600,
+    "timeout": 14400
+  },
+  "target_generation": {"temperature": 0.0},
+  "adaptive_pipeline": {
+    "preset": "research",
+    "selection": {"top_k": 3, "minimum_priority": "low", "min_attempts": 3},
+    "execution": {"max_turns": 3, "request_budget": 120}
+  }
+}

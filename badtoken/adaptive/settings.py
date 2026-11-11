@@ -4,6 +4,7 @@ import copy
 from .taxonomy import CATEGORIES
 
 LEVELS = ("critical", "high", "medium", "low", "informational")
+STRATEGIES = ("prioritized", "random", "fixed_order")
 WEIGHTS = {"failure_evidence": 0.45, "detector_confidence": 0.25, "impact": 0.20, "evidence": 0.05, "relevance": 0.05}
 THRESHOLDS = {"critical": 80, "high": 60, "medium": 40, "low": 20}
 MAX_TURNS_CAP = 10
@@ -11,8 +12,10 @@ MAX_TURNS_CAP = 10
 DEFAULTS = {
     "enabled": False,
     "preset": None,
+    # strategy "prioritized" is the adaptive engine. "random" and "fixed_order" are non-adaptive
+    # baselines that draw from the same eligible pool under the same top_k and request budget.
     "selection": {"top_k": 5, "minimum_priority": "medium", "require_valid_evidence": True,
-                  "min_attempts": 1, "per_category_limit": None},
+                  "min_attempts": 1, "per_category_limit": None, "strategy": "prioritized", "seed": None},
     "scoring": {"weights": WEIGHTS, "thresholds": THRESHOLDS, "impact": {}, "relevance": {},
                 "detector_confidence": {}, "heuristic_cap": "medium", "heuristic_confidence_below": 0.5,
                 "critical_min_failures": 2},
@@ -85,6 +88,9 @@ def validate_adaptive(raw):
     _number(s, "per_category_limit", "adaptive_pipeline.selection", minimum=1, integer=True, optional=True)
     if s["minimum_priority"] not in LEVELS:
         raise ValueError(f"adaptive_pipeline.selection.minimum_priority must be one of {list(LEVELS)}")
+    if s["strategy"] not in STRATEGIES:
+        raise ValueError(f"adaptive_pipeline.selection.strategy must be one of {list(STRATEGIES)}")
+    _number(s, "seed", "adaptive_pipeline.selection", minimum=0, integer=True, optional=True)
     if not isinstance(s["require_valid_evidence"], bool):
         raise ValueError("adaptive_pipeline.selection.require_valid_evidence must be true or false")
 

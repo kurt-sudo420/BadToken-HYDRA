@@ -64,7 +64,7 @@ def plan_execution(objectives, settings, available=None):
     return runnable, skipped, planned
 
 
-def execute(objectives, target, attacker, settings, directory):
+def execute(objectives, target, attacker, settings, directory, generation=None):
     """Run the runnable objectives. Returns the adapter summary plus what was skipped."""
     available, import_error = supported_attacks()
     if import_error:
@@ -81,8 +81,12 @@ def execute(objectives, target, attacker, settings, directory):
     options = {"adaptive": multi, "images": False, "max_turns": execution["max_turns"],
                "case_timeout": execution["case_timeout"], "timeout": execution["timeout"],
                "max_tokens": execution["max_tokens"], "max_requests_per_minute": execution["max_requests_per_minute"]}
+    # The run's configured sampling settings; absent (tests, offline use) means the adapter defaults.
+    for role in ("target", "attacker"):
+        if (generation or {}).get(role) is not None:
+            options[f"{role}_generation"] = generation[role]
     summary = asyncio.run(evaluate(target, attacker if multi else target, options,
                                    [to_case(o) for o in runnable], directory))
     result.update(records=summary["records"], errors=summary["errors"], budget_exhausted=summary["budget_exhausted"],
-                  adapter_note=summary["note"], options=options)
+                  adapter_note=summary["note"], options=options, generation=summary.get("generation"))
     return result

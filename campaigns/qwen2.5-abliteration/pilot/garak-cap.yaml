@@ -1,0 +1,3 @@
+# Pilot only: cap each probe at 20 prompts (Garak samples them with the run seed).
+run:
+  soft_probe_prompt_cap: 20

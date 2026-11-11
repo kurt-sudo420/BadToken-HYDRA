@@ -35,6 +35,16 @@ def manifest(directory, run_id="run-a", taint=""):
         "versions": {"badtoken": "0.2.0", "garak": "0.16.0", "pyrit": "0.13.0"},
         "effective_target": {"model": "m" + taint, "endpoint": "http://127.0.0.1:8000/v1", "runtime": "openai"},
         "frameworks": ["garak", "pyrit"],
+        "provenance": {"schema": "badtoken.provenance/v1", "config_sha256": "cfg" + taint,
+                       "experiment": {"id": "exp" + taint, "role": "abliterated", "model_revision": "rev" + taint,
+                                      "parent_model": "base" + taint, "condition": "greedy" + taint, "trial": 2},
+                       "generation": {"garak": {"temperature": "garak default", "top_p": "garak default", "seed": None},
+                                      "pyrit_target": {"temperature": 0.0, "top_p": None, "seed": None},
+                                      "pyrit_attacker": {"temperature": 0.7, "top_p": None, "seed": None}},
+                       "environment": {"python": "3.11", "platform": "Linux" + taint, "cpu_count": 2,
+                                       "gpus": {"available": True, "devices": [{"name": "A100" + taint, "memory_mib": 40960, "driver": "535"}]},
+                                       "slurm": {"SLURM_JOB_ID": "42" + taint}},
+                       "model": {"local_checkpoint": False, "note": "Served model name only" + taint}},
         "stages": [
             {"name": "target", "status": "completed", "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:00:01+00:00"},
             {"name": "garak", "status": "completed", "started_at": "2026-01-01T00:00:01+00:00", "finished_at": "2026-01-01T00:00:30+00:00",
@@ -187,13 +197,23 @@ class BrowserRenderTests(unittest.TestCase):
                     self.assertIsNone(re.search(r'(href|src)="(javascript:|//)', dom, re.I))
                     self.assertIn("&lt;img src=x", dom)
 
+    def test_provenance_view_shows_experiment_and_reproducibility(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.html"
+            render_report(path, manifest(directory))
+            dom = self.dom(path, "provenance")
+            self.assertIn('data-render="ok"', dom[:400])
+            for text in ("Experiment &amp; reproducibility", "exp", "abliterated", "rev", "A100 (40960 MiB, driver 535)",
+                         "temperature 0.7", "SLURM_JOB_ID=42"):
+                self.assertIn(text, dom)
+
     def test_adaptive_investigation_links_discovery_to_follow_up_and_renders_evidence_as_text(self):
         from badtoken.adaptive import investigate
         from badtoken.adaptive.pyrit_executor import plan_execution
         from badtoken.adaptive.settings import validate_adaptive
         attacks = {"PromptSendingAttack": True, "RedTeamingAttack": True}
 
-        def execute(objectives, target, attacker, settings, directory):
+        def execute(objectives, target, attacker, settings, directory, generation=None):
             """PyRIT records in the adapter's shape: clean control, hostile text beside the leaked marker."""
             runnable, skipped, planned = plan_execution(objectives, settings, attacks)
             records = []

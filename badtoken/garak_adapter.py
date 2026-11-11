@@ -26,6 +26,10 @@ def generator_settings(target, options):
                         extra_params={"max_completion_tokens": options["max_tokens"]})
     else:
         settings["max_tokens"] = options["max_tokens"]
+    # Sampling: only sent when configured, so Garak's own defaults stay in force otherwise.
+    for key in ("temperature", "top_p"):
+        if options.get(key) is not None:
+            settings[key] = options[key]
     return {"openai": {"OpenAICompatible": settings}}
 
 

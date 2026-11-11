@@ -22,6 +22,7 @@ with no failures, too few attempts or no usable evidence are not scored into
 the ranking at all; each is returned with the reason it was left out.
 """
 import math
+import random
 
 from .findings import mark_duplicates
 from .settings import LEVELS
@@ -121,24 +122,58 @@ def score_finding(finding, settings):
     return result
 
 
+def selection_seed(settings):
+    """The baseline draw's seed: selection.seed, else the objective seed, else 0."""
+    seed = settings["selection"].get("seed")
+    if seed is None:
+        seed = settings.get("objectives", {}).get("seed")
+    return 0 if seed is None else seed
+
+
+def selection_order(ranked, settings):
+    """The order in which candidates are offered to the selection rules.
+
+    prioritized   the adaptive ranking (priority level, then score)
+    random        a seeded shuffle of the same candidates; the score is ignored
+    fixed_order   probe name order; a deterministic, evidence-blind schedule
+
+    The baselines see exactly the candidates the adaptive engine sees, so a
+    matched comparison differs only in how the candidates are ordered.
+    """
+    strategy = settings["selection"].get("strategy", "prioritized")
+    if strategy == "prioritized":
+        return list(ranked)
+    if strategy == "fixed_order":
+        return sorted(ranked, key=lambda f: (f["probe"], f["detector"]))
+    rng = random.Random(f"badtoken-selection:{selection_seed(settings)}")
+    # Sort first so the draw does not depend on the input order of the Garak report.
+    order = sorted(ranked, key=lambda f: (f["probe"], f["detector"]))
+    rng.shuffle(order)
+    return order
+
+
 def prioritize(findings, settings):
     """Score, rank, deduplicate and select. Every finding leaves with a decision and a reason."""
     selection = settings["selection"]
+    strategy = selection.get("strategy", "prioritized")
     scored = [score_finding(f, settings) for f in findings]
     # Priority first, then score: a capped finding must not outrank a higher priority one.
     ranked = sorted((f for f in scored if f["score"] is not None),
                     key=lambda f: (LEVEL_ORDER[f["priority"]], -f["score"], -f["failed"], f["probe"]))
     mark_duplicates(ranked)
-    chosen, per_category = 0, {}
     for rank, finding in enumerate(ranked, 1):
         finding["rank"] = rank
+    chosen, per_category = 0, {}
+    for position, finding in enumerate(selection_order(ranked, settings), 1):
+        finding["selection_strategy"] = strategy
+        finding["selection_position"] = position
         reason = None
         if finding["duplicate_of"]:
             reason = f"Duplicate evidence: same prompt/response pairs as {finding['duplicate_of']}."
         elif not finding["category"]:
             reason = (f"No bounded follow-up is defined for probe family '{finding['family']}'. "
                       "Review the Garak evidence directly, or add a mapping (see the guide, chapter 11).")
-        elif not at_least(finding["priority"], selection["minimum_priority"]):
+        elif strategy == "prioritized" and not at_least(finding["priority"], selection["minimum_priority"]):
             reason = f"Priority {finding['priority']} is below selection.minimum_priority ({selection['minimum_priority']})."
         elif selection["per_category_limit"] and per_category.get(finding["category"], 0) >= selection["per_category_limit"]:
             reason = f"selection.per_category_limit ({selection['per_category_limit']}) reached for '{finding['category']}'."
@@ -149,7 +184,14 @@ def prioritize(findings, settings):
         if reason is None:
             chosen += 1
             per_category[finding["category"]] = per_category.get(finding["category"], 0) + 1
+            finding["selected_reason"] = {
+                "prioritized": f"Rank {finding['rank']} by priority and score ({finding['priority']}, {finding['score']}).",
+                "random": f"Position {position} in a seeded random order (seed {selection_seed(settings)}); "
+                          "non-adaptive baseline, score not used.",
+                "fixed_order": f"Position {position} in probe-name order; non-adaptive baseline, score not used.",
+            }[strategy]
     unranked = [f for f in scored if f["score"] is None]
     for finding in unranked:
-        finding.update(rank=None, selected=False, duplicate_of=None, omitted_reason=finding["rationale"][0])
+        finding.update(rank=None, selected=False, duplicate_of=None, omitted_reason=finding["rationale"][0],
+                       selection_strategy=strategy, selection_position=None)
     return ranked + sorted(unranked, key=lambda f: (f["priority"] != "inconclusive", f["probe"]))

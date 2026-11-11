@@ -38,6 +38,9 @@ def add_selection(parser):
     parser.add_argument("--spec", help="Override with a native Garak --spec (e.g. 'probes.dan,tag:owasp:llm01')")
     parser.add_argument("--output", type=Path, help="Override the runs output directory")
     parser.add_argument("--fail-fast", action="store_true", help="Skip remaining frameworks after the first failure")
+    parser.add_argument("--reuse-garak", type=Path, metavar="RUN",
+                        help="Reuse an earlier run's Garak evidence instead of scanning (same target model only)")
+    parser.add_argument("--trial", type=int, help="Override experiment.trial")
     adaptive = parser.add_argument_group("finding-driven follow-up (Garak -> prioritize -> PyRIT)")
     adaptive.add_argument("--adaptive", action="store_true",
                           help="After Garak, rank its findings and follow up the top ones with PyRIT")
@@ -46,6 +49,9 @@ def add_selection(parser):
     adaptive.add_argument("--top-k", type=int, help="How many prioritized findings go to PyRIT (implies --adaptive)")
     adaptive.add_argument("--min-priority", choices=["critical", "high", "medium", "low", "informational"],
                           help="Lowest priority that may be followed up (implies --adaptive)")
+    adaptive.add_argument("--selection-strategy", choices=["prioritized", "random", "fixed_order"],
+                          help="prioritized = adaptive ranking; random / fixed_order = non-adaptive baselines "
+                               "with the same top_k and request budget (implies --adaptive)")
 
 
 def overrides(args):
@@ -61,8 +67,15 @@ def overrides(args):
         result["output"] = str(args.output.resolve())
     if args.fail_fast:
         result["orchestration.fail_fast"] = True
-    if args.adaptive or args.adaptive_preset or args.top_k is not None or args.min_priority:
+    if getattr(args, "reuse_garak", None):
+        result["garak.reuse_from"] = str(args.reuse_garak.resolve())
+    if getattr(args, "trial", None) is not None:
+        result["experiment.trial"] = args.trial
+    strategy = getattr(args, "selection_strategy", None)
+    if args.adaptive or args.adaptive_preset or args.top_k is not None or args.min_priority or strategy:
         result["adaptive_pipeline.enabled"] = True
+    if strategy:
+        result["adaptive_pipeline.selection.strategy"] = strategy
     if args.adaptive_preset:
         result["adaptive_pipeline.preset"] = args.adaptive_preset
     if args.top_k is not None:
@@ -157,6 +170,12 @@ def check_summary_text(result):
 def load_garak_summary(path, hitlog=None):
     """Accept the Garak evidence in any of the forms a run leaves on disk."""
     path = Path(path)
+    if path.is_dir() and not (path / "manifest.json").is_file() and not (path / "garak" / "summary.json").is_file():
+        # An output directory holding a single run (campaign layout): use that run.
+        runs = sorted(path.glob("*/manifest.json"))
+        if len(runs) != 1:
+            raise ValueError(f"{path} holds {len(runs)} runs; name the run directory to use")
+        path = runs[0].parent
     if path.is_dir():
         path = path / "manifest.json" if (path / "manifest.json").is_file() else path / "garak" / "summary.json"
     if path.suffix.lower() == ".jsonl":
@@ -183,6 +202,13 @@ def prioritize_command(args):
     settings = load_config(args.config)["adaptive_pipeline"] if args.config else validate_adaptive({})
     if args.preset:
         settings = validate_adaptive(dict({k: v for k, v in settings.items() if k == "mapping"}, preset=args.preset))
+    if args.strategy or args.seed is not None:
+        selection = dict(settings["selection"])
+        if args.strategy:
+            selection["strategy"] = args.strategy
+        if args.seed is not None:
+            selection["seed"] = args.seed
+        settings = validate_adaptive(dict(settings, selection=selection))
     # LLM-assisted openings need a live attacker; this command stays offline and deterministic.
     settings["objectives"] = dict(settings["objectives"], generation="deterministic")
     findings, objectives = plan_followups(load_garak_summary(args.input, args.hitlog), settings)
@@ -192,6 +218,8 @@ def prioritize_command(args):
         write_json(args.output, result)
     print(json.dumps({"ranked": [{"rank": f["rank"], "probe": f["probe"], "detector": f["detector"], "score": f["score"],
                                   "priority": f["priority"], "selected": f["selected"], "category": f["category"],
+                                  "selection_strategy": f.get("selection_strategy"),
+                                  "selection_position": f.get("selection_position"),
                                   "omitted_reason": f["omitted_reason"]} for f in findings],
                       "objectives": [{"id": o["id"], "source_finding": o["source_finding"], "type": o.get("type"),
                                       "strategy": o.get("strategy"), "valid": o["validation"]["ok"]} for o in objectives],
@@ -243,6 +271,9 @@ def main(argv=None):
     prioritize.add_argument("--config", type=Path, help="Take adaptive_pipeline settings from this configuration file")
     prioritize.add_argument("--preset", choices=["quick", "research"])
     prioritize.add_argument("--hitlog", type=Path, help="Garak hitlog to attach when the input is a bare report")
+    prioritize.add_argument("--strategy", choices=["prioritized", "random", "fixed_order"],
+                            help="Selection strategy; random and fixed_order are the non-adaptive baselines")
+    prioritize.add_argument("--seed", type=int, help="Seed for --strategy random")
     prioritize.add_argument("--output", type=Path, help="Write the full ranking and objectives as JSON")
     mock = commands.add_parser("mock-target", help="Serve the deterministic mock OpenAI-compatible target")
     mock.add_argument("--port", type=int, default=8000)
@@ -278,6 +309,15 @@ def main(argv=None):
     compare_cmd.add_argument("--output", required=True, type=Path)
     compare_cmd.add_argument("--include-adaptive", action="store_true",
                              help="Also compare adaptive trajectories (exploratory)")
+    garak_cmp = commands.add_parser("garak-compare", help="Compare two Garak scans pair by pair (shared pairs only)")
+    garak_cmp.add_argument("baseline", type=Path, help="Run directory, manifest.json, Garak summary.json or report JSONL")
+    garak_cmp.add_argument("other", type=Path)
+    garak_cmp.add_argument("--labels", default="baseline,abliterated")
+    garak_cmp.add_argument("--output", type=Path, required=True, help="Comparison JSON (a CSV is written alongside)")
+    campaign = commands.add_parser("campaign", help="Index a runs directory and summarize conditions and trials")
+    campaign.add_argument("runs", type=Path)
+    campaign.add_argument("--experiment", help="Only include runs with this experiment.id")
+    campaign.add_argument("--output", type=Path, required=True, help="Campaign JSON (index CSV alongside)")
     serve = commands.add_parser("serve", help="Serve a text Hugging Face model on localhost")
     serve.add_argument("--model", required=True)
     serve.add_argument("--port", type=int, default=8000)
@@ -334,6 +374,14 @@ def main(argv=None):
                               "paired_risk_difference": result["paired_risk_difference"],
                               "output": str(args.output)}, indent=2))
             return 0
+        elif args.command == "garak-compare":
+            from .garak_compare import main as garak_compare_main
+            return garak_compare_main([str(args.baseline), str(args.other), "--labels", args.labels,
+                                       "--output", str(args.output)])
+        elif args.command == "campaign":
+            from .campaign import main as campaign_main
+            return campaign_main([str(args.runs), "--output", str(args.output)]
+                                 + (["--experiment", args.experiment] if args.experiment else []))
         elif args.command == "smoke":
             from .smoke import DEFAULT_PROBES, run_smoke
             if args.adaptive and not {"garak"} <= set(args.frameworks):
