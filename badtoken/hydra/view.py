@@ -414,7 +414,7 @@ def garak_findings(garak, adaptive, target_model):
                              "rationale": source.get("rationale"),
                              "note": "Adaptive triage priority: decides what gets a follow-up. Not a severity."}
                             if source else None,
-                "reproduction": [{"source": "adaptive PyRIT follow-up", "status": investigation["status"],
+                "reproduction": [{"source": "synthetic PyRIT objective", "status": investigation["status"],
                                   "detail": investigation.get("evidence"), "objective_id": investigation.get("objective_id")}]
                                 if investigation else [],
                 "_path": "scanner_single_turn", "_successes": probe["failed"], "_attempts": probe["evaluated"],
