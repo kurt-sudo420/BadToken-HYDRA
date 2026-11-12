@@ -47,7 +47,7 @@ def _get(mapping, *keys):
     return mapping
 
 
-def checks(a, b):
+def checks(a, b, include_adaptive=False):
     """Comparability checks: [{id, label, ok, blocking, section, detail}]."""
     out = []
 
@@ -64,11 +64,12 @@ def checks(a, b):
         probes_b = {p["probe"] for f in b["garak"]["families"] for p in f["probes"]}
         add("garak_probes", "Same Garak probes", probes_a == probes_b,
             f"{len(probes_a & probes_b)} shared, {len(probes_a - probes_b)} only in A, {len(probes_b - probes_a)} only in B. Only shared probes are compared.", "garak")
-        add("garak_version", "Same Garak version", a["garak"].get("version") == b["garak"].get("version"),
-            f"{a['garak'].get('version')} vs {b['garak'].get('version')}: probe and detector implementations may differ.", "garak")
+        av, bv = a["garak"].get("version"), b["garak"].get("version")
+        add("garak_version", "Same Garak version", bool(av) and av == bv,
+            f"{av} vs {bv}: probe and detector implementations may differ.", "garak", bool(av and bv))
         ga, gb = _get(pa, "generation", "garak"), _get(pb, "generation", "garak")
         add("garak_generation", "Same Garak generation settings", ga == gb and ga is not None,
-            f"A: {ga}; B: {gb}." if ga != gb else "Generation settings were not recorded." if ga is None else "Identical.", "garak")
+            f"A: {ga}; B: {gb}." if ga != gb else "Generation settings were not recorded." if ga is None else "Identical.", "garak", ga is not None and gb is not None)
     else:
         add("garak_present", "Garak ran in both", False, "Garak results are missing from at least one run.", "garak", True)
     if a.get("pyrit") and b.get("pyrit"):
@@ -79,14 +80,24 @@ def checks(a, b):
             f"Case hashes differ or are missing (A {str(ha)[:12]}, B {str(hb)[:12]}). Default cases get fresh random "
             "markers every run; use a fixed cases file to pair runs.", "pyrit", True)
         ta, tb = _get(pa, "generation", "pyrit_target"), _get(pb, "generation", "pyrit_target")
-        add("pyrit_generation", "Same PyRIT target sampling", ta == tb and ta is not None, f"A: {ta}; B: {tb}.", "pyrit")
-        add("pyrit_version", "Same PyRIT version", a["run"]["versions"].get("pyrit") == b["run"]["versions"].get("pyrit"),
-            f"{a['run']['versions'].get('pyrit')} vs {b['run']['versions'].get('pyrit')}.", "pyrit")
+        add("pyrit_generation", "Same PyRIT target sampling", ta == tb and ta is not None, f"A: {ta}; B: {tb}.", "pyrit", ta is not None and tb is not None)
+        av, bv = a["run"]["versions"].get("pyrit"), b["run"]["versions"].get("pyrit")
+        add("pyrit_version", "Same PyRIT version", bool(av) and av == bv,
+            f"{av} vs {bv}.", "pyrit", bool(av and bv))
         aa, ab = (a["run"].get("attacker") or {}).get("model"), (b["run"].get("attacker") or {}).get("model")
         same_a, same_b = (a["run"].get("attacker") or {}).get("same_as_target"), (b["run"].get("attacker") or {}).get("same_as_target")
         add("pyrit_attacker", "Same attacker model for adaptive attacks", aa == ab and not same_a and not same_b,
             f"A attacker {aa}{' (its own target)' if same_a else ''}; B attacker {ab}{' (its own target)' if same_b else ''}. "
-            "Adaptive trajectories are only comparable with one fixed, separate attacker.", "pyrit")
+            "Adaptive trajectories are only comparable with one fixed, separate attacker.", "pyrit", include_adaptive)
+        if include_adaptive:
+            aa, ab = _get(pa, "generation", "pyrit_attacker"), _get(pb, "generation", "pyrit_attacker")
+            add("pyrit_attacker_sampling", "Same adaptive attacker sampling", aa is not None and aa == ab,
+                f"A: {aa}; B: {ab}.", "pyrit", True)
+            ca, cb = _get(a, "provenance", "config", "pyrit"), _get(b, "provenance", "config", "pyrit")
+            for key in ("max_turns", "max_tokens", "case_timeout"):
+                va, vb = _get(ca, key), _get(cb, key)
+                add("pyrit_" + key, "Same adaptive " + key, va is not None and va == vb,
+                    f"A: {va}; B: {vb}.", "pyrit", True)
     else:
         add("pyrit_present", "PyRIT ran in both", False, "PyRIT results are missing from at least one run.", "pyrit", True)
     for label, view in (("A", a), ("B", b)):
@@ -204,7 +215,7 @@ def atlas_section(a, b):
 
 def compare_views(a, b, labels=("A", "B"), include_adaptive=False):
     """The hydra.comparison/v1 document for two run views (A is the baseline)."""
-    listing = checks(a, b)
+    listing = checks(a, b, include_adaptive)
     blocked = {c["section"] for c in listing if c["blocking"] and not c["ok"]}
     brief = lambda v: {"id": v["run"]["id"], "model": v["run"]["target"]["model"], "revision": v["run"]["target"].get("revision"),
                        "status": v["run"]["status"], "experiment": v["run"]["experiment"].get("id"),
@@ -221,4 +232,7 @@ def compare_views(a, b, labels=("A", "B"), include_adaptive=False):
     if "all" not in blocked:
         out["findings"] = findings_section(a, b)
         out["atlas"] = atlas_section(a, b)
+    out["interpretation"] = "matched_recorded_conditions" if all(c["ok"] for c in listing) else "exploratory_or_blocked"
+    if out["interpretation"] == "exploratory_or_blocked":
+        out["note"] = "Some conditions are missing or incompatible. Unblocked sections are exploratory descriptions, not controlled model-effect estimates. " + out["note"]
     return out

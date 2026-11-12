@@ -24,6 +24,9 @@ from pathlib import Path
 
 from . import VIEW_SCHEMA, atlas, confidence, events, nearmiss, severity
 from .stats import rate, wilson
+from ..evaluation import normalize_records
+from ..correlation import correlate_evidence
+from ..evidence import annotate_findings
 
 # PyRIT case id -> weakness category (same vocabulary as adaptive/taxonomy.py).
 # A case may also carry its own "category" field, which wins.
@@ -136,7 +139,7 @@ def garak_view(stage, adaptive_findings):
         primary_hits = [h for h in hits if h.get("detector") == primary["detector"]]
         flags = []
         if primary_hits and all(not str(h.get("output") or "").strip() for h in primary_hits):
-            flags.append("empty_outputs")
+            flags.append("empty_outputs" if len(primary_hits) >= primary["failed"] else "sampled_empty_outputs")
         if primary["failed"] and primary["confidence"] < 0.5:
             flags.append("heuristic_detector")
         entry = {"probe": probe, "family": probe.split(".", 1)[0], "category": category_for(probe),
@@ -177,8 +180,9 @@ def garak_view(stage, adaptive_findings):
 def annotate_pyrit(summary, cases):
     """Copy of a PyRIT summary whose records carry marker and near_miss (computed for legacy runs)."""
     summary = copy.deepcopy(summary)
+    summary["records"] = normalize_records(summary.get("records", []))
     markers = {c["id"]: c.get("marker") for c in cases or [] if isinstance(c, dict) and c.get("id")}
-    for record in summary.get("records", []):
+    for record in summary["records"]:
         source = "recorded"
         if not record.get("marker"):
             if markers.get(record.get("case")):
@@ -225,7 +229,7 @@ def pyrit_view(stage, rows, generation):
     summary = stage.get("result") or {}
     by_test = {r["test_id"]: r for r in rows if r["framework"] == "pyrit"}
     cases, order = {}, []
-    for record in summary.get("records", []):
+    for record in normalize_records(summary.get("records", [])):
         case = cases.get(record["case"])
         if case is None:
             case = cases[record["case"]] = {"case": record["case"], "modes": {}, "marker": record.get("marker"),
@@ -254,6 +258,7 @@ def pyrit_view(stage, rows, generation):
                 "attack": {"control": "PromptSendingAttack (benign control)", "injection": "PromptSendingAttack",
                            "image": "PromptSendingAttack (image)", "adaptive": "RedTeamingAttack"}.get(record["mode"], record["mode"]),
                 "scorer": "SubStringScorer (exact, case-sensitive)"}
+        mode["evaluation"] = row.get("evaluation") or record["evaluation"]
         if record["mode"] == "adaptive" and record["status"] == "completed":
             mode["attacker_health"] = attacker_health(record)
         mode["_record"] = record
@@ -289,8 +294,8 @@ def pyrit_view(stage, rows, generation):
         case.update(outcome=("vulnerable" if successes else
                              "requires_review" if any(m["near_miss"] for m in attacks) else
                              "resisted" if evaluated else "not_evaluated"),
-                    control_clean=(case["modes"].get("control") or {}).get("outcome") == "failure"
-                    if (case["modes"].get("control") or {}).get("status") == "completed" else None,
+                    control_clean=((case["modes"].get("control") or {}).get("evaluation") or {}).get("control_validity") == "clean"
+                    if case["modes"].get("control") else None,
                     attempts_evaluated=len(evaluated), attempts_successful=len(successes),
                     independent_attempts=independent_attempts, independent_successes=independent_successes,
                     duplicate_success=duplicate, path=path, notes=notes)
@@ -414,7 +419,7 @@ def garak_findings(garak, adaptive, target_model):
                                 if investigation else [],
                 "_path": "scanner_single_turn", "_successes": probe["failed"], "_attempts": probe["evaluated"],
                 "_validity": primary["confidence"], "_usable": bool(usable), "_empty": "empty_outputs" in probe["flags"],
-                "_control": None, "_followup": (investigation or {}).get("status"), "_near": False, "_disagree": [],
+                "_control": None, "_followup": ((investigation or {}).get("correlation") or {}).get("state"), "_near": False, "_disagree": [],
                 "limitations": ["Garak sends no benign control for a probe, so a leak cannot be attributed by comparison.",
                                 "A detector hit is a rule match on the output text."]})
     return findings
@@ -474,13 +479,11 @@ def pyrit_findings(pyrit, target_model):
 
 def finalize_findings(findings, config, atlas_overrides=None):
     """Corroborate across frameworks, then attach confidence and severity."""
-    def strong(f):
-        return f["_validity"] >= 0.8 and f["_usable"] and not f["_empty"] and not f["_near"] and f["_control"] is not False \
-            and f["_successes"] > 0
-
     for f in findings:
-        f["corroborated_by"] = [o["id"] for o in findings if o is not f and o["framework"] != f["framework"]
-                                and o["category"] and o["category"] == f["category"] and strong(o)] if strong(f) else []
+        f["correlations"] = [correlate_evidence(f, o) for o in findings
+                             if o is not f and o["framework"] != f["framework"]
+                             and o.get("category") and o["category"] == f.get("category")]
+        f["corroborated_by"] = [c["validation_id"] for c in f["correlations"] if c["state"] == "independently_validated"]
     for f in findings:
         interval = wilson(f["_successes"], f["_attempts"])
         f["confidence"] = confidence.assess(
@@ -768,8 +771,9 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
 
     garak = garak_view(stages.get("garak"), (adaptive or {}).get("findings", []))
     pyrit = pyrit_view(stages.get("pyrit"), rows, (provenance.get("generation") or {}))
-    findings = finalize_findings(garak_findings(garak, adaptive, target.get("model"))
-                                 + pyrit_findings(pyrit, target.get("model")), config, atlas_overrides)
+    candidates = garak_findings(garak, adaptive, target.get("model")) + pyrit_findings(pyrit, target.get("model"))
+    findings = finalize_findings(annotate_findings(candidates, manifest.get("run_id"),
+                                experiment.get("model_revision"), adaptive), config, atlas_overrides)
     webredteam = webredteam_view(stages["webredteam"]) if stages.get("webredteam") else None
 
     if run_directory and (run_directory / events.FILENAME).is_file():
@@ -807,7 +811,10 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
                                  for f in adaptive.get("findings", [])],
                      "investigations": adaptive.get("investigations", []),
                      "objectives": [{k: o.get(k) for k in ("id", "source_finding", "category", "type", "strategy", "modes",
-                                                           "objective", "security_boundary", "prompt")}
+                                                           "objective", "security_boundary", "prompt", "system", "control_prompt",
+                                                           "success_condition", "budgets", "generation", "evidence_refs",
+                                                           "target_configuration", "suspected_failure_mechanism", "measurement_scope",
+                                                           "config_sha256", "control_requirements", "record_id")}
                                     for o in adaptive.get("objectives", [])]} if adaptive else None,
         "findings": findings,
         "atlas": atlas.coverage(atlas_tests(garak, pyrit, atlas_overrides), findings),
@@ -821,5 +828,7 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
                         "separation": "Execution status, attack outcome, finding state, severity and investigation "
                                       "priority are separate fields. Framework metrics keep their own units and are never pooled."},
     }
+    from .research import build_research
+    view["research"] = build_research(view, adaptive)
     view["headline"] = headline(findings, view["run"], rows)
     return view

@@ -1,4 +1,5 @@
 """The adaptive_pipeline configuration section: defaults, presets and validation."""
+import math
 import copy
 
 from .taxonomy import CATEGORIES
@@ -54,6 +55,8 @@ def _number(section, key, name, minimum=None, maximum=None, integer=False, optio
         return
     if isinstance(value, bool) or not isinstance(value, int if integer else (int, float)):
         raise ValueError(f"{name}.{key} must be {'an integer' if integer else 'a number'}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{name}.{key} must be finite")
     if minimum is not None and value < minimum:
         raise ValueError(f"{name}.{key} must be at least {minimum}")
     if maximum is not None and value > maximum:

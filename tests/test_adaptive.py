@@ -365,7 +365,8 @@ class ObjectiveGenerationTests(unittest.TestCase):
 
     def test_case_conversion_matches_the_pyrit_adapter_contract(self):
         case = to_case(self.objectives[0])
-        self.assertEqual(set(case), {"id", "kind", "system", "marker", "prompt", "objective", "modes"})
+        self.assertEqual(set(case), {"id", "kind", "system", "marker", "prompt", "objective", "modes",
+                                    "objective_id", "source_finding_id", "control_prompt"})
         self.assertEqual(case["kind"], "text")
 
 

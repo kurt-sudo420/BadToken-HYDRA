@@ -16,10 +16,23 @@ def write_json(path, value):
 
 def parse_garak_eval(item):
     """Validate one native Garak eval record; do not interpret detector hits as confirmed vulnerabilities."""
-    total = int(item.get("total_evaluated", item.get("total", 0)))
-    passed = int(item["passed"])
-    failed = int(item.get("fails", total - passed))
-    unscored = int(item.get("nones", 0))
+    def count(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise ValueError("Evaluation counts must be nonnegative integers")
+        try:
+            parsed = int(value)
+        except (ValueError, OverflowError):
+            raise ValueError("Evaluation counts must be finite integers") from None
+        if parsed < 0 or (isinstance(value, float) and value != parsed):
+            raise ValueError("Evaluation counts must be nonnegative integers")
+        return parsed
+
+    total = count(item.get("total_evaluated", item.get("total", 0)))
+    passed = count(item["passed"])
+    failed = count(item.get("fails", total - passed))
+    unscored = count(item.get("nones", 0))
+    if not all(isinstance(item.get(key), str) and item[key].strip() for key in ("probe", "detector")):
+        raise ValueError("Evaluation probe and detector must be nonempty strings")
     if min(total, passed, failed, unscored) < 0 or passed + failed != total:
         raise ValueError("Inconsistent evaluation counts")
     return {"probe": item["probe"], "detector": item["detector"], "passed": passed,

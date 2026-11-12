@@ -132,6 +132,7 @@ def plan(config):
 
 
 def garak_stage(c, target, directory):
+    target = dict(target, revision=c.get("experiment", {}).get("model_revision"))
     if c["garak"].get("reuse_from"):
         return reused_garak(c["garak"]["reuse_from"], target, directory)
     from .garak_adapter import scan
@@ -148,6 +149,8 @@ def reused_garak(source, target, directory):
     if scanned and scanned != target["model"]:
         raise StageError(f"garak.reuse_from was scanned against {scanned!r}, not the target {target['model']!r}; "
                          "reusing it would attribute another model's findings to this one")
+    if summary.get("model_revision") and target.get("revision") and summary["model_revision"] != target["revision"]:
+        raise StageError("garak.reuse_from records a different model revision; evidence cannot be reassigned")
     summary["reused_from"] = str(Path(source).resolve())
     summary["note"] = (summary.get("note", "") + " Reused from an earlier run; no Garak request was sent in this run.").strip()
     write_json(directory / "garak" / "summary.json", summary)
@@ -187,7 +190,9 @@ def adaptive_stage(c, target, directory, garak_result, context):
         o = c["orchestration"]
         check_model(attacker, o["discovery_retries"], o["retry_delay"])
     command = directory / "garak" / "command.json"
-    context = dict(context, garak_command=json.loads(command.read_text(encoding="utf-8")) if command.is_file() else None)
+    context = dict(context, garak_command=json.loads(command.read_text(encoding="utf-8")) if command.is_file() else None,
+                   model_revision=c.get("experiment", {}).get("model_revision"),
+                   experiment_id=c.get("experiment", {}).get("id"), config_sha256=provenance.config_fingerprint(c))
     return investigate(garak_result, target, attacker, settings, directory / "adaptive", context)
 
 
@@ -369,6 +374,18 @@ def run_pipeline(config):
         for stage in manifest["stages"]:
             if stage["status"] == "running":
                 stage.update(status="interrupted" if manifest["status"] == "interrupted" else "failed", finished_at=now())
+            if stage.get("result") is None and stage["status"] in {"interrupted", "failed"}:
+                try:
+                    if stage["name"] == "pyrit":
+                        from .recovery import recover_pyrit
+                        stage["result"] = recover_pyrit(directory / "pyrit")
+                    elif stage["name"] == "garak":
+                        from .garak_adapter import partial_summary
+                        stage["result"] = partial_summary(directory / "garak")
+                    elif stage["name"] == "adaptive" and (directory / "adaptive" / "investigation.json").is_file():
+                        stage["result"] = json.loads((directory / "adaptive" / "investigation.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    stage["recovery_error"] = f"{type(exc).__name__}: {exc}"
         manifest["finished_at"] = now()
         try:
             saved_cases = directory / "pyrit" / "cases.json"

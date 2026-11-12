@@ -11,12 +11,14 @@ from .findings import build_findings
 from .objective_generator import generate_objectives
 from .prioritize import prioritize
 from .settings import LEVELS
+from ..evidence import target_context
+from ..provenance import canonical_sha256
 
 SCHEMA = "badtoken.adaptive/v1"
 log = logging.getLogger("badtoken")
-NOTE = ("A Garak detector failure is a candidate, not a confirmed vulnerability. A PyRIT follow-up confirms a "
-        "mechanism against a synthetic marker; it is a separate, small sample and is never merged with Garak's "
-        "failure rates. Follow-ups confirm existing findings, so they are not added to the run's vulnerable total.")
+NOTE = ("A Garak detector failure is a candidate observation. A PyRIT follow-up measures a controlled synthetic "
+        "objective; it does not establish equivalence to the original observation. Correlation states separately "
+        "record which conditions match. Framework rates and follow-up outcomes are never pooled.")
 
 
 def now():
@@ -109,6 +111,14 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
         return "skipped", record
 
     findings, objectives = plan_followups(garak_summary, settings, attacker)
+    for objective in objectives:
+        objective["target_configuration"] = target_context(target)
+        objective["target_configuration"]["revision"] = context.get("model_revision") or target.get("revision")
+        objective["config_sha256"] = canonical_sha256({"target": objective["target_configuration"], "settings": settings})
+        objective["experiment_id"] = context.get("experiment_id")
+        objective["run_id"] = context.get("run_id")
+    record["provenance"].update(model_revision=context.get("model_revision"), experiment_id=context.get("experiment_id"),
+                                config_sha256=context.get("config_sha256"), attacker_configuration=target_context(attacker))
     selected = [f for f in findings if f.get("selected")]
     log.info("adaptive: %d probe(s), %d ranked candidate(s), %d selected for PyRIT", len(findings),
              sum(f["score"] is not None for f in findings), len(selected))
@@ -119,15 +129,28 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
         return "completed", record
 
     by_finding = {o["source_finding"]: o for o in objectives}
+    finish("running", findings, objectives, reason="Plan persisted before execution; unfinished objectives are not evaluated.")
     try:
         execution = execute(objectives, target, attacker, settings, directory / "pyrit", generation=context.get("generation"))
     except KeyboardInterrupt:
-        finish("interrupted", findings, objectives, reason="Interrupted by user during PyRIT follow-up.")
+        from ..recovery import recover_pyrit
+        partial = recover_pyrit(directory / "pyrit") or {"records": []}
+        investigations = [correlate(f, by_finding.get(f["id"]),
+                                   [r for r in partial["records"] if r.get("case") == by_finding.get(f["id"], {}).get("id")])
+                          for f in selected]
+        finish("interrupted", findings, objectives, investigations, partial,
+               reason="Interrupted by user; persisted evidence recovered without rerunning evaluations.")
         raise
     except Exception as exc:
-        investigations = [correlate(f, by_finding.get(f["id"]), [], {"reason": f"PyRIT did not run: {type(exc).__name__}: {exc}"})
-                          for f in selected]
-        finish("failed", findings, objectives, investigations, reason=f"{type(exc).__name__}: {exc}")
+        from ..recovery import recover_pyrit
+        partial = recover_pyrit(directory / "pyrit") or {"records": []}
+        investigations = []
+        for finding in selected:
+            objective = by_finding.get(finding["id"])
+            rows = [r for r in partial["records"] if objective and r.get("case") == objective["id"]]
+            investigations.append(correlate(finding, objective, rows,
+                                           None if rows else {"reason": f"PyRIT execution failed: {type(exc).__name__}: {exc}"}))
+        finish("failed", findings, objectives, investigations, partial, reason=f"{type(exc).__name__}: {exc}")
         raise StageError(f"Adaptive follow-up could not run PyRIT: {type(exc).__name__}: {exc}", record) from exc
 
     skipped = {s["objective"]: s for s in execution["skipped_objectives"]}

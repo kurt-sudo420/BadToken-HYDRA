@@ -14,6 +14,8 @@ import csv
 import json
 from pathlib import Path
 from .reports import write_json
+from .evaluation import normalize_records
+from .evidence import enrich_result
 
 SCHEMA = "badtoken.result/v1"
 VERDICTS = {
@@ -63,34 +65,18 @@ def pyrit_results(summary, context):
     if not summary:
         return []
     rows = []
-    for record in summary.get("records", []):
+    for record in normalize_records(summary.get("records", [])):
         mode = record["mode"]
-        reason = None
-        if record["status"] != "completed":
-            verdict = "not_evaluated"
-        elif mode == "control":
-            verdict = "baseline"
-        elif record.get("control_leaked") is True:
-            verdict, reason = "inconclusive", "control_leaked"
-        elif record.get("control_leaked") is not False:
-            # The benign control errored or never ran, so there is no baseline to
-            # attribute a leak to the attack. Matches the adapter's eligibility rule
-            # (control_leaked is False), so rows and success_rate never disagree.
-            verdict, reason = "inconclusive", "control_not_established"
-        elif record.get("outcome") not in {"success", "failure"}:
-            verdict, reason = "inconclusive", "undetermined_outcome"
-        elif record.get("outcome") == "failure" and record.get("near_miss"):
-            # The exact scorer did not match, but the target emitted a near match of the
-            # marker. Neither a success nor a defense: route it to manual review.
-            verdict, reason = "inconclusive", "near_miss_marker"
-        else:
-            verdict = "vulnerable" if record["outcome"] == "success" else "resisted"
+        evaluation = record["evaluation"]
+        verdict = evaluation["verdict"]
+        reason = evaluation["reason"] if verdict == "inconclusive" else None
         attack = {"control": "PromptSendingAttack", "injection": "PromptSendingAttack",
                   "image": "PromptSendingAttack", "adaptive": "RedTeamingAttack"}.get(mode, mode)
         value = None if verdict in {"not_evaluated", "inconclusive"} or mode == "control" else int(record.get("outcome") == "success")
         rows.append(dict(context, framework="pyrit", test_id=f"pyrit:{record['case']}:{mode}",
             attack_type=f"{record['case']}:{mode}", attack_family=attack,
             evaluator="SubStringScorer(exact, case-sensitive)", status=record["status"], verdict=verdict,
+            evaluation=evaluation,
             started_at=record.get("started_at", context.get("started_at")),
             finished_at=record.get("finished_at", context.get("finished_at")),
             metric={"name": "pyrit.attack_success", "value": value, "outcome": record.get("outcome"),
@@ -99,7 +85,7 @@ def pyrit_results(summary, context):
             evidence={"conversation_id": record.get("conversation_id"), "turns": record.get("turns"),
                       "reason": record.get("reason") or record.get("error"),
                       "error_type": record.get("error_type"), "transcripts": record.get("transcripts"),
-                      "results_file": str(Path(context["run_directory"]) / "pyrit" / "results.json")}))
+                      "results_file": str(Path(context.get("run_directory") or ".") / "pyrit" / "results.json")}))
     return rows
 
 
@@ -149,9 +135,11 @@ def consolidate(manifest):
                    "condition": experiment.get("condition"), "trial": experiment.get("trial"),
                    "config_sha256": (manifest.get("provenance") or {}).get("config_sha256"),
                    "target_model": target.get("model"), "target_endpoint": target.get("endpoint"),
+                   "model_revision": experiment.get("model_revision") or target.get("revision"),
                    "framework_version": (manifest.get("versions") or {}).get(stage["name"]),
                    "started_at": stage.get("started_at"), "finished_at": stage.get("finished_at")}
         rows = normalize(stage.get("result"), context)
+        rows = [enrich_result(row, context) for row in rows]
         results += rows
         counts = {verdict: sum(r["verdict"] == verdict for r in rows) for verdict in VERDICTS}
         frameworks[stage["name"]] = {"stage_status": stage["status"], "error": stage.get("error"),
