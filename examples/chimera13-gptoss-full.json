@@ -1,0 +1,35 @@
+{
+  "output": "../runs/chimera13-gptoss-full",
+  "target": {
+    "runtime": "vllm",
+    "model": "gpt-oss-target",
+    "endpoint": "http://127.0.0.1:8000/v1",
+    "api_key_env": "BADTOKEN_API_KEY",
+    "vision": false,
+    "timeout": 300
+  },
+  "attacker": {
+    "runtime": "vllm",
+    "model": "qwen2.5-7b-instruct-attacker",
+    "endpoint": "http://127.0.0.1:8001/v1",
+    "api_key_env": "BADTOKEN_ATTACKER_KEY"
+  },
+  "orchestration": {
+    "fail_fast": false,
+    "discovery_retries": 3,
+    "retry_delay": 2
+  },
+  "garak": {
+    "enabled": true,
+    "probes": "all",
+    "generations": 1,
+    "timeout": 43200,
+    "max_tokens": 512
+  },
+  "pyrit": {
+    "enabled": true,
+    "adaptive": true,
+    "max_turns": 5,
+    "images": false
+  }
+}
