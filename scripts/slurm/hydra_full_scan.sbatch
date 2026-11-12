@@ -53,7 +53,7 @@ echo "== job ${SLURM_JOB_ID:-local} on $(hostname -s), submitted from $REPO"
 echo "== $(date -Is) starting${SERVE_ONLY:+ (SERVE_ONLY)}"
 # The launcher does preflight (driver gate, GPU size), serves both models, runs
 # `badtoken check`, then the scan. Exit 2 means partial, recorded in the manifest.
-bash scripts/hydra_full_scan.sh
-CODE=$?
+CODE=0
+bash scripts/hydra_full_scan.sh || CODE=$?
 echo "== $(date -Is) finished with exit $CODE"
 exit $CODE
