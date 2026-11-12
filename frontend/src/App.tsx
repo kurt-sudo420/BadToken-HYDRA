@@ -83,16 +83,16 @@ export default function App() {
 
   const timeline = events.length ? events : view?.timeline.events ?? [];
   const nav: [string, string, number | null][] = [
-    ["overview", "Overview", null], ["live", report ? "Scan timeline" : "Live scan", null],
+    ["overview", "Assessment", null], ["live", report ? "Scan timeline" : "Live scan", null],
     ["findings", "Findings", view?.findings.length ?? null],
     ...(view?.garak ? [["garak", "Garak analysis", null] as [string, string, null]] : []),
     ...(view?.pyrit ? [["pyrit", "PyRIT analysis", null] as [string, string, null]] : []),
     ...(view?.webredteam ? [["webredteam", "WebRedTeam analysis", null] as [string, string, null]] : []),
     ...(view?.adaptive ? [["adaptive", "Adaptive follow-ups", null] as [string, string, null]] : []),
-    ["atlas", "MITRE ATLAS", null], ["evidence", "Evidence explorer", view?.evidence.length ?? null],
-    ...(!report || report.comparison ? [["compare", "Comparison", null] as [string, string, null]] : []),
-    ...(!report || report.history ? [["history", "History", null] as [string, string, null]] : []),
-    ["methods", "Methods and provenance", null],
+    ["atlas", "MITRE ATLAS", null], ["evidence", "Evidence", view?.evidence.length ?? null],
+    ...(!report || report.comparison ? [["compare", "Compare runs", null] as [string, string, null]] : []),
+    ...(!report || report.history ? [["history", "Run history", null] as [string, string, null]] : []),
+    ["methods", "Methods & provenance", null],
   ];
 
   return (
@@ -100,7 +100,7 @@ export default function App() {
       <nav aria-label="Sections" className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-line px-3 py-4">
         <div className="px-2 pb-4">
           <div className="text-[17px] font-semibold tracking-tight">BadToken HYDRA</div>
-          <div className="text-[12.5px] text-ink-3">LLM security assessment</div>
+          <div className="text-[12.5px] text-ink-3">Model security / evidence</div>
         </div>
         {!report && runs.length > 0 && (
           <label className="mb-3 block px-2 text-[12.5px] text-ink-3">Run

@@ -34,3 +34,245 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hatch { background-image: repeating-linear-gradient(135deg, #4b5263 0 2px, transparent 2px 6px); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 @media print { nav { display: none !important; } body { background: #fff; color: #000; } }
+
+/* =============================================================
+   HYDRA / Editorial instrument panel
+   Visual references: portfolio's obsidian/cyan typography and
+   CyberToolkit's deep-navy technical workbench. No remote assets.
+   This is the reporting interface, not a marketing landing page.
+   ============================================================= */
+:root {
+  --color-bg: #070b14;
+  --color-surface: #0d1422;
+  --color-raised: #172238;
+  --color-line: #24334e;
+  --color-line-strong: #3a4e6a;
+  --color-ink: #f0f6ff;
+  --color-ink-2: #bfccdf;
+  --color-ink-3: #93a6c0;
+  --color-accent: #48d9eb;
+  --color-crit: #b83f53;
+  --color-crit-ink: #ff9ba9;
+  --color-serious: #f29c6c;
+  --color-warn: #edbd66;
+  --color-good: #1b987b;
+  --color-good-ink: #61e0b6;
+  --color-low: #d4c76f;
+  --color-info: #88abdb;
+  --color-neutral: #60738f;
+  --font-sans: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  --hydra-display: "Archivo Expanded", "Archivo", "Exo 2", "Arial Black", "Segoe UI", sans-serif;
+  --hydra-edge: rgba(109, 158, 222, .20);
+  --hydra-ease: cubic-bezier(.22,1,.36,1);
+}
+html { background: #070b14; }
+body {
+  background:
+    radial-gradient(ellipse 76rem 42rem at 83% -12%, rgba(23,94,154,.21), transparent 66%),
+    radial-gradient(ellipse 66rem 35rem at 7% 18%, rgba(56,36,122,.13), transparent 70%),
+    #070b14;
+  color: var(--color-ink);
+  font-size: 14px;
+  line-height: 1.58;
+  letter-spacing: -.005em;
+  text-rendering: optimizeLegibility;
+}
+::selection { color: #fff; background: rgba(72,217,235,.24); }
+#root > div { max-width: 1660px; min-height: 100vh; }
+#root > div > main { padding: clamp(22px,3.2vw,50px) clamp(18px,3.6vw,58px) 72px; }
+#root > div > nav[aria-label="Sections"] {
+  width: 252px;
+  padding: 28px 16px 22px;
+  border-right: 1px solid var(--hydra-edge);
+  background: linear-gradient(180deg, rgba(12,26,48,.98),rgba(8,16,30,.99) 61%,rgba(7,12,23,.98));
+  box-shadow: inset -1px 0 0 rgba(255,255,255,.018);
+  scrollbar-width: thin;
+  scrollbar-color: #35465f transparent;
+  overflow-y: auto;
+}
+nav[aria-label="Sections"] > div:first-child {
+  position: relative;
+  padding: 34px 12px 26px;
+  border-bottom: 1px solid var(--hydra-edge);
+  margin-bottom: 16px;
+}
+nav[aria-label="Sections"] > div:first-child::before {
+  content: "BADTOKEN  /  RESEARCH";
+  position: absolute; top: 0; left: 12px;
+  color: #65dff0;
+  font: 600 10px/1.4 var(--font-mono);
+  letter-spacing: .13em;
+}
+nav[aria-label="Sections"] > div:first-child > div:first-child {
+  color: #f6f9ff;
+  font-family: var(--hydra-display);
+  font-weight: 800; font-size: 22px;
+  letter-spacing: -.055em; line-height: 1.18;
+}
+nav[aria-label="Sections"] > div:first-child > div:nth-child(2) {
+  color: #95a9c5; font-size: 12px; margin-top: 6px;
+}
+nav[aria-label="Sections"] ul { gap: 4px; }
+nav[aria-label="Sections"] ul li a {
+  border: 1px solid transparent;
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: .005em;
+  transition: background .16s var(--hydra-ease), border-color .16s, color .16s;
+}
+nav[aria-label="Sections"] ul li a:hover { color: #e2f8ff; background: rgba(67,113,167,.13); }
+nav[aria-label="Sections"] ul li a[aria-current="page"] {
+  color: #dffbff; border-color: rgba(72,217,235,.24); border-left-color: #48d9eb;
+  background: linear-gradient(90deg, rgba(39,151,178,.20),rgba(39,151,178,.04));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.025);
+}
+nav[aria-label="Sections"] > div:last-child {
+  border-top-color: var(--hydra-edge);
+  padding-top: 18px;
+  font-size: 11px;
+  line-height: 1.7;
+}
+nav[aria-label="Sections"] select, main select, main input {
+  background: #0a1324; color: #e8f5ff;
+  border: 1px solid #38506d; border-radius: 7px;
+  min-height: 35px;
+}
+main > div { animation: hydra-enter .35s var(--hydra-ease) both; }
+@keyframes hydra-enter { from { opacity: .4; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+main h1, main h2, main h3 { color: #f2f7ff; text-wrap: pretty; }
+main h1 {
+  font-family: var(--hydra-display);
+  font-size: clamp(25px,2.4vw,36px);
+  font-weight: 800;
+  letter-spacing: -.045em;
+  line-height: 1.16;
+}
+main h2 { font-family: var(--font-sans); font-weight: 650; letter-spacing: -.02em; }
+main > div > section:first-child.border-l-4 {
+  position: relative;
+  border: 1px solid rgba(62,121,164,.30);
+  border-left: 3px solid #48d9eb;
+  border-radius: 16px;
+  padding: clamp(24px,3.8vw,47px);
+  background:
+    linear-gradient(110deg, rgba(23,46,78,.91), rgba(10,19,35,.96) 72%),
+    #0c1525;
+  box-shadow: 0 22px 65px -40px rgba(0,0,0,.85), inset 0 1px rgba(255,255,255,.035);
+  overflow: hidden;
+}
+main > div > section:first-child.border-l-4::before {
+  content: "ASSESSMENT  /  RESEARCH RECORD";
+  display: block; margin: 0 0 19px;
+  font: 600 10px/1.4 var(--font-mono);
+  letter-spacing: .16em; color: #72dce9;
+}
+main > div > section:first-child.border-l-4::after {
+  content: ""; position: absolute; width: 280px; height: 280px; right: -150px; top: -150px;
+  border: 1px solid rgba(72,217,235,.11);
+  border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 60px rgba(72,217,235,.018),0 0 0 120px rgba(72,217,235,.012);
+}
+main > div > section:first-child.border-l-4 > h1 { max-width: 21ch; }
+main > div > section:first-child.border-l-4 > p { max-width: 82ch; font-size: 14.5px; line-height: 1.65; }
+main section.rounded-lg.border.border-line.bg-surface {
+  border-color: var(--hydra-edge);
+  border-radius: 14px;
+  background: linear-gradient(155deg,rgba(17,31,53,.94),rgba(11,20,36,.97));
+  box-shadow: 0 18px 40px -34px rgba(0,0,0,.95), inset 0 1px rgba(255,255,255,.028);
+}
+main section.rounded-lg.border.border-line.bg-surface > header {
+  padding: 15px 21px 14px;
+  border-bottom-color: rgba(131,165,213,.13);
+  align-items: center;
+}
+main section.rounded-lg.border.border-line.bg-surface > header h2 {
+  font: 700 11px/1.5 var(--font-mono);
+  letter-spacing: .095em;
+  text-transform: uppercase;
+  color: #dce9fc;
+}
+main section.rounded-lg.border.border-line.bg-surface > div { padding: 21px; }
+main section.rounded-lg.border.border-line.bg-surface a { text-underline-offset: 3px; }
+main a[href^="#/"] { transition: color .16s; }
+main a[href^="#/"]:hover { color: #86f0fa; }
+main table { width: 100%; border-collapse: separate; border-spacing: 0; }
+main thead th {
+  font: 600 10px/1.4 var(--font-mono);
+  color: #93abc6;
+  text-transform: uppercase; letter-spacing: .08em;
+  padding-bottom: 13px;
+}
+main tbody tr { transition: background .16s; }
+main tbody tr:hover { background: rgba(54,102,153,.09); }
+main td { padding-top: 12px; padding-bottom: 12px; line-height: 1.55; }
+main .bg-raised { background-color: #172238; }
+main .bg-surface { background-color: #0d1422; }
+main .bg-bg { background-color: #090f1c; }
+main .border-line { border-color: #24334e; }
+main .border-line-strong { border-color: #3a4e6a; }
+main .bg-crit { background: #c94a5d; }
+main .bg-good { background: #238e77; }
+main .bg-warn { background: #d2a048; }
+main .bg-neutral { background: #62758c; }
+main .bg-accent { background: #37b4d3; }
+main .hatch { background-image: repeating-linear-gradient(135deg,rgba(155,176,211,.24) 0 2px,transparent 2px 6px); }
+main .evidence {
+  font-family: var(--font-mono);
+  font-size: 12.25px;
+  color: #c5d7ef;
+  letter-spacing: 0;
+  line-height: 1.7;
+}
+main pre { scrollbar-width: thin; scrollbar-color: #3a516f #0a1324; }
+main .group[role="tooltip"], main [role="tooltip"] {
+  border-color: #4a6385; background: #14243c; color: #ecf6ff;
+}
+main button { transition: background .18s, color .18s, border-color .18s; }
+main button:hover { border-color: #5c92bb; }
+.hydra-byline {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  color: #93a6bf; font: 500 11px/1.5 var(--font-mono);
+}
+.hydra-byline b { color: #65dbe8; font-weight: 600; }
+.hydra-technical-kicker {
+  font: 600 10px/1.5 var(--font-mono);
+  letter-spacing: .13em;
+  text-transform: uppercase; color: #78c9dd;
+}
+@media (max-width: 960px) {
+  #root > div { display: block; }
+  #root > div > nav[aria-label="Sections"] {
+    position: relative; height: auto; width: 100%; padding: 16px 18px 8px;
+    border-right: 0; border-bottom: 1px solid var(--hydra-edge);
+  }
+  nav[aria-label="Sections"] > div:first-child { padding: 24px 6px 12px; margin-bottom: 10px; }
+  nav[aria-label="Sections"] > div:first-child::before { left: 6px; }
+  nav[aria-label="Sections"] > div:first-child > div:first-child { font-size: 20px; }
+  nav[aria-label="Sections"] ul { display: flex; overflow-x: auto; gap: 4px; padding-bottom: 9px; }
+  nav[aria-label="Sections"] li { flex: 0 0 auto; }
+  nav[aria-label="Sections"] > div:last-child { display: none; }
+  #root > div > main { padding: 24px 18px 55px; }
+}
+@media (max-width: 600px) {
+  main > div > section:first-child.border-l-4 { padding: 24px 19px; }
+  main > div > section:first-child.border-l-4::after { display: none; }
+  main > div > section:first-child.border-l-4 > h1 { max-width: none; font-size: 25px; }
+  main section.rounded-lg.border.border-line.bg-surface > div { padding: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  main > div { animation: none !important; }
+  nav[aria-label="Sections"] a, main button, main a { transition: none !important; }
+}
+@media print {
+  html, body { background: #fff !important; color: #111 !important; }
+  #root > div > main { padding: 0 !important; }
+  main > div > section:first-child.border-l-4, main section.rounded-lg.border.border-line.bg-surface {
+    background: #fff !important; box-shadow: none !important; color: #111 !important;
+  }
+  main h1, main h2, main h3, main p { color: #111 !important; }
+}

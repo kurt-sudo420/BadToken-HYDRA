@@ -57,7 +57,38 @@ pre { font-size: 8pt; line-height: 1.4; white-space: pre-wrap; overflow-wrap: an
 .finding { break-inside: avoid-page; margin-bottom: 10pt; }
 .small { font-size: 8.5pt; color: #4b5260; }
 figure { margin: 6pt 0 10pt; break-inside: avoid; } figcaption { font-size: 8.5pt; color: #4b5260; margin-top: 2pt; }
-footer { margin-top: 18pt; padding-top: 5pt; border-top: 0.5pt solid #c9cdd4; font-size: 8pt; color: #6b7280; }
+
+/* Editorial print language: HYDRA report edition. Restrained ink coverage,
+   strong page structure, and a publication-quality table rhythm. */
+body { font-family: "IBM Plex Sans", "Segoe UI", Arial, sans-serif; color: #172239; font-size: 10pt; line-height: 1.52; }
+h1 { font-family: "Arial Black", "Segoe UI", sans-serif; font-size: 25pt; letter-spacing: -0.055em; line-height: 1.1; color: #0a1b32; }
+h2 { font-family: "Segoe UI", Arial, sans-serif; font-size: 12.5pt; font-weight: 700; color: #0c2644;
+     margin: 23pt 0 9pt; padding-bottom: 6pt; border-bottom: 1.3pt solid #2376a3; letter-spacing: -0.015em; }
+h3 { font-size: 10.5pt; color: #163c63; margin: 16pt 0 5pt; }
+.cover { padding: 19pt 19pt 15pt; border: 1pt solid #d8e4f0; border-left: 5pt solid #167aa7;
+         background: #f3f8fc; margin: 0 0 17pt; break-inside: avoid-page; }
+.cover::before { content: "BADTOKEN    /    HYDRA"; display: block; color: #13678b; letter-spacing: .18em;
+                 font: 700 8pt "Cascadia Mono", Consolas, monospace; padding-bottom: 14pt; }
+.cover h1 { margin-bottom: 10pt; }
+.kind { font: 600 8.5pt "Cascadia Mono", Consolas, monospace; color: #48728f; letter-spacing: .08em;
+        text-transform: uppercase; margin-bottom: 8pt; }
+.lede { font-size: 12pt; font-weight: 600; color: #25455e; line-height: 1.4; }
+.meta { font-size: 8.4pt; }
+.meta td:first-child { color: #506780; width: 32%; }
+.meta td { padding: 3pt 9pt 3pt 0; border-bottom: .4pt solid #e1e9f0; }
+table { font-size: 9pt; margin: 7pt 0 12pt; }
+th { color: #365a77; font-size: 8pt; text-transform: uppercase; letter-spacing: .035em;
+     padding: 6pt 6pt 6pt 0; border-bottom: 1pt solid #aac7d9; }
+td { padding: 5pt 7pt 5pt 0; border-bottom: .45pt solid #dde5ef; }
+tr { break-inside: avoid; }
+pre { font-size: 7.8pt; line-height: 1.55; background: #f0f5fa; color: #183451;
+      border: .5pt solid #d9e5f0; border-left: 2pt solid #91bdd0; border-radius: 2pt; padding: 8pt; }
+.label, .small, figcaption { color: #57718b; }
+.note { background: #fdf7ec; border-left-color: #ce9343; padding: 8pt 10pt; line-height: 1.5; }
+.finding { border-top: .5pt solid #dce7ef; padding-top: 8pt; margin-top: 6pt; }
+footer { border-top: 1pt solid #aac7d9; color: #56728c; margin-top: 25pt; }
+
+footer { margin-top: 25pt; padding-top: 7pt; border-top: 1pt solid #aac7d9; font-size: 8pt; color: #56728c; }
 """
 
 
