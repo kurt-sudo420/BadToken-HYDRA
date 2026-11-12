@@ -50,6 +50,26 @@ jobs:
           BADTOKEN_TEST_INTEGRATIONS: '0'
         run: python -m unittest discover -s tests -v
 
+
+  frontend:
+    # Compile the actual dashboard and chart components on every PR.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install pinned frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Typecheck and bundle the self-contained HYDRA report
+        working-directory: frontend
+        run: npm run build
+
+
   integration:
     # Real Garak 0.16.0 subprocess + real PyRIT 0.13.0 attacks against the built-in
     # deterministic mock target. This is the job that proves the two frameworks
