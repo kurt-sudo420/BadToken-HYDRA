@@ -22,7 +22,7 @@ export function RunPath({ view }: { view: View }) {
 }
 
 /** Every row retains its own denominator. No averaging or cross-detector summation. */
-export function FamilyPlot({ rows, label, tone = "cyan" }: { rows: { name: string; numerator: number; denominator: number; ci: CI; href?: string; note?: string; muted?: boolean }[]; label: string; tone?: "cyan" | "violet" }) {
+export function FamilyPlot({ rows, label, tone = "cyan", caption = "95% Wilson intervals · framework-specific evaluations", countLabel = "evaluated" }: { rows: { name: string; numerator: number; denominator: number; ci: CI; href?: string; note?: string; muted?: boolean }[]; label: string; tone?: "cyan" | "violet"; caption?: string; countLabel?: string }) {
   return <figure className={`family-plot ${tone}`} aria-label={label}>
     <div className="plot-axis" aria-hidden="true"><span>0</span><span>50</span><span>100%</span></div>
     {rows.length === 0 ? <p className="empty-state">No evaluated families in this run.</p> : rows.map((r, i) => {
@@ -34,10 +34,10 @@ export function FamilyPlot({ rows, label, tone = "cyan" }: { rows: { name: strin
           {value != null && <span className="plot-fill" style={{ width: `${value * 100}%` }} />}
           {r.denominator > 0 && r.ci && <span className="plot-ci" style={{ left: `${r.ci[0] * 100}%`, width: `${(r.ci[1] - r.ci[0]) * 100}%` }} />}
         </div>
-        <div className="plot-caption"><span>{r.numerator} / {r.denominator} evaluated{r.note && ` · ${r.note}`}</span><span>{r.ci && r.denominator > 0 ? `CI ${pct(r.ci[0])}–${pct(r.ci[1])}` : "No interval"}</span></div>
+        <div className="plot-caption"><span>{r.numerator} / {r.denominator} {countLabel}{r.note && ` · ${r.note}`}</span><span>{r.ci && r.denominator > 0 ? `CI ${pct(r.ci[0])}–${pct(r.ci[1])}` : "No interval"}</span></div>
       </div>;
     })}
-    <figcaption>95% Wilson intervals · framework-specific evaluations</figcaption>
+    <figcaption>{caption}</figcaption>
   </figure>;
 }
 
