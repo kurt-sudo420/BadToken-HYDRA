@@ -103,6 +103,18 @@ the share of the time budget used, not an overall percentage.
 
 Garak failure rates, PyRIT success and WebRedTeam verified ASR are never pooled.
 
+**Live Garak evaluation bars.** The Garak adapter now tails native
+`scan.report.jsonl` during the scan. Whenever Garak finishes writing an
+`eval` row, HYDRA emits one `garak_eval` event at the next heartbeat
+(`orchestration.progress_interval`) rather than waiting for the whole scan
+to finish. The last written rows are flushed when the subprocess exits.
+Only newline-complete, validated JSONL rows are consumed; partial writes
+are retried. The final report is still parsed in full and remains the
+source of truth. Live bars show detector failures, not proven exploits.
+A probe/detector pair is never combined with another detector into one
+unique-prompt ASR. The native Garak JSONL and hitlog are preserved.
+
+
 ## Severity: HSSS (`hsss/0.1`)
 
 ```
