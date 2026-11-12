@@ -8,7 +8,7 @@ from .config import api_key
 from .console import duration, last_line
 from .errors import StageError
 from .process import run_logged, tail
-from .reports import summarize_garak, write_json
+from .reports import GarakEvalTail, summarize_garak, write_json
 from .hitlogs import attach_hitlog
 from .hydra import events
 
@@ -76,6 +76,14 @@ def scan(target, options, directory):
     env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     log = directory / "console.log"
     logger = logging.getLogger("badtoken")
+    evaluation_tail = GarakEvalTail(directory / "scan.report.jsonl")
+
+    def publish_new_evaluations():
+        # One event per completed Garak eval row, including detector identity.
+        # The reader retains an unfinished JSONL row until it is complete.
+        for row in evaluation_tail.poll():
+            events.emit("garak_eval", probe=row["probe"], detector=row["detector"],
+                        failed=row["failed"], evaluated=row["evaluated"])
 
     def progress(elapsed):
         # Garak can run for hours with all output in console.log; surface a heartbeat.
@@ -84,13 +92,17 @@ def scan(target, options, directory):
                     line or "no output yet")
         events.emit("garak_progress", elapsed=round(elapsed, 1), budget=options["timeout"],
                     **(events.garak_progress(line) or {}))
+        publish_new_evaluations()
 
     try:
         code = run_logged(command, log, options["timeout"], env, progress=progress,
                           interval=options.get("progress_interval", 30))
     except subprocess.TimeoutExpired as exc:
+        publish_new_evaluations()
         raise StageError(f"Garak exceeded its {options['timeout']}s budget and was stopped; see {log}",
                          partial_summary(directory)) from exc
+    # Flush any evaluations Garak wrote after the last progress heartbeat.
+    publish_new_evaluations()
     if code != 0:
         raise StageError(f"Garak exited with status {code}; last output:\n{tail(log)}", partial_summary(directory))
     report = directory / "scan.report.jsonl"
@@ -105,9 +117,6 @@ def scan(target, options, directory):
             summary.setdefault("parse_errors", []).append({"hitlog": str(hitlog), "error": str(exc)})
     summary["report_html"] = str(directory / "scan.report.html") if (directory / "scan.report.html").is_file() else None
     write_json(directory / "summary.json", summary)
-    for row in summary["rows"]:
-        events.emit("garak_eval", probe=row["probe"], detector=row["detector"], failed=row["failed"],
-                    evaluated=row["evaluated"])
     if not summary["completed"] or not summary["rows"]:
         raise StageError("Garak did not produce a complete, evaluated report; see garak/console.log", summary)
     return summary
