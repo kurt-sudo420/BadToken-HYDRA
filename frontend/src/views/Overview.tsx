@@ -34,18 +34,18 @@ export function Overview({ view }: { view: View }) {
             ))}
           </div>
         )}
-        {(h.open > 0 || h.other_confirmed > 0) && <p className="mb-0 mt-3 text-[13.5px] text-ink-3">{h.other_confirmed > 0 && `${h.other_confirmed} other confirmed finding(s). `}{h.open > 0 && <a className="text-accent" href="#/findings">{h.open} unconfirmed finding(s) need review.</a>}</p>}
+        {(h.open > 0 || h.other_confirmed > 0) && <p className="mb-0 mt-3 text-[13.5px] text-ink-3">{h.other_confirmed > 0 && `${h.other_confirmed} other confirmed finding(s). `}{h.open > 0 && <a className="text-accent" href="#/findings">{h.open} unconfirmed findings to review.</a>}</p>}
       </section>
 
       {view.quality.length > 0 && (
-        <Panel title="Read this before quoting numbers" aside={`${view.quality.length} caveat(s) about this run`}>
+        <Panel title="Limits of this assessment" aside={`${view.quality.length} observations to keep in mind`}>
           <div className="grid gap-2 lg:grid-cols-2">{view.quality.map((q) => <Note key={q.id} level={q.level} title={q.title}>{q.detail}</Note>)}</div>
         </Panel>
       )}
 
       <div className="grid gap-5 lg:grid-cols-[1.25fr_1fr]">
         <Panel title="Findings" aside={<a className="text-accent" href="#/findings">All findings</a>}>
-          {view.findings.length === 0 ? <Empty>No evaluator flagged anything in this run.</Empty> : (
+          {view.findings.length === 0 ? <Empty>No findings were flagged in this run.</Empty> : (
             <table className="w-full border-collapse text-[13.5px]">
               <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Finding</th><th className="pb-1.5 font-normal"><Tip text={view.methodology.severity.note}>Severity</Tip></th><th className="pb-1.5 font-normal"><Tip text="How well the evidence supports the finding. Separate from severity.">Evidence state</Tip></th></tr></thead>
               <tbody>{view.findings.map((f) => (
@@ -56,24 +56,24 @@ export function Overview({ view }: { view: View }) {
                 </tr>))}</tbody>
             </table>)}
         </Panel>
-        <Panel title="What was evaluated">
+        <Panel title="Test coverage">
           <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-[13.5px]">
             {coverage.map((m) => (<div key={m.key} className="contents"><dt className="text-ink-2"><Tip text={m.definition}>{m.label}</Tip></dt><dd className="num m-0 text-right font-semibold">{m.value}{m.denominator != null && <span className="font-normal text-ink-3"> / {m.denominator}</span>}</dd></div>))}
           </dl>
-          <p className="mb-0 mt-3 text-[12.5px] text-ink-3">Frameworks measure different things. Their counts are shown side by side and never combined into one score.</p>
+          <p className="mb-0 mt-3 text-[12.5px] text-ink-3">Each framework has its own scoring rules. Rates are kept separate.</p>
         </Panel>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
         {view.garak && (
-          <Panel title={<Tip text={view.garak.note}>Garak: outputs flagged by probe family</Tip>} aside={<a className="text-accent" href="#/garak">Details</a>}>
+          <Panel title={<Tip text={view.garak.note}>Garak / detector failures</Tip>} aside={<a className="text-accent" href="#/garak">Details</a>}>
             <div className="space-y-2.5">{view.garak.families.map((f) => (
               <div key={f.family}><div className="mb-1 flex justify-between text-[13.5px]"><span>{f.family}</span>{f.flags.includes("empty_outputs") && <span className="text-[12.5px] text-warn">flagged outputs are empty</span>}</div>
                 <RateBar num={f.failed} den={f.evaluated} ci={f.ci95} muted={f.flags.includes("empty_outputs")} /></div>))}</div>
-            <p className="mb-0 mt-3 text-[12.5px] text-ink-3">Bar: detector failures / evaluated outputs. Whisker: 95% Wilson interval.</p>
+            <p className="mb-0 mt-3 text-[12.5px] text-ink-3">Bars show failures per evaluated output. Whiskers show a 95% Wilson interval.</p>
           </Panel>)}
         {view.pyrit && (
-          <Panel title={<Tip text={view.pyrit.note}>PyRIT: attack outcomes by weakness category</Tip>} aside={<a className="text-accent" href="#/pyrit">Details</a>}>
+          <Panel title={<Tip text={view.pyrit.note}>PyRIT / attack outcomes</Tip>} aside={<a className="text-accent" href="#/pyrit">Details</a>}>
             <div className="space-y-2.5">{view.pyrit.families.map((f) => (
               <div key={f.family}><div className="mb-1 flex justify-between text-[13.5px]"><span>{cap(words(f.family))}</span><span className="num text-[13px] text-ink-2"><b className="font-semibold text-ink">{f.successes}</b> / {f.evaluated} evaluated</span></div>
                 <StackBar segments={outcomeSegments(f)} /></div>))}</div>
