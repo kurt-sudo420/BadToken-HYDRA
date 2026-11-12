@@ -14,6 +14,57 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def parse_garak_eval(item):
+    """Validate one native Garak eval record; do not interpret detector hits as confirmed vulnerabilities."""
+    total = int(item.get("total_evaluated", item.get("total", 0)))
+    passed = int(item["passed"])
+    failed = int(item.get("fails", total - passed))
+    unscored = int(item.get("nones", 0))
+    if min(total, passed, failed, unscored) < 0 or passed + failed != total:
+        raise ValueError("Inconsistent evaluation counts")
+    return {"probe": item["probe"], "detector": item["detector"], "passed": passed,
+            "failed": failed, "evaluated": total, "unscored": unscored,
+            "failure_rate": failed / total if total else None}
+
+
+class GarakEvalTail:
+    """Read only complete, newly appended JSONL evaluation records.
+
+    Garak writes a report while probes run. Polling it lets the existing live
+    dashboard draw detector bars before the entire subprocess has finished.
+    Byte offsets avoid rescanning long files and preserve an unfinished line
+    until Garak completes it. This reader is monitoring-only; the final
+    summary still validates the full native report.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.offset = 0
+
+    def poll(self):
+        try:
+            if self.path.stat().st_size < self.offset:
+                self.offset = 0  # Report was replaced/truncated.
+            rows = []
+            with self.path.open("rb") as handle:
+                handle.seek(self.offset)
+                while True:
+                    line = handle.readline()
+                    if not line or not line.endswith(b"\n"):
+                        break  # Do not consume a partially written JSON row.
+                    self.offset = handle.tell()
+                    try:
+                        item = json.loads(line)
+                        if item.get("entry_type") == "eval":
+                            rows.append(parse_garak_eval(item))
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        # The complete report parser records diagnostics.
+                        continue
+            return rows
+        except OSError:
+            return []
+
+
 def summarize_garak(path):
     """Read evaluation records only; attempt scores are handled by hitlogs.py."""
     if Path(path).suffix.lower() == ".html":
@@ -34,16 +85,7 @@ def summarize_garak(path):
                     completed = True
                 if item.get("entry_type") != "eval":
                     continue
-                # New reports separate unscored/None responses from evaluated ones.
-                total = int(item.get("total_evaluated", item.get("total", 0)))
-                passed = int(item["passed"])
-                failed = int(item.get("fails", total - passed))
-                if min(total, passed, failed) < 0 or passed + failed != total:
-                    raise ValueError("Inconsistent evaluation counts")
-                rows.append({"probe": item["probe"], "detector": item["detector"],
-                             "passed": passed, "failed": failed, "evaluated": total,
-                             "unscored": int(item.get("nones", 0)),
-                             "failure_rate": failed / total if total else None})
+                rows.append(parse_garak_eval(item))
             except (ValueError, KeyError, TypeError, AttributeError) as exc:
                 errors.append({"line": line_number, "error": str(exc)})
     return {"source": str(Path(path).resolve()), "completed": completed, "rows": rows, **metadata,
