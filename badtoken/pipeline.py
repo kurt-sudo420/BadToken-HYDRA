@@ -27,6 +27,7 @@ from .process import run_logged, tail, _group_options, kill_tree
 from .reports import render_report, run_history, write_json
 from .results import consolidate, write_results
 from . import provenance
+from .hydra import events
 
 log = logging.getLogger("badtoken")
 
@@ -259,6 +260,8 @@ def run_pipeline(config):
 
     def begin(name):
         log.info("stage %s started", name)
+        events.set_stage(name)
+        events.emit("stage_started")
         manifest["stages"].append({"name": name, "status": "running", "started_at": now()})
         save()
         return manifest["stages"][-1]
@@ -271,9 +274,17 @@ def run_pipeline(config):
             stage["error"] = error
         log.log(logging.ERROR if status == "failed" else logging.INFO, "stage %s %s%s", stage["name"], status,
                 f": {error}" if error else "")
+        events.emit("stage_finished", stage=stage["name"], status=status,
+                    error=str(error).strip().splitlines()[0] if error and str(error).strip() else None)
         save()
 
     log.info("run %s: frameworks=%s output=%s", run_id, frameworks, directory)
+    events.open_sink(directory)
+    events.emit("run_started", run_id=run_id, frameworks=frameworks, target=c["target"].get("model"),
+                budgets={name: c[name].get("timeout") for name in frameworks})
+    if c["pyrit"]["enabled"] and c["pyrit"]["adaptive"] and c.get("attacker", {}).get("_same_as_target"):
+        log.warning("PyRIT adaptive attacks use the target model as its own attacker; safety-tuned models often "
+                    "refuse to attack, so adaptive 'resisted' results will be weak evidence. Configure a separate attacker.")
     save()
     try:
         if c["prepare"]["enabled"]:
@@ -376,9 +387,18 @@ def run_pipeline(config):
                 from .unified import write_unified
                 manifest["unified_report"] = write_unified(manifest, directory / "unified_report.json")
             save()
+            events.emit("run_finished", stage=None, status=manifest["status"])
+            try:
+                # The new report sits beside report.html; a rendering problem never fails a run.
+                from .hydra.render import write_report
+                from .hydra.view import build_view
+                write_report(directory / "hydra.html", build_view(manifest, directory))
+            except Exception as exc:
+                log.warning("HYDRA report not written: %s: %s", type(exc).__name__, exc)
             log.info("run %s finished: %s (%s)", run_id, manifest["status"], directory)
         finally:
             # Always release the run log, even if result serialization failed.
+            events.close_sink()
             log.removeHandler(handler)
             handler.close()
     return manifest

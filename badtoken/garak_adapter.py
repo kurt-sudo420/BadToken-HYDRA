@@ -10,6 +10,7 @@ from .errors import StageError
 from .process import run_logged, tail
 from .reports import summarize_garak, write_json
 from .hitlogs import attach_hitlog
+from .hydra import events
 
 
 def interpreter(options):
@@ -78,8 +79,11 @@ def scan(target, options, directory):
 
     def progress(elapsed):
         # Garak can run for hours with all output in console.log; surface a heartbeat.
+        line = last_line(log)
         logger.info("garak running %s (budget %s) | %s", duration(elapsed), duration(options["timeout"]),
-                    last_line(log) or "no output yet")
+                    line or "no output yet")
+        events.emit("garak_progress", elapsed=round(elapsed, 1), budget=options["timeout"],
+                    **(events.garak_progress(line) or {}))
 
     try:
         code = run_logged(command, log, options["timeout"], env, progress=progress,
@@ -101,6 +105,9 @@ def scan(target, options, directory):
             summary.setdefault("parse_errors", []).append({"hitlog": str(hitlog), "error": str(exc)})
     summary["report_html"] = str(directory / "scan.report.html") if (directory / "scan.report.html").is_file() else None
     write_json(directory / "summary.json", summary)
+    for row in summary["rows"]:
+        events.emit("garak_eval", probe=row["probe"], detector=row["detector"], failed=row["failed"],
+                    evaluated=row["evaluated"])
     if not summary["completed"] or not summary["rows"]:
         raise StageError("Garak did not produce a complete, evaluated report; see garak/console.log", summary)
     return summary

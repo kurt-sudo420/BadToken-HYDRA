@@ -4,6 +4,8 @@ A Python library and single-entry-point CLI that unifies **NVIDIA Garak** (vulne
 
 Each run produces a **BadToken HYDRA** assessment report: one self-contained HTML file (no server, no network) with an executive overview, a unified attack-results table, separate Garak and PyRIT sections, per-finding evidence views, multi-turn conversation transcripts, execution history, and provenance. See [Report interface](#report-interface).
 
+> **HYDRA dashboard (new).** Every run now also writes `hydra.html`, a redesigned offline report with findings, severity and evidence states, and `badtoken dashboard <runs>` serves it with live scan monitoring. See [docs/HYDRA_DASHBOARD.md](docs/HYDRA_DASHBOARD.md).
+
 ## First run in three steps
 
 If you already have an OpenAI-compatible model endpoint (Ollama, LM Studio,
