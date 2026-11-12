@@ -17,6 +17,8 @@ scan = ["garak==0.16.0"]
 redteam = ["pyrit==0.13.0", "openai>=2.2,<3", "scipy>=1.15.3,<1.17"]
 models = ["torch>=2.7,<3", "transformers>=4.56,<6", "accelerate>=1.7,<2", "safetensors>=0.4"]
 images = ["Pillow>=12.2,<13"]
+# Local dashboard API with live scan monitoring; the offline report needs none of this.
+dashboard = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
 all = ["badtoken[scan,redteam,models,images]"]
 
 [project.scripts]
@@ -26,5 +28,5 @@ badtoken = "badtoken.cli:main"
 include = ["badtoken*"]
 
 [tool.setuptools.package-data]
-badtoken = ["assets/*.html", "assets/*.css", "assets/*.js"]
+badtoken = ["assets/*.html", "assets/*.css", "assets/*.js", "assets/hydra/*.html"]
 "badtoken.schemas" = ["*.json"]

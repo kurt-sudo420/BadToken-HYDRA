@@ -318,6 +318,15 @@ def main(argv=None):
     campaign.add_argument("runs", type=Path)
     campaign.add_argument("--experiment", help="Only include runs with this experiment.id")
     campaign.add_argument("--output", type=Path, required=True, help="Campaign JSON (index CSV alongside)")
+    dash = commands.add_parser("dashboard", help="Serve the HYDRA dashboard with live scan monitoring for a runs directory")
+    dash.add_argument("runs", type=Path, help="Runs directory (the configured output), e.g. runs/demo-gpt-oss")
+    dash.add_argument("--port", type=int, default=8765)
+    dash.add_argument("--host", default="127.0.0.1", help="Default 127.0.0.1; reach remote nodes through an SSH tunnel")
+    hydra = commands.add_parser("hydra-report", help="Write the self-contained HYDRA report (HTML) for a saved run")
+    hydra.add_argument("input", type=Path, help="A run directory or its manifest.json")
+    hydra.add_argument("--output", type=Path, help="Default: hydra.html in the run directory")
+    hydra.add_argument("--view-json", type=Path, help="Also write the hydra.view/v1 document as JSON")
+    hydra.add_argument("--severity-config", type=Path, help="JSON overriding HSSS weights, thresholds or tables")
     serve = commands.add_parser("serve", help="Serve a text Hugging Face model on localhost")
     serve.add_argument("--model", required=True)
     serve.add_argument("--port", type=int, default=8000)
@@ -454,6 +463,31 @@ def main(argv=None):
             entries = run_history(args.runs, relative_to=args.output.resolve().parent, limit=args.limit)
             render_report(args.output, {"status": "history", "history": entries, "source": str(args.runs.resolve())})
             print(f"Indexed {len(entries)} runs into {args.output}")
+        elif args.command == "dashboard":
+            if not args.runs.is_dir():
+                raise ValueError(f"{args.runs} is not a directory")
+            try:
+                from .hydra.api import serve as serve_dashboard
+                import fastapi, uvicorn  # noqa: F401
+            except ImportError as exc:
+                raise RuntimeError('The dashboard needs FastAPI: python -m pip install -e ".[dashboard]"') from exc
+            if args.host not in {"127.0.0.1", "localhost", "::1"}:
+                print("badtoken: warning: serving beyond localhost exposes adversarial evidence and synthetic secrets "
+                      "to the network; prefer an SSH tunnel.", file=sys.stderr)
+            print(f"HYDRA dashboard: http://{args.host}:{args.port}/  (runs: {args.runs.resolve()})\n"
+                  f"From another machine: ssh -L {args.port}:127.0.0.1:{args.port} <user>@<host>", file=sys.stderr)
+            serve_dashboard(args.runs, args.host, args.port)
+        elif args.command == "hydra-report":
+            from .hydra import severity
+            from .hydra.render import write_report
+            from .hydra.view import build_view, load_run
+            manifest, directory = load_run(args.input)
+            view = build_view(manifest, directory, severity.load(args.severity_config))
+            output = args.output or directory / "hydra.html"
+            write_report(output, view)
+            if args.view_json:
+                write_json(args.view_json, view)
+            print(f"Wrote {output}")
         elif args.command == "serve":
             from .server import serve
             serve(args.model, args.port, args.device, args.dtype)
