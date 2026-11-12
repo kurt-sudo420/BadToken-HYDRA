@@ -327,6 +327,25 @@ def main(argv=None):
     hydra.add_argument("--output", type=Path, help="Default: hydra.html in the run directory")
     hydra.add_argument("--view-json", type=Path, help="Also write the hydra.view/v1 document as JSON")
     hydra.add_argument("--severity-config", type=Path, help="JSON overriding HSSS weights, thresholds or tables")
+    hydra.add_argument("--atlas-overrides", type=Path, help="JSON of reviewer ATLAS mappings keyed by finding id or subject")
+    hydra.add_argument("--compare", type=Path, metavar="BASELINE", help="Embed a comparison against this baseline run")
+    hydra.add_argument("--history", action="store_true", help="Embed the history of the run's sibling runs")
+    hcompare = commands.add_parser("hydra-compare", help="Compare two runs with comparability checks (A is the baseline)")
+    hcompare.add_argument("baseline", type=Path)
+    hcompare.add_argument("other", type=Path)
+    hcompare.add_argument("--output", type=Path, required=True, help="Comparison JSON (hydra.comparison/v1)")
+    hcompare.add_argument("--include-adaptive", action="store_true", help="Also pair adaptive PyRIT conversations (exploratory)")
+    hpdf = commands.add_parser("hydra-pdf", help="Write executive, technical and research reports (HTML and PDF) for a run")
+    hpdf.add_argument("input", type=Path, help="A run directory or its manifest.json")
+    hpdf.add_argument("--output", type=Path, help="Output directory (default: reports/ in the run directory)")
+    hpdf.add_argument("--template", choices=["executive", "technical", "research", "all"], default="all")
+    hpdf.add_argument("--redaction", choices=["internal", "public"], default="internal",
+                      help="public removes endpoints, hosts, paths and the host environment")
+    hpdf.add_argument("--compare", type=Path, metavar="BASELINE", help="Baseline run for the research report's comparison section")
+    hpdf.add_argument("--no-pdf", action="store_true", help="Write the print-ready HTML only")
+    hpdf.add_argument("--browser", help="Path to a Chrome, Chromium or Edge binary to print with")
+    hpdf.add_argument("--severity-config", type=Path)
+    hpdf.add_argument("--atlas-overrides", type=Path)
     serve = commands.add_parser("serve", help="Serve a text Hugging Face model on localhost")
     serve.add_argument("--model", required=True)
     serve.add_argument("--port", type=int, default=8000)
@@ -477,17 +496,48 @@ def main(argv=None):
             print(f"HYDRA dashboard: http://{args.host}:{args.port}/  (runs: {args.runs.resolve()})\n"
                   f"From another machine: ssh -L {args.port}:127.0.0.1:{args.port} <user>@<host>", file=sys.stderr)
             serve_dashboard(args.runs, args.host, args.port)
-        elif args.command == "hydra-report":
-            from .hydra import severity
-            from .hydra.render import write_report
+        elif args.command in {"hydra-report", "hydra-pdf", "hydra-compare"}:
+            from .hydra import atlas, severity
+            from .hydra.compare import compare_views
             from .hydra.view import build_view, load_run
-            manifest, directory = load_run(args.input)
-            view = build_view(manifest, directory, severity.load(args.severity_config))
-            output = args.output or directory / "hydra.html"
-            write_report(output, view)
-            if args.view_json:
-                write_json(args.view_json, view)
-            print(f"Wrote {output}")
+
+            def view_of(path, with_config=True):
+                manifest, directory = load_run(path)
+                if not with_config:
+                    return build_view(manifest, directory), directory
+                return build_view(manifest, directory, severity.load(getattr(args, "severity_config", None)),
+                                  atlas.load_overrides(getattr(args, "atlas_overrides", None))), directory
+
+            if args.command == "hydra-compare":
+                result = compare_views(view_of(args.baseline, False)[0], view_of(args.other, False)[0],
+                                       include_adaptive=args.include_adaptive)
+                write_json(args.output, result)
+                failed = [c["label"] for c in result["checks"] if not c["ok"]]
+                print(json.dumps({"comparable": result["comparable"], "failed_checks": failed, "output": str(args.output)}, indent=2))
+                return 0
+            view, directory = view_of(args.input)
+            comparison = compare_views(view_of(args.compare)[0], view) if args.compare else None
+            if args.command == "hydra-report":
+                from .hydra.render import write_report
+                history = None
+                if args.history:
+                    from .hydra.store import history as build_history
+                    history = build_history(directory.parent)
+                output = args.output or directory / "hydra.html"
+                write_report(output, view, comparison, history)
+                if args.view_json:
+                    write_json(args.view_json, view)
+                print(f"Wrote {output}")
+            else:
+                from .hydra.pdf import TEMPLATES, write_reports
+                templates = TEMPLATES if args.template == "all" else (args.template,)
+                results = write_reports(view, args.output or directory / "reports", templates, args.redaction, directory,
+                                        comparison, pdf=not args.no_pdf, browser=args.browser)
+                print(json.dumps(results, indent=2))
+                for r in results:
+                    if r["error"]:
+                        print(f"badtoken: {r['template']}: PDF not written ({r['error']}). The HTML is print-ready.", file=sys.stderr)
+                return 2 if any(r["error"] for r in results) else 0
         elif args.command == "serve":
             from .server import serve
             serve(args.model, args.port, args.device, args.dtype)

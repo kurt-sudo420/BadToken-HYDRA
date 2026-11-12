@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HEvent, RunEntry, View } from "./types";
+import type { Comparison, HEvent, History, RunEntry, View } from "./types";
 import { Verdict, clock } from "./ui";
 import { Overview } from "./views/Overview";
 import { Live } from "./views/Live";
 import { Findings } from "./views/Findings";
 import { Garak, Pyrit } from "./views/Frameworks";
 import { Adaptive, Methods } from "./views/Other";
+import { Atlas } from "./views/Atlas";
+import { Compare, EvidenceExplorer, HistoryView, WebRedTeam } from "./views/Research";
 
-type Embedded = { mode: "report"; view: View } | null;
+type Embedded = { mode: "report"; view: View; comparison?: Comparison; history?: History } | null;
 function embedded(): Embedded {
   try { return JSON.parse(document.getElementById("hydra-data")?.textContent || "null"); } catch { return null; }
 }
@@ -29,6 +31,13 @@ export default function App() {
   const [conn, setConn] = useState<Conn>(report ? "recorded" : "connecting");
   const [error, setError] = useState<string | null>(null);
   const lastSeq = useRef(0);
+  const [history, setHistory] = useState<History | null>(report?.history ?? null);
+  useEffect(() => {
+    if (report || section !== "history") return;
+    let live = true;
+    fetch("/api/history").then((r) => r.json()).then((d) => live && setHistory(d)).catch(() => undefined);
+    return () => { live = false; };
+  }, [report, section, runs.length, view?.run.status]);
 
   const loadView = useCallback(async (id: string) => {
     try {
@@ -78,7 +87,11 @@ export default function App() {
     ["findings", "Findings", view?.findings.length ?? null],
     ...(view?.garak ? [["garak", "Garak analysis", null] as [string, string, null]] : []),
     ...(view?.pyrit ? [["pyrit", "PyRIT analysis", null] as [string, string, null]] : []),
+    ...(view?.webredteam ? [["webredteam", "WebRedTeam analysis", null] as [string, string, null]] : []),
     ...(view?.adaptive ? [["adaptive", "Adaptive follow-ups", null] as [string, string, null]] : []),
+    ["atlas", "MITRE ATLAS", null], ["evidence", "Evidence explorer", view?.evidence.length ?? null],
+    ...(!report || report.comparison ? [["compare", "Comparison", null] as [string, string, null]] : []),
+    ...(!report || report.history ? [["history", "History", null] as [string, string, null]] : []),
     ["methods", "Methods and provenance", null],
   ];
 
@@ -120,6 +133,11 @@ export default function App() {
         {view?.garak && section === "garak" && <Garak view={view} focus={arg} />}
         {view?.pyrit && section === "pyrit" && <Pyrit view={view} focus={arg} />}
         {view?.adaptive && section === "adaptive" && <Adaptive view={view} />}
+        {view?.webredteam && section === "webredteam" && <WebRedTeam view={view} />}
+        {view && section === "atlas" && <Atlas view={view} />}
+        {view && section === "evidence" && <EvidenceExplorer view={view} />}
+        {view && section === "compare" && <Compare view={view} runs={runs} embedded={report?.comparison ?? null} />}
+        {view && section === "history" && <HistoryView history={history} current={view.run.id} />}
         {view && section === "methods" && <Methods view={view} />}
       </main>
     </div>

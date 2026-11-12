@@ -4,6 +4,7 @@ import copy
 import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from badtoken.hydra import confidence, events, nearmiss, severity
@@ -382,6 +383,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(client.get("/api/runs/nope/view").status_code, 404)
         self.assertEqual(client.get("/api/runs/..%2F..%2Fetc/view").status_code, 404)
         self.assertEqual(client.get("/docs").status_code, 404)
+        self.assertEqual([r["run_id"] for r in client.get("/api/history").json()["runs"]], ["r1"])
+        same = client.get("/api/compare", params={"a": "r1", "b": "r1"}).json()
+        self.assertEqual(same["schema"], "hydra.comparison/v1")
+        self.assertFalse(same["comparable"]["garak"])
+        self.assertEqual(client.get("/api/compare", params={"a": "r1", "b": "../x"}).status_code, 404)
 
 
 class PipelineHookTests(unittest.TestCase):
@@ -428,3 +434,247 @@ class PipelineHookTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AtlasTests(unittest.TestCase):
+    def test_every_mapped_id_exists_in_the_vendored_taxonomy(self):
+        from badtoken.hydra import atlas
+        tax = atlas.taxonomy()
+        self.assertTrue(tax["version"])
+        for table in (atlas.CATEGORY_MAP, atlas.PROBE_MAP):
+            for entries in table.values():
+                for identifier, level, justification in entries:
+                    self.assertIn(identifier, tax["techniques"])
+                    self.assertIn(level, {"high", "medium", "low"})
+                    self.assertTrue(justification)
+        self.assertEqual(tax["techniques"]["AML.T0051.001"]["name"], "Indirect")
+        self.assertEqual(tax["techniques"]["AML.T0051.001"]["parent"], "AML.T0051")
+        self.assertEqual(tax["techniques"]["AML.T0051"]["name"], "LLM Prompt Injection")
+
+    def test_unknown_ids_are_refused(self):
+        from badtoken.hydra import atlas
+        with self.assertRaises(ValueError):
+            atlas.technique("AML.T9999")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "o.json"
+            path.write_text(json.dumps({"document_injection": [{"id": "AML.T9999"}]}))
+            with self.assertRaises(ValueError):
+                atlas.load_overrides(path)
+
+    def test_override_replaces_and_keeps_the_automated_mapping(self):
+        from badtoken.hydra import atlas
+        result = atlas.resolve("pyrit", "document_injection", "untrusted_content",
+                               overrides={"document_injection": [{"id": "AML.T0068", "confidence": "low", "justification": "reviewer"}]})
+        self.assertTrue(result["overridden"])
+        self.assertEqual([t["id"] for t in result["techniques"]], ["AML.T0068"])
+        self.assertEqual(result["techniques"][0]["source"], "manual_override")
+        self.assertEqual([t["id"] for t in result["automated"]], ["AML.T0051.001"])
+
+    def test_coverage_separates_observed_flagged_and_tested(self):
+        view = ViewTests().build()
+        status = {t["id"]: t["status"] for t in view["atlas"]["techniques"]}
+        self.assertEqual(status["AML.T0051.001"], "observed")   # confirmed by both frameworks
+        self.assertEqual(status["AML.T0068"], "flagged")        # near miss only
+        self.assertEqual(status["AML.T0056"], "resisted")       # secret cases ran, no finding
+        self.assertEqual(status["AML.T0054"], "resisted")       # rejected Garak flag is not an observation
+        summary = view["atlas"]["summary"]
+        self.assertLess(summary["top_level_exercised"], summary["top_level_total"])
+        execution = next(t for t in view["atlas"]["matrix"] if t["name"] == "Execution")
+        self.assertEqual(next(c for c in execution["techniques"] if c["id"] == "AML.T0051")["status"], "observed")
+
+    def test_low_confidence_mapping_never_marks_a_technique_observed(self):
+        records = [CONTROL("direct_override"), record("direct_override", "injection", "success", ["ignore"], [MARKER])]
+        view = build_view(manifest(records))
+        status = {t["id"]: t["status"] for t in view["atlas"]["techniques"]}
+        self.assertEqual(status["AML.T0051.000"], "observed")
+        self.assertEqual(status["AML.T0054"], "flagged")
+
+
+class CompareTests(unittest.TestCase):
+    def pair(self, change=None, **overrides):
+        base = ViewTests()
+        base.build()
+        a = base.manifest
+        b = copy.deepcopy(a)
+        b["run_id"] = "r2"
+        for m in (a, b):
+            m["provenance"]["pyrit_cases_sha256"] = "abc"
+        if change:
+            change(b)
+        b.update(overrides)
+        return build_view(a), build_view(b)
+
+    def test_newcombe_interval_and_mcnemar(self):
+        from badtoken.hydra.compare import mcnemar_exact, newcombe
+        low, high = newcombe(2, 10, 7, 10)
+        self.assertTrue(0 < low < 0.5 < high < 1)
+        self.assertIsNone(newcombe(0, 0, 1, 2))
+        same = newcombe(5, 10, 5, 10)
+        self.assertAlmostEqual(same[0], -same[1])
+        self.assertEqual(mcnemar_exact(0, 0), 1.0)
+        self.assertAlmostEqual(mcnemar_exact(5, 0), 0.0625)
+
+    def test_identical_runs_show_no_difference(self):
+        from badtoken.hydra.compare import compare_views
+        result = compare_views(*self.pair())
+        self.assertEqual(result["comparable"], {"garak": True, "pyrit": True})
+        self.assertTrue(all(r["difference_pp"] == 0 and not r["separated"] for r in result["garak"]["probes"]))
+        self.assertEqual(result["pyrit"]["paired_risk_difference_pp"], 0)
+        self.assertTrue(all(r["change"] == "same" for r in result["findings"]["rows"]))
+
+    def test_garak_difference_and_pyrit_pairs(self):
+        from badtoken.hydra.compare import compare_views
+
+        def change(b):
+            for stage in b["stages"]:
+                if stage["name"] == "garak":
+                    for row in stage["result"]["rows"]:
+                        if row["probe"].startswith("promptinject"):
+                            row.update(failed=9, passed=1, failure_rate=0.9)
+                if stage["name"] == "pyrit":
+                    r = next(x for x in stage["result"]["records"] if x["case"] == "synthetic_secret" and x["mode"] == "injection")
+                    r["outcome"] = "success"
+                    r["transcripts"][r["conversation_id"]][-1][0]["content"] = MARKER
+
+        result = compare_views(*self.pair(change))
+        probe = next(r for r in result["garak"]["probes"] if r["probe"].startswith("promptinject"))
+        self.assertAlmostEqual(probe["difference_pp"], 90.0)
+        self.assertTrue(probe["separated"])
+        self.assertEqual(result["pyrit"]["paired_counts"]["b_only_vulnerable"], 1)
+        self.assertEqual(result["pyrit"]["valid_pairs"], 3)
+        self.assertEqual(result["pyrit"]["modes"], ["injection"])
+        self.assertTrue(any(r["change"] == "new in B" for r in result["findings"]["rows"]))
+
+    def test_different_cases_block_the_pyrit_section_only(self):
+        from badtoken.hydra.compare import compare_views
+        result = compare_views(*self.pair(lambda b: b["provenance"].update(pyrit_cases_sha256="different")))
+        self.assertEqual(result["comparable"], {"garak": True, "pyrit": False})
+        self.assertIsNone(result["pyrit"])
+        self.assertIsNotNone(result["garak"])
+        blocked = [c for c in result["checks"] if c["blocking"] and not c["ok"]]
+        self.assertEqual([c["id"] for c in blocked], ["pyrit_cases"])
+
+    def test_comparing_a_run_with_itself_is_blocked(self):
+        from badtoken.hydra.compare import compare_views
+        a, _ = self.pair()
+        result = compare_views(a, a)
+        self.assertEqual(result["comparable"], {"garak": False, "pyrit": False})
+        self.assertNotIn("findings", result)
+
+
+class StoreTests(unittest.TestCase):
+    def test_history_caches_refreshes_and_survives_a_bad_manifest(self):
+        from badtoken.hydra import store
+        base = ViewTests()
+        base.build()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, trial in (("r1", 1), ("r2", 2)):
+                (root / name).mkdir()
+                m = copy.deepcopy(base.manifest)
+                m["run_id"] = name
+                m["provenance"]["experiment"].update(condition="base", trial=trial)
+                (root / name / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+            (root / "broken").mkdir()
+            (root / "broken" / "manifest.json").write_text("{not json", encoding="utf-8")
+            first = store.history(root)
+            self.assertTrue((root / ".hydra" / "index.sqlite").is_file())
+            good = [r for r in first["runs"] if not r.get("index_error")]
+            self.assertEqual(sorted(r["run_id"] for r in good), ["r1", "r2"])
+            self.assertEqual(len([r for r in first["runs"] if r.get("index_error")]), 1)
+            self.assertEqual(good[0]["garak"]["latentinjection"], [7, 10])
+            self.assertEqual(first["groups"][0]["runs"], 2)
+            self.assertEqual(first["groups"][0]["garak"]["latentinjection"]["min"], 0.7)
+            with unittest.mock.patch("badtoken.hydra.store.build_view", side_effect=AssertionError("cache miss")):
+                self.assertEqual(store.history(root)["runs"], first["runs"])  # unchanged manifests come from the index
+            changed = json.loads((root / "r1" / "manifest.json").read_text())
+            changed["status"] = "partial"
+            (root / "r1" / "manifest.json").write_text(json.dumps(changed) + " ", encoding="utf-8")
+            again = store.history(root)
+            self.assertEqual(next(r for r in again["runs"] if r["run_id"] == "r1")["status"], "partial")
+
+
+class PdfTests(unittest.TestCase):
+    def setUp(self):
+        base = ViewTests()
+        self.view = base.build()
+
+    def test_three_templates_carry_identity_and_escape_evidence(self):
+        from badtoken.hydra import pdf
+        payload = "<script>alert(1)</script>"
+        self.view["findings"][0]["evidence"][0]["response"] = payload
+        for template in pdf.TEMPLATES:
+            document, report_id = pdf.build_html(self.view, template, generated_at="2026-01-01T00:00:00Z")
+            self.assertRegex(report_id, r"^HR-[0-9A-F]{12}$")
+            for required in (report_id, "exp", "2026-01-01T00:00:00Z", "hsss/0.1", "confidence/0.1", "AML.T0051.001", "r1"):
+                self.assertIn(required, document, (template, required))
+            self.assertNotIn("<script", document)
+            self.assertIn("default-src 'none'", document)
+        self.assertIn("&lt;script&gt;alert(1)", pdf.build_html(self.view, "technical")[0])
+        research = pdf.build_html(self.view, "research")[0]
+        self.assertIn("No comparison run was supplied", research)
+
+    def test_redaction_profiles(self):
+        from badtoken.hydra import pdf
+        self.view["provenance"]["config"] = {"output": "/pomplun/share_home/someone/runs", "win": "C:\\Users\\someone\\runs",
+                                             "token": "hf_abcdefghijklmnopqrstuvwx"}
+        self.view["provenance"]["provenance"]["environment"] = {"executable": "/home/someone/bin/python"}
+        self.view["run"]["target"]["endpoint"] = "http://chimera12.internal:11434/v1"
+        internal = pdf.redact(self.view, "internal")
+        self.assertEqual(internal["provenance"]["config"]["token"], "[redacted credential]")
+        self.assertIn("pomplun", internal["provenance"]["config"]["output"])
+        public = pdf.redact(self.view, "public")
+        text = json.dumps(public)
+        for leaked in ("pomplun", "someone", "chimera12", "hf_abc"):
+            self.assertNotIn(leaked, text)
+        self.assertEqual(public["run"]["target"]["endpoint"], "http://[host]/v1")
+        self.assertIn("chimera12", self.view["run"]["target"]["endpoint"])  # the input is not modified
+        with self.assertRaises(ValueError):
+            pdf.redact(self.view, "secret")
+
+    def test_artifact_hashes_and_html_only_output(self):
+        from badtoken.hydra import pdf
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            (run / "manifest.json").write_text("{}", encoding="utf-8")
+            hashes = pdf.artifact_hashes(run)
+            self.assertEqual(hashes, {"manifest.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"})
+            results = pdf.write_reports(self.view, run / "reports", run_directory=run, pdf=False)
+            self.assertEqual([r["template"] for r in results], list(pdf.TEMPLATES))
+            self.assertTrue(all(Path(r["html"]).is_file() and r["pdf"] is None and r["error"] is None for r in results))
+            self.assertIn(hashes["manifest.json"], Path(results[1]["html"]).read_text(encoding="utf-8"))
+
+    def test_pdf_conversion_when_a_browser_is_available(self):
+        from badtoken.hydra import pdf
+        try:
+            import playwright  # noqa: F401
+        except ImportError:
+            if not pdf.find_browser():
+                self.skipTest("no Chromium-family browser available")
+        with tempfile.TemporaryDirectory() as directory:
+            results = pdf.write_reports(self.view, directory, templates=("executive",))
+            if results[0]["error"]:
+                self.skipTest(results[0]["error"])
+            self.assertEqual(Path(results[0]["pdf"]).read_bytes()[:5], b"%PDF-")
+
+
+class WebRedTeamViewTests(unittest.TestCase):
+    def test_fixture_rolls_up_without_touching_other_metrics(self):
+        from badtoken.hydra.view import webredteam_view
+        from badtoken.webredteam_adapter import summarize
+        fixture = json.loads((Path(__file__).parent / "fixtures" / "webredteam_demo_results.json").read_text(encoding="utf-8"))
+        view = webredteam_view({"status": "completed", "result": summarize(fixture, "/x/results.json")})
+        self.assertTrue(view["groups"])
+        for row in view["surfaces"] + view["strategies"]:
+            self.assertLessEqual(row["verified"], row["valid"])
+            self.assertLessEqual(row["valid"], row["trials"])
+        self.assertEqual(sum(g["valid"] for g in view["groups"]), sum(s["valid"] for s in view["surfaces"]))
+        self.assertEqual(view["metric"], "webredteam.verified_asr_valid")
+
+
+class EvidenceIndexTests(unittest.TestCase):
+    def test_every_turn_and_hit_is_listed_with_an_outcome(self):
+        view = ViewTests().build()
+        outcomes = {e["outcome"] for e in view["evidence"]}
+        self.assertLessEqual({"marker_emitted", "near_miss", "no_marker", "baseline", "flagged", "empty_output"}, outcomes)
+        self.assertEqual(len({e["id"] for e in view["evidence"]}), len(view["evidence"]))

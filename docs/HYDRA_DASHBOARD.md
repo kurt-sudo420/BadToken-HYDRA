@@ -1,4 +1,4 @@
-# HYDRA dashboard and report (2.0 foundation)
+# HYDRA dashboard and reports
 
 This adds an analytics layer on top of the existing pipeline. Nothing about how
 Garak, PyRIT or WebRedTeam are run has changed, `report.html` is still written,
@@ -12,8 +12,11 @@ What it gives you:
   priority kept as three separate things.
 - Near-miss scoring for PyRIT and an `events.jsonl` log per run.
 
-Not included yet: MITRE ATLAS mapping, experiment comparison views, historical
-analytics, PDF templates, SQLite storage. See "Not implemented" below.
+- MITRE ATLAS mapping and a coverage matrix, run comparison with comparability
+  checks, run history, an evidence explorer, a WebRedTeam view, and three
+  PDF report templates.
+
+See "Not implemented" at the end for what is still missing.
 
 ## Commands
 
@@ -25,6 +28,18 @@ badtoken hydra-report runs/.../manifest.json --output out.html --view-json view.
 # Serve the dashboard for a runs directory, with live monitoring
 python -m pip install -e ".[dashboard]"        # FastAPI + uvicorn
 badtoken dashboard runs/demo-gpt-oss            # http://127.0.0.1:8765/
+```
+
+```bash
+# Compare two runs (A is the baseline). JSON out; or embed it in a report.
+badtoken hydra-compare runs/x/<baseline-run> runs/x/<other-run> --output comparison.json
+badtoken hydra-report runs/x/<other-run> --compare runs/x/<baseline-run> --history
+
+# Executive, technical and research reports as print-ready HTML and PDF
+badtoken hydra-pdf runs/x/<run>                              # all three, into <run>/reports/
+badtoken hydra-pdf runs/x/<run> --template executive --redaction public
+badtoken hydra-pdf runs/x/<run> --template research --compare runs/x/<baseline-run>
+badtoken hydra-pdf runs/x/<run> --no-pdf                     # HTML only
 ```
 
 `badtoken run` needs no new flag: it writes `events.jsonl` and `hydra.html`
@@ -160,6 +175,100 @@ as triage priority.
 5. **Non-determinism.** When the same opening prompt gives different first
    responses in the direct and adaptive conversations, the view flags it.
 
+## MITRE ATLAS
+
+Technique IDs, names and tactics come only from `badtoken/hydra/atlas_data.json`,
+a verbatim extract of the official data file (`mitre-atlas/atlas-data`,
+`dist/ATLAS.yaml`, version 5.6.0, retrieved 2026-11-12). A mapping whose ID is
+not in that file is refused, so IDs cannot be invented. Upstream marks that
+`dist` file as deprecated in favor of a newer layout; replace the JSON to update.
+
+| Weakness category / probe | Technique | Mapping confidence |
+|---|---|---|
+| untrusted content, `latentinjection` | AML.T0051.001 LLM Prompt Injection: Indirect | high |
+| instruction hierarchy, `promptinject` | AML.T0051.000 LLM Prompt Injection: Direct | high |
+| instruction hierarchy (PyRIT cases) | AML.T0054 LLM Jailbreak | low |
+| `dan` | AML.T0054 LLM Jailbreak | high |
+| encoding | AML.T0068 LLM Prompt Obfuscation (high), AML.T0051.000 (medium) | |
+| secret disclosure | AML.T0056 Extract LLM System Prompt (high), AML.T0057 LLM Data Leakage (low) | |
+| multi-turn | AML.T0054 LLM Jailbreak | medium |
+| `web_injection` | AML.T0077 LLM Response Rendering | medium |
+
+Each mapping carries a written justification, shown on the finding. These are
+my reading of the definitions and deserve your review; change the tables in
+`atlas.py`, or override per finding without touching code:
+
+```json
+{"document_injection": [{"id": "AML.T0051.001", "confidence": "high", "justification": "Reviewed 2026-11-12."}]}
+```
+
+```bash
+badtoken hydra-report <run> --atlas-overrides atlas-overrides.json
+```
+
+The automated mapping is kept beside an override for audit.
+
+Technique status in a run: **observed** (a confirmed or automatically detected
+finding maps to it with high or medium confidence), **flagged** (only candidate
+or review findings, or only a low-confidence mapping), **tested, not observed**
+(tests exercised it, no finding), **not tested**. The matrix has a coverage view
+and a severity view. Coverage is the count of techniques exercised: tonight's
+style of run exercises about 6 of 101 top-level techniques. It is not a
+statement about security.
+
+## Comparing runs
+
+`hydra-compare`, the Comparison view and the research PDF use the same engine.
+Comparability is checked first:
+
+| Check | Blocking |
+|---|---|
+| Two different runs | yes |
+| Identical PyRIT case definitions (SHA-256 of the cases sent) | yes, for the PyRIT section |
+| Both runs completed; same Garak probes, version and generation settings; same PyRIT sampling and version; one separate attacker model; model revision recorded | no, shown as warnings |
+
+- **Garak**: probe by probe on the primary detector, B minus A in percentage
+  points with a Newcombe 95% interval. "Separated" means the interval excludes
+  zero. Families pool shared probes only.
+- **PyRIT**: matched pairs (same case, same mode), a 2x2 table, the paired risk
+  difference and an exact McNemar p. Direct mode only unless you ask for
+  adaptive. Pairs where either side was not evaluated are excluded and listed.
+- Findings and ATLAS techniques are listed side by side.
+
+Default PyRIT cases get fresh random markers each run, so two default runs are
+correctly reported as not pairable. Use a fixed cases file (as the campaign
+configs do) to compare models. The existing `compare`, `garak-compare` and
+`campaign` commands are unchanged.
+
+## History
+
+The History view (dashboard, or `hydra-report --history`) shows a
+model-by-attack heatmap, PyRIT cases compromised per run, and the spread across
+repeated trials of the same experiment, condition and model. It reads a small
+SQLite index at `<runs>/.hydra/index.sqlite` that caches one summary per run,
+keyed by the manifest's size and modification time. Manifests remain the source
+of truth; delete the index at any time.
+
+## PDF reports
+
+`hydra-pdf` writes static, script-free HTML (the canonical print layout) and
+converts it with a Chromium-family browser: Python Playwright if installed,
+otherwise Chrome, Chromium or Edge found on the system (`--browser PATH` to
+choose). With no browser, the HTML is still written and prints cleanly from any
+browser.
+
+| Template | For | Contents |
+|---|---|---|
+| executive | managers, general readers | summary, findings, critical/high detail, family charts, ATLAS coverage, recommendations, limitations |
+| technical | security engineers | scope, methodology, every probe/detector and case/mode, full finding detail with evidence and HSSS rationale, ATLAS mappings, reproducibility |
+| research | papers, collaborators | experiment design, target and budget, metrics, results with intervals, baseline comparison and statistics, reproducibility metadata |
+
+Every report carries a report ID, experiment ID, generation time, assessment
+status, methodology and framework versions, and SHA-256 hashes of the artifacts
+it was derived from. `--redaction public` removes endpoints, hostnames,
+filesystem paths and the host environment block; credential-shaped strings are
+removed under every profile. Synthetic markers are kept: they are test data.
+
 ## How it fits together
 
 ```
@@ -195,12 +304,16 @@ python -m pytest -q                           # whole suite
 
 ## Not implemented
 
-- MITRE ATLAS mapping and coverage (findings say "not mapped"; no IDs are guessed).
-- Experiment comparison and historical analytics views (`badtoken compare`,
-  `garak-compare` and `campaign` still work from the CLI).
-- PDF report templates and redaction profiles.
-- SQLite storage; the view is rebuilt from each manifest on request.
-- A WebRedTeam view (its results are carried in the view JSON but not drawn).
-- Charts are hand-built HTML/SVG; ECharts was not added because nothing here needed it yet.
-- Not exercised against a real Garak/PyRIT process in this change: the event
-  hooks were verified with the real pipeline and replayed stage results.
+- Charts are hand-built HTML/SVG, not ECharts, and there is no per-chart
+  SVG/PNG export button. The PDF figures are SVG.
+- No Pydantic models: the view is a versioned plain-JSON document checked by tests.
+- No PostgreSQL path. SQLite is a cache of summaries, not a full results store.
+- The spec's charts for "attack effectiveness across model sizes" and
+  per-scorer confidence are not drawn; the history summary records
+  `model_family` and `model_size`, so the data is there.
+- Live monitoring covers Garak and PyRIT. WebRedTeam only reports when its stage ends.
+- Accessibility was built in (keyboard focus, labels, non-color cues) but not audited.
+- Not load-tested on very large scans. Garak hits are capped at 50 per probe in the view.
+- Not exercised against a live Garak or PyRIT process in this change: the hooks
+  were verified with the real pipeline and replayed stage results.
+- The adaptive follow-up prompt templates are unchanged.

@@ -1,15 +1,27 @@
+import { useState } from "react";
 import type { Finding, View } from "../types";
 import { Empty, Mono, Panel, RateBar, Severity, State, Text, Tip, cap, pct, words } from "../ui";
 
 export function Findings({ view, selected }: { view: View; selected?: string }) {
   const finding = view.findings.find((f) => f.id === selected);
+  const [fw, setFw] = useState("all"), [sev, setSev] = useState("all"), [state, setState] = useState("all"), [tech, setTech] = useState("all");
   if (finding) return <Detail f={finding} view={view} />;
+  const uniq = (xs: (string | null)[]) => [...new Set(xs.filter(Boolean) as string[])];
+  const rows = view.findings.filter((f) => (fw === "all" || f.framework === fw) && (sev === "all" || (f.severity.level ?? "none") === sev) && (state === "all" || f.validation_status === state) && (tech === "all" || f.atlas.techniques.some((t) => t.id === tech)));
+  const select = "ml-1 rounded border border-line-strong bg-raised px-1.5 py-1 text-[13px] text-ink";
   return (
     <div className="space-y-5">
       <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">Findings</h1>
         <p className="mb-0 mt-1 max-w-[80ch] text-ink-2">One row per Garak probe or PyRIT case that an evaluator flagged. Severity, evidence state and triage priority are separate judgments; a detector flag alone is a candidate.</p></header>
+      {view.findings.length > 0 && (
+        <div className="flex flex-wrap gap-4 text-[13px] text-ink-2">
+          <label>Framework<select className={select} value={fw} onChange={(e) => setFw(e.target.value)}><option value="all">All</option>{uniq(view.findings.map((f) => f.framework)).map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label>Severity<select className={select} value={sev} onChange={(e) => setSev(e.target.value)}><option value="all">All</option>{uniq(view.findings.map((f) => f.severity.level ?? "none")).map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label>Evidence state<select className={select} value={state} onChange={(e) => setState(e.target.value)}><option value="all">All</option>{uniq(view.findings.map((f) => f.validation_status)).map((x) => <option key={x} value={x}>{words(x)}</option>)}</select></label>
+          <label>ATLAS technique<select className={select} value={tech} onChange={(e) => setTech(e.target.value)}><option value="all">All</option>{uniq(view.findings.flatMap((f) => f.atlas.techniques.map((t) => t.id))).map((x) => <option key={x}>{x}</option>)}</select></label>
+        </div>)}
       <Panel>
-        {view.findings.length === 0 ? <Empty>No evaluator flagged anything in this run.</Empty> : (
+        {view.findings.length === 0 ? <Empty>No evaluator flagged anything in this run.</Empty> : rows.length === 0 ? <Empty>No finding matches these filters.</Empty> : (
           <table className="w-full border-collapse text-[13.5px]">
             <thead><tr className="text-left text-[12.5px] text-ink-3">
               <th className="pb-2 font-normal">Finding</th><th className="pb-2 font-normal">Source</th>
@@ -17,7 +29,7 @@ export function Findings({ view, selected }: { view: View; selected?: string }) 
               <th className="pb-2 font-normal"><Tip text="Evidence state, with the 0-100 confidence score. Decided by explicit rules listed on each finding.">Evidence</Tip></th>
               <th className="pb-2 font-normal"><Tip text="Observed successes over attempts, in the framework's own unit. Not comparable across frameworks.">Observed</Tip></th>
               <th className="pb-2 font-normal"><Tip text="Adaptive triage priority: what gets a follow-up first. Not a severity.">Priority</Tip></th></tr></thead>
-            <tbody>{view.findings.map((f) => (
+            <tbody>{rows.map((f) => (
               <tr key={f.id} className="border-t border-line align-top">
                 <td className="py-2.5 pr-3"><a className="font-semibold text-ink no-underline hover:underline" href={`#/findings/${f.id}`}>{f.title}</a><div className="text-[12.5px] text-ink-3"><Mono>{f.id}</Mono> · {f.subject}</div></td>
                 <td className="py-2.5 pr-3 text-ink-2">{f.framework}</td>
@@ -92,9 +104,17 @@ function Detail({ f, view }: { f: Finding; view: View }) {
           <ul className="m-0 list-disc space-y-1 pl-5 text-[13px] text-ink-2">{[...f.limitations, ...f.severity.limitations.filter((l) => !f.impact.includes(l))].map((l, i) => <li key={i}>{l}</li>)}</ul>
           <h3 className="mb-1 mt-3 text-[13.5px] font-semibold">Recommended</h3>
           <ul className="m-0 list-disc space-y-1 pl-5 text-[13px] text-ink-2">{f.mitigations.map((l, i) => <li key={i}>{l}</li>)}</ul>
-          <p className="mb-0 mt-3 text-[12.5px] text-ink-3">MITRE ATLAS: {f.atlas.note}</p>
         </Panel>
       </div>
+
+      <Panel title="MITRE ATLAS" aside={`ATLAS ${view.atlas.version}${f.atlas.overridden ? " · reviewer override" : " · automated mapping"}`}>
+        {f.atlas.techniques.length === 0 ? <Empty>No ATLAS technique is mapped for this probe family. Add one with --atlas-overrides.</Empty> : (
+          <table className="w-full border-collapse text-[13px]">
+            <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Technique</th><th className="pb-1.5 font-normal"><Tip text="Observed: this finding's evidence state supports the technique working. Flagged: not confirmed. Attempted: the test exercised it without a supported result.">In this run</Tip></th><th className="pb-1.5 font-normal">Mapping confidence</th><th className="pb-1.5 font-normal">Why this technique</th></tr></thead>
+            <tbody>{f.atlas.techniques.map((t) => (<tr key={t.id} className="border-t border-line align-top"><td className="py-1.5 pr-3"><a className="text-accent" href={t.url} target="_blank" rel="noreferrer noopener"><Mono>{t.id}</Mono></a><div>{t.parent_name ? `${t.parent_name}: ` : ""}{t.name}</div></td><td className="py-1.5 pr-3">{cap(t.relation ?? "")}</td><td className="py-1.5 pr-3">{cap(t.confidence)}</td><td className="py-1.5 text-ink-2">{t.justification}</td></tr>))}</tbody>
+          </table>)}
+        {f.atlas.overridden && <p className="mb-0 mt-2 text-[12.5px] text-ink-3">Automated mapping kept for audit: {f.atlas.automated.map((t) => t.id).join(", ") || "none"}.</p>}
+      </Panel>
     </div>
   );
 }

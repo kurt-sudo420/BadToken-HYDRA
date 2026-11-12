@@ -55,9 +55,14 @@ def render_html(payload=None, connect="'none'"):
     return html.replace(DATA_SLOT, encode(payload) if payload is not None else "null", 1), csp
 
 
-def write_report(path, view):
-    """Write one run's view as a single offline HTML file."""
-    html, _ = render_html({"mode": "report", "view": view})
+def write_report(path, view, comparison=None, history=None):
+    """Write one run's view (optionally with a comparison and run history) as a single offline HTML file."""
+    payload = {"mode": "report", "view": view}
+    if comparison:
+        payload["comparison"] = comparison
+    if history:
+        payload["history"] = history
+    html, _ = render_html(payload)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
