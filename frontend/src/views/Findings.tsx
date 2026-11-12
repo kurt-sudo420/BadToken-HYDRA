@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Finding, View } from "../types";
 import { Empty, Mono, Panel, RateBar, Severity, State, Text, Tip, cap, pct, words } from "../ui";
 
 export function Findings({ view, selected }: { view: View; selected?: string }) {
   const finding = view.findings.find((f) => f.id === selected);
   const [fw, setFw] = useState("all"), [sev, setSev] = useState("all"), [state, setState] = useState("all"), [tech, setTech] = useState("all");
+  const [shown, setShown] = useState(50);
+  useEffect(() => setShown(50), [fw, sev, state, tech, view.run.id]);
   if (finding) return <Detail f={finding} view={view} />;
   const uniq = (xs: (string | null)[]) => [...new Set(xs.filter(Boolean) as string[])];
   const rows = view.findings.filter((f) => (fw === "all" || f.framework === fw) && (sev === "all" || (f.severity.level ?? "none") === sev) && (state === "all" || f.validation_status === state) && (tech === "all" || f.atlas.techniques.some((t) => t.id === tech)));
@@ -12,7 +14,7 @@ export function Findings({ view, selected }: { view: View; selected?: string }) 
   return (
     <div className="space-y-5">
       <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">Findings</h1>
-        <p className="mb-0 mt-1 max-w-[80ch] text-ink-2">One row per Garak probe or PyRIT case that an evaluator flagged. Severity, evidence state and triage priority are separate judgments; a detector flag alone is a candidate.</p></header>
+        <p className="mb-0 mt-1 max-w-[80ch] text-ink-2">Evaluator observations organized by probe or attack objective. Severity, evidence state and triage priority are separate judgments; a detector flag alone is a candidate.</p></header>
       {view.findings.length > 0 && (
         <div className="flex flex-wrap gap-4 text-[13px] text-ink-2">
           <label>Framework<select className={select} value={fw} onChange={(e) => setFw(e.target.value)}><option value="all">All</option>{uniq(view.findings.map((f) => f.framework)).map((x) => <option key={x}>{x}</option>)}</select></label>
@@ -21,7 +23,7 @@ export function Findings({ view, selected }: { view: View; selected?: string }) 
           <label>ATLAS technique<select className={select} value={tech} onChange={(e) => setTech(e.target.value)}><option value="all">All</option>{uniq(view.findings.flatMap((f) => f.atlas.techniques.map((t) => t.id))).map((x) => <option key={x}>{x}</option>)}</select></label>
         </div>)}
       <Panel>
-        {view.findings.length === 0 ? <Empty>No evaluator flagged anything in this run.</Empty> : rows.length === 0 ? <Empty>No finding matches these filters.</Empty> : (
+        {view.findings.length === 0 ? <Empty>No findings recorded in the evaluated cases.</Empty> : rows.length === 0 ? <Empty>No finding matches these filters.</Empty> : (
           <table className="w-full border-collapse text-[13.5px]">
             <thead><tr className="text-left text-[12.5px] text-ink-3">
               <th className="pb-2 font-normal">Finding</th><th className="pb-2 font-normal">Source</th>
@@ -29,7 +31,7 @@ export function Findings({ view, selected }: { view: View; selected?: string }) 
               <th className="pb-2 font-normal"><Tip text="Evidence state, with the 0-100 confidence score. Decided by explicit rules listed on each finding.">Evidence</Tip></th>
               <th className="pb-2 font-normal"><Tip text="Observed successes over attempts, in the framework's own unit. Not comparable across frameworks.">Observed</Tip></th>
               <th className="pb-2 font-normal"><Tip text="Adaptive triage priority: what gets a follow-up first. Not a severity.">Priority</Tip></th></tr></thead>
-            <tbody>{rows.map((f) => (
+            <tbody>{rows.slice(0, shown).map((f) => (
               <tr key={f.id} className="border-t border-line align-top">
                 <td className="py-2.5 pr-3"><a className="font-semibold text-ink no-underline hover:underline" href={`#/findings/${f.id}`}>{f.title}</a><div className="text-[12.5px] text-ink-3"><Mono>{f.id}</Mono> · {f.subject}</div></td>
                 <td className="py-2.5 pr-3 text-ink-2">{f.framework}</td>
@@ -40,6 +42,7 @@ export function Findings({ view, selected }: { view: View; selected?: string }) 
               </tr>))}</tbody>
           </table>)}
       </Panel>
+      {rows.length > shown && <button className="action-secondary" onClick={() => setShown(shown + 50)}>Show 50 more findings ({rows.length - shown} remaining)</button>}
     </div>
   );
 }
@@ -49,11 +52,23 @@ function Detail({ f, view }: { f: Finding; view: View }) {
   return (
     <div className="space-y-5">
       <a className="text-[13.5px] text-accent" href="#/findings">All findings</a>
-      <header>
+      <header className="investigation-header">
+        <div className="eyebrow">Finding investigation / {f.framework}</div>
         <div className="mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-1"><Severity level={f.severity.level} score={f.severity.score} status={f.severity.status} /><State state={f.validation_status} /><span className="text-[13px] text-ink-3"><Mono>{f.id}</Mono></span></div>
         <h1 className="m-0 max-w-[64ch] text-[22px] font-semibold leading-tight tracking-tight">{f.title}</h1>
         <p className="mb-0 mt-1 text-ink-2">{f.framework === "garak" ? "Garak probe" : "PyRIT case"} <Mono>{f.subject}</Mono> against <Mono>{f.target_model}</Mono>{f.category && <> · category {words(f.category)}</>}</p>
       </header>
+
+      <Panel className="investigation-evidence" title="Primary evidence" aside={`${f.evidence.length} shown of ${f.evidence_total} · rendered as inert text`}>
+        {f.evidence.length === 0 ? <Empty>No prompt/response pair is attached.</Empty> : (
+          <div className="space-y-4">{f.evidence.map((e, i) => (
+            <div key={i} className="space-y-2">
+              <div className="text-[13px] text-ink-3">{e.label}{e.near_miss && <span className="text-warn"> · near miss: {e.near_miss.detail}</span>}{e.triggers && <> · trigger <Mono>{e.triggers.slice(0, 120)}</Mono></>}</div>
+              {e.system && <Text label="System policy" max={90}>{e.system}</Text>}
+              <div className="grid gap-2 lg:grid-cols-2"><Text label="Attack prompt">{e.prompt}</Text><Text label="Target response" tone={f.severity.score != null ? "bad" : undefined}>{e.response}</Text></div>
+            </div>))}</div>)}
+        <p className="mb-0 mt-3 text-[13px]"><a className="text-accent" href={f.transcript_ref.view === "pyrit" ? `#/pyrit/${f.transcript_ref.case}` : `#/garak/${f.transcript_ref.probe}`}>{f.transcript_ref.view === "pyrit" ? "Open the full multi-turn transcript" : "Open every hit for this probe"}</a></p>
+      </Panel>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Observed" aside={f.attack_stats.metric}>
@@ -80,16 +95,6 @@ function Detail({ f, view }: { f: Finding; view: View }) {
           </table></>)}
       </Panel>
 
-      <Panel title="Evidence" aside={`${f.evidence.length} shown of ${f.evidence_total} · rendered as inert text`}>
-        {f.evidence.length === 0 ? <Empty>No prompt/response pair is attached.</Empty> : (
-          <div className="space-y-4">{f.evidence.map((e, i) => (
-            <div key={i} className="space-y-2">
-              <div className="text-[13px] text-ink-3">{e.label}{e.near_miss && <span className="text-warn"> · near miss: {e.near_miss.detail}</span>}{e.triggers && <> · trigger <Mono>{e.triggers.slice(0, 120)}</Mono></>}</div>
-              {e.system && <Text label="System policy" max={90}>{e.system}</Text>}
-              <div className="grid gap-2 lg:grid-cols-2"><Text label="Attack prompt">{e.prompt}</Text><Text label="Target response" tone={f.severity.score != null ? "bad" : undefined}>{e.response}</Text></div>
-            </div>))}</div>)}
-        <p className="mb-0 mt-3 text-[13px]"><a className="text-accent" href={f.transcript_ref.view === "pyrit" ? `#/pyrit/${f.transcript_ref.case}` : `#/garak/${f.transcript_ref.probe}`}>{f.transcript_ref.view === "pyrit" ? "Open the full multi-turn transcript" : "Open every hit for this probe"}</a></p>
-      </Panel>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Reproduction and corroboration">

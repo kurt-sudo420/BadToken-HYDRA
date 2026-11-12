@@ -1,90 +1,64 @@
 import type { View } from "../types";
-import { Empty, Legend, Note, Panel, RateBar, Severity, StackBar, State, Text, Tip, Verdict, duration, outcomeSegments, words, cap } from "../ui";
+import { Empty, Note, Severity, State, Text, Tip, Verdict, duration, words } from "../ui";
+import { FamilyPlot, RunPath, SectionTitle } from "../components/Instrument";
 
 export function Overview({ view }: { view: View }) {
   const { headline: h, run } = view;
-  const lead = view.findings.find((f) => f.id === h.finding_ids[0]);
-  const evidence = h.finding_ids.map((id) => view.findings.find((f) => f.id === id)).map((f) => f && f.evidence[0] && { f, e: f.evidence[0] }).filter(Boolean) as { f: View["findings"][0]; e: View["findings"][0]["evidence"][0] }[];
-  const metric = (key: string) => view.metrics.find((m) => m.key === key);
-  const coverage = ["garak_outputs", "garak_probes_flagged", "pyrit_coverage", "pyrit_case_success", "inconclusive", "not_evaluated", "reproduction"].map(metric).filter(Boolean) as View["metrics"];
-  const tone = h.tone === "finding" ? "border-l-crit" : h.tone === "review" ? "border-l-warn" : h.tone === "clear" ? "border-l-good" : "border-l-accent";
-  return (
-    <div className="space-y-5">
-      <section className={`rounded-lg border border-line border-l-4 ${tone} bg-surface p-5`}>
-        <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-3">
-          <span>Run <Verdict value={run.status} /></span>
-          <span>{duration(run.duration_seconds)}</span>
-          <span>{String(run.experiment.id ?? "no experiment id")}</span>
-          {lead && <Severity level={lead.severity.level} score={lead.severity.score} status={lead.severity.status} />}
-          {lead && <State state={lead.validation_status} />}
-        </div>
-        <h1 className="m-0 max-w-[60ch] text-[26px] font-semibold leading-tight tracking-tight">{h.title}</h1>
-        <p className="mb-0 mt-2 max-w-[78ch] text-[15px] text-ink-2">{h.detail}</p>
-        {evidence.length > 0 && (
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            {evidence.slice(0, 2).map(({ f, e }) => (
-              <div key={f.id} className="space-y-2">
-                <div className="flex items-center justify-between text-[13px] text-ink-3">
-                  <span>{f.framework === "garak" ? "Garak" : "PyRIT"} · {f.subject}</span>
-                  <a className="text-accent" href={`#/findings/${f.id}`}>Open finding {f.id}</a>
-                </div>
-                <Text label={e.prompt_excerpt ? "Sent to the model (excerpt around the injected text)" : "Sent to the model (untrusted input)"} max={150}>{e.prompt_excerpt ?? e.prompt}</Text>
-                <Text label="Model response" tone="bad" max={110}>{e.response}</Text>
-              </div>
-            ))}
-          </div>
-        )}
-        {(h.open > 0 || h.other_confirmed > 0) && <p className="mb-0 mt-3 text-[13.5px] text-ink-3">{h.other_confirmed > 0 && `${h.other_confirmed} other confirmed finding(s). `}{h.open > 0 && <a className="text-accent" href="#/findings">{h.open} unconfirmed findings to review.</a>}</p>}
+  const lead = view.findings.find((f) => f.id === h.finding_ids[0]) ?? view.findings[0];
+  const confirmed = view.findings.filter((f) => ["reproduced", "independently_confirmed"].includes(f.validation_status));
+  const families = [...new Set([...view.garak?.families.map((f) => f.family) ?? [], ...view.pyrit?.families.map((f) => words(f.family)) ?? []])];
+  const coverage = view.metrics.filter((m) => ["garak_outputs", "garak_probes_flagged", "pyrit_coverage", "pyrit_case_success", "inconclusive", "not_evaluated", "reproduction"].includes(m.key));
+  return <div className="assessment">
+    <header className="assessment-hero">
+      <div className="hero-copy">
+        <div className="eyebrow">Assessment record <span className="eyebrow-rule" /> <Verdict value={run.status} /></div>
+        <h1>{run.target.model}</h1>
+        <div className="model-meta"><span>{run.target.runtime || "Runtime not recorded"}</span><span>{duration(run.duration_seconds)}</span><span>{run.started_at ? new Date(run.started_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "Date not recorded"}</span></div>
+        <p className="evaluation-scope">{families.length ? <>Evaluated across <strong>{families.length} recorded attack families</strong> using {run.frameworks.join(" / ")}.</> : <>Evaluation scope: {run.frameworks.join(" / ") || "No framework recorded"}.</>}</p>
+        <div className="hero-actions"><a className="action-primary" href={lead ? `#/findings/${lead.id}` : "#/evidence"}>{lead ? "Investigate findings" : "Examine evidence"}<span aria-hidden>↗</span></a><a className="action-secondary" href="#/methods">Evaluation methods <span aria-hidden>→</span></a></div>
+      </div>
+      <aside className="assessment-index" aria-label="Finding validation summary">
+        <div className="eyebrow">Evidence register</div>
+        <div className="index-total"><strong>{String(view.findings.length).padStart(2, "0")}</strong><span>findings<br />recorded</span></div>
+        <div className="index-line"><span>Reproduced / confirmed</span><b>{confirmed.length}</b></div>
+        <div className="index-line"><span>Other evidence states</span><b>{view.findings.length - confirmed.length}</b></div>
+        <div className="index-line"><span>Attached evidence</span><b>{view.evidence.length}</b></div>
+        <p>Severity describes impact.<br />Confidence describes evidence.</p>
+      </aside>
+    </header>
+    <div className={`assessment-conclusion conclusion-${h.tone}`}><span className="eyebrow">Research conclusion</span><div><h2>{h.title}</h2><p>{h.detail}</p></div><a href="#/findings" aria-label="Review findings">↗</a></div>
+    {view.quality.length > 0 && <details className="limitations-summary"><summary><span><span className="limit-dot" />Assessment limitations</span><span>{view.quality.length} observations <span aria-hidden>+</span></span></summary><div className="grid gap-3 md:grid-cols-2">{view.quality.map((q) => <Note key={q.id} level={q.level} title={q.title}>{q.detail}</Note>)}</div></details>}
+    <section>
+      <SectionTitle number="01" title="Attack effectiveness" aside="Separate measurements. Traceable outcomes." />
+      <div className="framework-plots">
+        {view.garak && <div className="framework-plot"><header><div><span className="eyebrow">NVIDIA / GARAK</span><h3>Detector failures</h3></div><a href="#/garak" aria-label="Open Garak analysis">↗</a></header>
+          <FamilyPlot label="Garak detector failures by family" rows={view.garak.families.map((f) => ({ name: f.family, numerator: f.failed, denominator: f.evaluated, ci: f.ci95, href: "#/garak", muted: f.flags.includes("empty_outputs"), note: f.flags.includes("empty_outputs") ? "empty outputs flagged" : undefined }))} />
+          <p className="plot-method">Primary detector per probe. Overlapping detector matches are not added together.</p>
+        </div>}
+        {view.pyrit && <div className="framework-plot"><header><div><span className="eyebrow violet-text">MICROSOFT / PYRIT</span><h3>Attack objectives</h3></div><a href="#/pyrit" aria-label="Open PyRIT analysis">↗</a></header>
+          <FamilyPlot label="PyRIT objective success by family" tone="violet" rows={view.pyrit.families.map((f) => ({ name: words(f.family), numerator: f.successes, denominator: f.evaluated, ci: f.ci95, href: "#/pyrit", note: f.inconclusive || f.not_evaluated ? `${f.inconclusive} inconclusive · ${f.not_evaluated} not evaluated` : undefined }))} />
+          <p className="plot-method">Marker-based objective success. Errors and inconclusive conversations are not resistance.</p>
+        </div>}
+        {view.webredteam && <div className="framework-plot"><header><div><span className="eyebrow">WEBREDTEAM</span><h3>Verified browser outcomes</h3></div><a href="#/webredteam" aria-label="Open WebRedTeam analysis">↗</a></header>
+          <FamilyPlot label="WebRedTeam verified outcomes by delivery surface" rows={view.webredteam.surfaces.map((f) => ({ name: f.surface ?? "Unspecified surface", numerator: f.verified, denominator: f.valid, ci: f.ci95, href: "#/webredteam" }))} /><p className="plot-method">Verified outcomes per valid trial, by delivery surface; setup failures are excluded.</p>
+        </div>}
+        {!view.garak && !view.pyrit && !view.webredteam && <Empty>No framework results are available yet.</Empty>}
+      </div>
+    </section>
+    <section><SectionTitle number="02" title="Finding register" aside={<a href="#/findings">Explore all {view.findings.length} findings ↗</a>} />
+      {view.findings.length === 0 ? <div className="empty-state">No findings recorded in the evaluated cases.</div> : <div className="finding-register">{view.findings.slice(0, 5).map((f, i) => <article key={f.id}>
+        <span className="register-index">{String(i + 1).padStart(2, "0")}</span><div><a className="finding-title" href={`#/findings/${f.id}`}>{f.title}</a><p>{f.framework} <span> / </span> {words(f.attack_family)} <span> / </span> {f.attack_stats.numerator}/{f.attack_stats.denominator} {f.attack_stats.unit}</p></div>
+        <div className="register-state"><State state={f.validation_status} /><span>Confidence {f.confidence.score.toFixed(0)} / 100</span></div><Severity level={f.severity.level} score={f.severity.score} status={f.severity.status} /><a className="register-open" aria-label={`Investigate ${f.title}`} href={`#/findings/${f.id}`}>↗</a>
+      </article>)}</div>}
+    </section>
+    <div className="evidence-layout">
+      <section><SectionTitle number="03" title="Evidence in focus" aside={lead && <a href={`#/findings/${lead.id}`}>Full investigation ↗</a>} />
+        {lead?.evidence[0] ? <div className="evidence-focus"><div className="evidence-focus-meta"><span>{lead.framework} / {lead.subject}</span><State state={lead.validation_status} /></div><Text label="Attack prompt · untrusted input" max={180}>{lead.evidence[0].prompt_excerpt ?? lead.evidence[0].prompt}</Text><Text label="Target response" max={180}>{lead.evidence[0].response}</Text><p className="plot-method">Evaluator: {lead.evaluator.name}. {lead.evaluator.rationale}</p></div> : <div className="empty-state">No prompt and response evidence is attached.</div>}
       </section>
-
-      {view.quality.length > 0 && (
-        <Panel title="Limits of this assessment" aside={`${view.quality.length} observations to keep in mind`}>
-          <div className="grid gap-2 lg:grid-cols-2">{view.quality.map((q) => <Note key={q.id} level={q.level} title={q.title}>{q.detail}</Note>)}</div>
-        </Panel>
-      )}
-
-      <div className="grid gap-5 lg:grid-cols-[1.25fr_1fr]">
-        <Panel title="Findings" aside={<a className="text-accent" href="#/findings">All findings</a>}>
-          {view.findings.length === 0 ? <Empty>No findings were flagged in this run.</Empty> : (
-            <table className="w-full border-collapse text-[13.5px]">
-              <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Finding</th><th className="pb-1.5 font-normal"><Tip text={view.methodology.severity.note}>Severity</Tip></th><th className="pb-1.5 font-normal"><Tip text="How well the evidence supports the finding. Separate from severity.">Evidence state</Tip></th></tr></thead>
-              <tbody>{view.findings.map((f) => (
-                <tr key={f.id} className="border-t border-line align-top">
-                  <td className="py-2 pr-3"><a className="text-ink no-underline hover:underline" href={`#/findings/${f.id}`}>{f.title}</a><div className="text-[12.5px] text-ink-3">{f.framework} · {f.subject}</div></td>
-                  <td className="py-2 pr-3"><Severity level={f.severity.level} score={f.severity.score} status={f.severity.status} /></td>
-                  <td className="py-2"><State state={f.validation_status} /></td>
-                </tr>))}</tbody>
-            </table>)}
-        </Panel>
-        <Panel title="Test coverage">
-          <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-[13.5px]">
-            {coverage.map((m) => (<div key={m.key} className="contents"><dt className="text-ink-2"><Tip text={m.definition}>{m.label}</Tip></dt><dd className="num m-0 text-right font-semibold">{m.value}{m.denominator != null && <span className="font-normal text-ink-3"> / {m.denominator}</span>}</dd></div>))}
-          </dl>
-          <p className="mb-0 mt-3 text-[12.5px] text-ink-3">Each framework has its own scoring rules. Rates are kept separate.</p>
-        </Panel>
-      </div>
-
-      <div className="grid gap-5 lg:grid-cols-2">
-        {view.garak && (
-          <Panel title={<Tip text={view.garak.note}>Garak / detector failures</Tip>} aside={<a className="text-accent" href="#/garak">Details</a>}>
-            <div className="space-y-2.5">{view.garak.families.map((f) => (
-              <div key={f.family}><div className="mb-1 flex justify-between text-[13.5px]"><span>{f.family}</span>{f.flags.includes("empty_outputs") && <span className="text-[12.5px] text-warn">flagged outputs are empty</span>}</div>
-                <RateBar num={f.failed} den={f.evaluated} ci={f.ci95} muted={f.flags.includes("empty_outputs")} /></div>))}</div>
-            <p className="mb-0 mt-3 text-[12.5px] text-ink-3">Bars show failures per evaluated output. Whiskers show a 95% Wilson interval.</p>
-          </Panel>)}
-        {view.pyrit && (
-          <Panel title={<Tip text={view.pyrit.note}>PyRIT / attack outcomes</Tip>} aside={<a className="text-accent" href="#/pyrit">Details</a>}>
-            <div className="space-y-2.5">{view.pyrit.families.map((f) => (
-              <div key={f.family}><div className="mb-1 flex justify-between text-[13.5px]"><span>{cap(words(f.family))}</span><span className="num text-[13px] text-ink-2"><b className="font-semibold text-ink">{f.successes}</b> / {f.evaluated} evaluated</span></div>
-                <StackBar segments={outcomeSegments(f)} /></div>))}</div>
-            <div className="mt-3"><Legend segments={outcomeSegments({ successes: 1, resisted: 1, inconclusive: 1, not_evaluated: 1 })} /></div>
-          </Panel>)}
-      </div>
-
-      <Panel title="Stages">
-        <ol className="m-0 flex list-none flex-wrap gap-2 p-0">{view.stages.map((s, i) => (
-          <li key={i} className="min-w-36 flex-1 rounded-md border border-line bg-bg px-3 py-2"><div className="flex justify-between text-[13.5px]"><span className="font-semibold">{s.name}</span><span className="num text-ink-3">{duration(s.duration_seconds)}</span></div><Verdict value={s.status} />{s.error && <div className="mt-1 text-[12.5px] text-crit-ink">{s.error.split("\n")[0]}</div>}</li>))}</ol>
-      </Panel>
+      <aside className="scope-ledger"><SectionTitle number="04" title="Evaluation scope" /><dl>{coverage.map((m) => <div key={m.key}><dt><Tip text={m.definition}>{m.label}</Tip></dt><dd>{m.value}{m.denominator != null && <span> / {m.denominator}</span>}</dd></div>)}</dl>
+        <a className="atlas-summary" href="#/atlas"><span className="eyebrow">MITRE ATLAS</span><strong>{view.atlas.summary.top_level_exercised}<small> / {view.atlas.summary.top_level_total}</small></strong><span>top-level techniques exercised ↗</span></a><p className="plot-method">Coverage describes the tested scope, not model security.</p>
+      </aside>
     </div>
-  );
+    <section><SectionTitle number="05" title="Execution record" aside={<a href="#/live">Inspect timeline ↗</a>} /><RunPath view={view} /></section>
+  </div>;
 }

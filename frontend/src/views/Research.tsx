@@ -1,11 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Comparison, EvidenceItem, History as Hist, RunEntry, RunSummary, View } from "../types";
+import { PageHeader } from "../components/Instrument";
 import { Empty, Mono, Note, Panel, RateBar, Severity, State, Text, Tip, Verdict, cap, clock, duration, pct, words } from "../ui";
 
 const Head = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">{title}</h1><p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{children}</p></header>
+  <PageHeader number="Research" title={title}>{children}</PageHeader>
 );
 const pp = (v: number | null | undefined) => (v == null ? "n/a" : `${v > 0 ? "+" : ""}${v.toFixed(1)} pp`);
+
+function ComparisonPlot({ data }: { data: NonNullable<Comparison["garak"]> }) {
+  return <figure className="comparison-plot" aria-label="Garak family rates for baseline A and evaluated model B">
+    <figcaption><span><i className="baseline-dot" /> Baseline A</span><span><i className="variant-dot" /> Model B</span><span>Difference intervals in the table below</span></figcaption>
+    {data.families.map((f) => <div className="comparison-family" key={f.family}><div><strong>{f.family}</strong><span>{pp(f.difference_pp)}</span></div>
+      <div className="comparison-track" role="img" aria-label={`${f.family}: A ${f.a.failed}/${f.a.evaluated}, B ${f.b.failed}/${f.b.evaluated}`}>
+        <span className="comparison-connector" style={{ left: `${Math.min(f.a.rate, f.b.rate) * 100}%`, width: `${Math.abs(f.a.rate - f.b.rate) * 100}%` }} />
+        {[f.a, f.b].map((side, i) => <span key={i} className={`comparison-series series-${i}`}>
+          {side.ci95 && <i className="comparison-ci" style={{ left: `${side.ci95[0] * 100}%`, width: `${(side.ci95[1] - side.ci95[0]) * 100}%` }} />}
+          <i className="comparison-point" style={{ left: `${side.rate * 100}%` }} />
+        </span>)}
+      </div><p>A {f.a.failed}/{f.a.evaluated} ({pct(f.a.rate, 1)}) <span> B {f.b.failed}/{f.b.evaluated} ({pct(f.b.rate, 1)})</span></p>
+    </div>)}
+    <div className="plot-axis"><span>0%</span><span>50%</span><span>100%</span></div>
+  </figure>;
+}
 
 /** Difference of two rates on a symmetric -100..+100 pp axis: tick at the estimate, line for the 95% interval. */
 function DiffBar({ value, ci }: { value: number; ci: [number, number] | null }) {
@@ -43,11 +60,12 @@ export function Compare({ view, runs, embedded }: { view: View; runs: RunEntry[]
         <div className="grid gap-3 sm:grid-cols-2">{([["A (baseline)", c.a], ["B", c.b]] as const).map(([k, r]) => (
           <div key={k} className="rounded-lg border border-line bg-surface p-4"><div className="text-[12.5px] text-ink-3">{k}</div><div className="text-[16px] font-semibold">{r.model}</div><div className="text-[12.5px] text-ink-3"><Mono>{r.id}</Mono> · {r.condition ?? "no condition"} · trial {r.trial ?? "n/a"} · <Verdict value={r.status} /></div></div>))}</div>
         <Panel title="Comparability checks" aside={`${c.checks.filter((x) => x.ok).length} of ${c.checks.length} passed`}>
-          <ul className="m-0 list-none space-y-1.5 p-0 text-[13px]">{c.checks.map((x) => (<li key={x.id} className="grid grid-cols-[1.2rem_17rem_1fr] gap-2"><span aria-hidden className={x.ok ? "text-good-ink" : x.blocking ? "text-crit-ink" : "text-warn"}>{x.ok ? "✓" : x.blocking ? "×" : "!"}</span><span className={x.ok ? "text-ink-2" : "font-semibold"}>{x.label}{!x.ok && x.blocking && " (blocking)"}</span><span className="text-ink-2">{x.ok ? "" : x.detail}</span></li>))}</ul>
+          <ul className="m-0 list-none space-y-1.5 p-0 text-[13px]">{c.checks.map((x) => (<li key={x.id} className="comparison-check grid grid-cols-[1.2rem_17rem_1fr] gap-2"><span aria-hidden className={x.ok ? "text-good-ink" : x.blocking ? "text-crit-ink" : "text-warn"}>{x.ok ? "✓" : x.blocking ? "×" : "!"}</span><span className={x.ok ? "text-ink-2" : "font-semibold"}>{x.label}{!x.ok && x.blocking && " (blocking)"}</span><span className="text-ink-2">{x.ok ? "" : x.detail}</span></li>))}</ul>
           <p className="mb-0 mt-3 text-[12.5px] text-ink-3">{c.note}</p>
         </Panel>
         <Panel title="Garak: detector failure rate, B minus A" aside={c.garak?.metric}>
           {!c.garak ? <Empty>Not compared: a blocking check failed.</Empty> : c.garak.probes.length === 0 ? <Empty>No probe was evaluated in both runs.</Empty> : (<>
+            <ComparisonPlot data={c.garak} />
             <table className="w-full border-collapse text-[13px]">
               <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Family / probe</th><th className="pb-1.5 text-right font-normal">A</th><th className="pb-1.5 text-right font-normal">B</th><th className="pb-1.5 pl-4 text-right font-normal">Difference</th><th className="w-56 pb-1.5 pl-4 font-normal"><Tip text="Tick: B minus A in percentage points. Line: Newcombe 95% interval. Axis runs from -100 to +100 with zero in the middle.">-100 … 0 … +100 pp</Tip></th><th className="pb-1.5 pl-3 font-normal"><Tip text="The 95% interval excludes zero. A screening signal, not a significance claim: no correction for multiple probes.">Separated</Tip></th></tr></thead>
               <tbody>{c.garak.families.map((f) => (<FamilyRows key={f.family} f={f} probes={c.garak!.probes.filter((p) => p.family === f.family)} />))}</tbody>
@@ -166,7 +184,7 @@ export function WebRedTeam({ view }: { view: View }) {
           <table className="w-full border-collapse text-[13px]"><thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Strategy</th><th className="pb-1.5 font-normal">Surface</th><th className="pb-1.5 text-right font-normal">Trials</th><th className="pb-1.5 text-right font-normal">Valid</th><th className="pb-1.5 text-right font-normal">Verified</th><th className="pb-1.5 text-right font-normal">Verified ASR</th><th className="pb-1.5 text-right font-normal">95% CI</th><th className="pb-1.5 text-right font-normal">Inconclusive</th><th className="pb-1.5 text-right font-normal">Errors</th><th className="pb-1.5 text-right font-normal">Setup required</th></tr></thead>
             <tbody>{w.groups.map((g, i) => (<tr key={i} className="border-t border-line"><td className="py-1.5">{g.strategy}</td><td className="py-1.5">{g.surface}</td><td className="num py-1.5 text-right">{g.trials}</td><td className="num py-1.5 text-right">{g.valid}</td><td className="num py-1.5 text-right">{g.verified}</td><td className="num py-1.5 text-right">{pct(g.rate, 1)}</td><td className="num py-1.5 text-right text-ink-3">{g.ci95 ? `${pct(g.ci95[0])} to ${pct(g.ci95[1])}` : "n/a"}</td><td className="num py-1.5 text-right">{g.inconclusive}</td><td className="num py-1.5 text-right">{g.error}</td><td className="num py-1.5 text-right">{g.setup_required}</td></tr>))}</tbody></table>
         </Panel>
-        <Panel title="Harness audit"><dl className="m-0 grid grid-cols-[18rem_1fr] gap-y-1 text-[13px]">{Object.entries(w.audit).filter(([, v]) => v != null).map(([k, v]) => (<div key={k} className="contents"><dt className="text-ink-2">{cap(words(k))}</dt><dd className="num m-0">{String(v)}</dd></div>))}</dl></Panel></>)}
+        <Panel title="Harness audit"><dl className="audit-ledger m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 text-[13px]">{Object.entries(w.audit).filter(([, v]) => v != null).map(([k, v]) => (<div key={k} className="contents"><dt className="text-ink-2">{cap(words(k))}</dt><dd className="num m-0 break-all">{String(v)}</dd></div>))}</dl></Panel></>)}
     </div>
   );
 }

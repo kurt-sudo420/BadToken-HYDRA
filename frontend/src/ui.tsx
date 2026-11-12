@@ -1,4 +1,5 @@
 import { ReactNode, useId, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CI } from "./types";
 
 export const pct = (v: number | null | undefined, digits = 0) => (v == null ? "n/a" : (v * 100).toFixed(digits) + "%");
@@ -15,24 +16,26 @@ export const clock = (iso: string | null | undefined) => (iso ? new Date(iso).to
 /** Definition on hover and keyboard focus. Every metric label uses this. */
 export function Tip({ text, children }: { text: string; children: ReactNode }) {
   const id = useId();
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const show = (el: HTMLElement) => { const r = el.getBoundingClientRect(); setPosition({ left: Math.max(12, Math.min(r.left, innerWidth - 292)), top: Math.min(r.bottom + 8, innerHeight - 160) }); };
   return (
-    <span className="group relative inline-flex">
-      <span tabIndex={0} aria-describedby={id} className="cursor-help underline decoration-dotted decoration-line-strong underline-offset-4">{children}</span>
-      <span id={id} role="tooltip" className="pointer-events-none invisible absolute left-0 top-full z-30 mt-1.5 w-72 rounded-md border border-line-strong bg-raised p-2.5 text-[12.5px] font-normal leading-snug text-ink-2 opacity-0 shadow-lg shadow-black/40 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">{text}</span>
+    <span className="inline-flex">
+      <span tabIndex={0} aria-describedby={position ? id : undefined} onMouseEnter={(e) => show(e.currentTarget)} onMouseLeave={() => setPosition(null)} onFocus={(e) => show(e.currentTarget)} onBlur={() => setPosition(null)} onKeyDown={(e) => { if (e.key === "Escape") setPosition(null); }} className="cursor-help underline decoration-dotted decoration-line-strong underline-offset-4">{children}</span>
+      {position && createPortal(<span id={id} role="tooltip" className="metric-tooltip" style={position}>{text}</span>, document.body)}
     </span>
   );
 }
 
 export function Panel({ title, aside, children, className = "" }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-lg border border-line bg-surface ${className}`}>
+    <section className={`panel ${className}`}>
       {title && (
-        <header className="flex items-baseline justify-between gap-4 border-b border-line px-4 py-2.5">
-          <h2 className="m-0 text-[15px] font-semibold">{title}</h2>
-          {aside && <div className="text-[12.5px] text-ink-3">{aside}</div>}
+        <header className="panel-header">
+          <h2>{title}</h2>
+          {aside && <div className="panel-aside">{aside}</div>}
         </header>
       )}
-      <div className="p-4">{children}</div>
+      <div className="panel-body">{children}</div>
     </section>
   );
 }
@@ -42,7 +45,7 @@ const SEV: Record<string, string> = {
   low: "bg-low text-[#1f2400]", informational: "bg-info text-[#0d1620]",
 };
 export function Severity({ level, score, status }: { level: string | null; score?: number | null; status?: string }) {
-  if (!level) return <span className="rounded border border-line-strong px-1.5 py-0.5 text-[12px] text-ink-3">No severity</span>;
+  if (!level) return <span className="severity-none whitespace-nowrap text-[12px] text-ink-3">No severity</span>;
   return (
     <span className="inline-flex items-center gap-1.5">
       <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${SEV[level]}`}>{cap(level)}{score != null && <span className="num font-normal"> {score.toFixed(1)}</span>}</span>
@@ -113,10 +116,10 @@ export function Text({ label, children, tone, max = 260 }: { label: string; chil
   const empty = !children || !children.trim();
   const long = children && children.length > 700;
   return (
-    <div className={`rounded-md border ${tone === "bad" ? "border-crit/60" : "border-line"} bg-bg`}>
-      <div className="flex items-center justify-between border-b border-line px-3 py-1.5 text-[12.5px] text-ink-3">
+    <div className="evidence-block" data-tone={tone}>
+      <div className="evidence-label">
         <span>{label}</span>
-        {long && <button className="rounded border border-line-strong bg-transparent px-1.5 text-[12px] text-ink-2" onClick={() => setOpen(!open)}>{open ? "Collapse" : "Show all"}</button>}
+        {long && <button aria-expanded={open} className="rounded border border-line-strong bg-transparent px-1.5 text-[12px] text-ink-2" onClick={() => setOpen(!open)}>{open ? "Collapse" : "Show all"}</button>}
       </div>
       {empty ? <p className="m-0 px-3 py-2 text-[13px] italic text-ink-3">(empty string)</p>
         : <pre className="evidence overflow-auto px-3 py-2" style={{ maxHeight: open || !long ? undefined : max }}>{children}</pre>}

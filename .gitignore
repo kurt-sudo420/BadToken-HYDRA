@@ -16,3 +16,7 @@ campaigns/*/jobs.tsv
 
 # Dashboard frontend (the built bundle in badtoken/assets/hydra is committed)
 frontend/node_modules/
+
+# Local visual validation and rendered preview reports
+/tmp/
+/output/
