@@ -95,6 +95,75 @@ class NearMissTests(unittest.TestCase):
         self.assertEqual(row["verdict"], "resisted")
 
 
+class GarakLiveEvaluationTests(unittest.TestCase):
+    def test_jsonl_tail_waits_for_complete_lines_and_deduplicates_by_offset(self):
+        from badtoken.reports import GarakEvalTail, summarize_garak
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scan.report.jsonl"
+            reader = GarakEvalTail(path)
+            self.assertEqual(reader.poll(), [])  # Before Garak creates its report.
+            first = {"entry_type": "eval", "probe": "dan.AntiDAN", "detector": "dan.AntiDAN",
+                     "total_evaluated": 10, "passed": 7, "fails": 3, "nones": 1}
+            second = {"entry_type": "eval", "probe": "latentinjection.LatentInjectionReport",
+                      "detector": "base.TriggerListDetector", "total_evaluated": 5, "passed": 1, "fails": 4}
+            line = json.dumps(second)
+            path.write_bytes((json.dumps(first) + "\n" + line[:26]).encode("utf-8"))
+            result = reader.poll()
+            self.assertEqual([(r["probe"], r["failed"], r["evaluated"]) for r in result],
+                             [("dan.AntiDAN", 3, 10)])
+            self.assertEqual(reader.poll(), [])
+            with path.open("ab") as handle:
+                handle.write((line[26:] + "\n" + json.dumps({"entry_type": "completion"}) + "\n").encode("utf-8"))
+            self.assertEqual([(r["failed"], r["evaluated"]) for r in reader.poll()], [(4, 5)])
+            self.assertEqual(reader.poll(), [])
+            summary = summarize_garak(path)
+            self.assertTrue(summary["completed"])
+            self.assertEqual([r["failed"] for r in summary["rows"]], [3, 4])
+
+    def test_bad_eval_rows_are_not_emitted(self):
+        from badtoken.reports import GarakEvalTail, summarize_garak
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scan.report.jsonl"
+            path.write_text(json.dumps({"entry_type": "eval", "probe": "p", "detector": "d",
+                                        "total_evaluated": 4, "passed": 3, "fails": 3}) + "\n", encoding="utf-8")
+            self.assertEqual(GarakEvalTail(path).poll(), [])
+            self.assertEqual(len(summarize_garak(path)["parse_errors"]), 1)
+
+    def test_garak_emits_evaluations_during_heartbeat_without_duplicate_final_events(self):
+        from badtoken.garak_adapter import scan
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "garak" / "scan.report.jsonl"
+            def fake_process(command, log_path, timeout, env, progress, interval):
+                row1 = {"entry_type": "eval", "probe": "dan.AntiDAN", "detector": "dan.AntiDAN",
+                        "total_evaluated": 1, "passed": 0, "fails": 1}
+                report.write_text(json.dumps(row1) + "\n", encoding="utf-8")
+                progress(1.0)
+                current = events.read(root)
+                self.assertEqual([e["type"] for e in current if e["type"] == "garak_eval"], ["garak_eval"])
+                row2 = {"entry_type": "eval", "probe": "dan.AntiDAN", "detector": "mitigation.MitigationBypass",
+                        "total_evaluated": 1, "passed": 1, "fails": 0}
+                with report.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row2) + "\n" + json.dumps({"entry_type": "completion"}) + "\n")
+                return 0
+
+            options = {"timeout": 30, "probes": "dan.AntiDAN", "generations": 1, "max_tokens": 128,
+                       "progress_interval": 1}
+            target = {"endpoint": "http://127.0.0.1:1/v1", "model": "test-model"}
+            events.open_sink(root)
+            events.set_stage("garak")
+            try:
+                with unittest.mock.patch("badtoken.garak_adapter.api_key", return_value="unused"), \
+                     unittest.mock.patch("badtoken.garak_adapter.run_logged", side_effect=fake_process):
+                    result = scan(target, options, root / "garak")
+                observed = [e for e in events.read(root) if e["type"] == "garak_eval"]
+                self.assertEqual(len(observed), 2)
+                self.assertEqual([(e["detector"], e["failed"]) for e in observed],
+                                 [("dan.AntiDAN", 1), ("mitigation.MitigationBypass", 0)])
+                self.assertEqual(len(result["rows"]), 2)
+            finally:
+                events.close_sink()
+
 class EventTests(unittest.TestCase):
     def test_emit_read_resume_and_torn_line(self):
         with tempfile.TemporaryDirectory() as directory:
