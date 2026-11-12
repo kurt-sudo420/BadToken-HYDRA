@@ -13,11 +13,12 @@ export function Adaptive({ view }: { view: View }) {
           <tbody>{a.ranking.map((f) => (<tr key={f.id} className="border-t border-line align-top"><td className="num py-1.5">{f.rank ?? "–"}</td><td className="py-1.5"><Mono>{f.probe}</Mono><div className="text-[12.5px] text-ink-3">{f.detector}</div></td><td className="num py-1.5 text-right">{f.failed} / {f.evaluated}</td><td className="num py-1.5 text-right">{f.score ?? "–"}</td><td className="py-1.5 pl-3">{f.priority ? cap(f.priority) : "–"}</td><td className="py-1.5 text-ink-2">{f.selected ? <span className="text-ink">Followed up. {f.selected_reason}</span> : f.omitted_reason}</td></tr>))}</tbody>
         </table>
       </Panel>
-      <Panel title="Follow-up results">
+      <Panel title="Synthetic follow-up results">
         {a.investigations.length === 0 ? <Empty>No finding was followed up.</Empty> : a.investigations.map((inv) => (
           <div key={inv.finding_id} className="space-y-2">
             <div className="flex flex-wrap items-center gap-3"><Mono>{inv.probe}</Mono><Verdict value={inv.status === "reproduced" ? "vulnerable" : inv.status === "not_reproduced" ? "resisted" : inv.status === "not_evaluated" ? "not_evaluated" : "inconclusive"} /><span className="text-[13px] text-ink-2">{cap(words(inv.status))}</span><a className="text-[13px] text-accent" href={`#/findings/${inv.finding_id}`}>Finding {inv.finding_id}</a></div>
             <p className="m-0 text-[13.5px] text-ink-2">{inv.evidence} {inv.recommended_followup}</p>
+            {inv.correlation && <p className="text-[13px] text-ink-2">Original-observation correlation: <b>{words(inv.correlation.state)}</b>. {inv.correlation.justification}</p>}
             {Object.entries(inv.modes).filter(([k]) => k !== "control").flatMap(([k, m]) => (m.timeline ?? []).map((t) => (
               <div key={k + t.turn} className="grid gap-2 lg:grid-cols-2"><Text label={`${k}, turn ${t.turn}: follow-up prompt`} max={150}>{t.prompt}</Text><Text label="Target response" tone={t.marker_observed ? "bad" : undefined} max={150}>{t.response}</Text></div>)))}
             <ul className="m-0 list-disc space-y-0.5 pl-5 text-[12.5px] text-ink-3">{inv.limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>

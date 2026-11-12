@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Finding, View } from "../types";
+import { EvidenceChain } from "../components/EvidenceChain";
 import { Empty, Mono, Panel, RateBar, Severity, State, Text, Tip, cap, pct, words } from "../ui";
 
 export function Findings({ view, selected }: { view: View; selected?: string }) {
@@ -70,6 +71,7 @@ function Detail({ f, view }: { f: Finding; view: View }) {
         <p className="mb-0 mt-3 text-[13px]"><a className="text-accent" href={f.transcript_ref.view === "pyrit" ? `#/pyrit/${f.transcript_ref.case}` : `#/garak/${f.transcript_ref.probe}`}>{f.transcript_ref.view === "pyrit" ? "Open the full multi-turn transcript" : "Open every hit for this probe"}</a></p>
       </Panel>
 
+      <EvidenceChain finding={f} view={view} />
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Observed" aside={f.attack_stats.metric}>
           <RateBar num={f.attack_stats.numerator} den={f.attack_stats.denominator} ci={f.attack_stats.ci95} muted={f.severity.score == null} />
@@ -98,6 +100,7 @@ function Detail({ f, view }: { f: Finding; view: View }) {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Reproduction and corroboration">
+          {f.correlations?.map(c => <p key={c.id} className="text-[13px] text-ink-2"><a href={`#/findings/${c.validation_id}`} className="text-accent">{c.validation_id}</a>: {words(c.state)}. {c.justification}</p>)}
           {f.reproduction.length === 0 && f.corroborated_by.length === 0 && <Empty>No follow-up or second framework has tested this mechanism.</Empty>}
           {f.corroborated_by.map((id) => { const o = view.findings.find((x) => x.id === id); return <p key={id} className="m-0 mb-2 text-[13.5px]">Same mechanism observed by {o?.framework}: <a className="text-accent" href={`#/findings/${id}`}>{id} ({o?.subject})</a></p>; })}
           {f.reproduction.map((r, i) => <p key={i} className="m-0 text-[13.5px]"><b className="font-semibold">{cap(r.source)}:</b> {words(r.status)}. <span className="text-ink-2">{r.detail}</span></p>)}

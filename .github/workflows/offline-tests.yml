@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'engineering/**']
   workflow_dispatch:
 
 permissions:
@@ -65,6 +65,9 @@ jobs:
       - name: Install pinned frontend dependencies
         working-directory: frontend
         run: npm ci
+      - name: Verify live outcomes and research exports
+        working-directory: frontend
+        run: npm run test:research
       - name: Typecheck and bundle the self-contained HYDRA report
         working-directory: frontend
         run: npm run build

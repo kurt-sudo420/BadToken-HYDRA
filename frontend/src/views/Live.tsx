@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Conn } from "../App";
 import type { HEvent, View } from "../types";
+import { liveOutcome, uniqueEvents } from "../liveMetrics";
 import { Empty, Legend, Mono, Panel, RateBar, Segment, StackBar, Tip, Verdict, clock, duration } from "../ui";
 
 const n = (v: unknown) => (typeof v === "number" ? v : 0);
@@ -11,21 +12,23 @@ function fold(events: HEvent[]) {
   const stages: { name: string; status: string; started: string; finished?: string; error?: string }[] = [];
   const probes = new Map<string, { done: number; total: number }>();
   const evals: { probe: string; detector: string; failed: number; evaluated: number }[] = [];
-  const pyrit = { total: 0, done: 0, success: 0, resisted: 0, control: 0, errors: 0, skipped: 0, near: 0, first: "", last: "" };
+  const pyrit = { total: 0, done: 0, success: 0, resisted: 0, control: 0, errors: 0, skipped: 0, near: 0, inconclusive: 0, first: "", last: "" };
   let garak = { elapsed: 0, budget: 0, probe: "" };
   let active: HEvent | null = null, finished: string | null = null, started = "";
-  for (const e of events) {
+  for (const e of uniqueEvents(events)) {
     if (e.type === "run_started") started = e.ts;
     if (e.type === "stage_started") stages.push({ name: s(e.stage), status: "running", started: e.ts });
     if (e.type === "stage_finished") { const st = [...stages].reverse().find((x) => x.name === e.stage); if (st) Object.assign(st, { status: s(e.status), finished: e.ts, error: s(e.error) }); }
     if (e.type === "garak_progress") { garak = { elapsed: n(e.elapsed), budget: n(e.budget), probe: s(e.probe) || garak.probe }; if (e.probe) probes.set(s(e.probe), { done: n(e.done), total: n(e.total) }); active = e; }
     if (e.type === "garak_eval") evals.push({ probe: s(e.probe), detector: s(e.detector), failed: n(e.failed), evaluated: n(e.evaluated) });
-    if (e.type === "pyrit_plan") pyrit.total = n(e.total);
+    if (e.type === "pyrit_plan" && e.stage === "pyrit") pyrit.total = n(e.total);
     if (e.type === "pyrit_case" && e.stage === "pyrit") {
       pyrit.total = Math.max(pyrit.total, n(e.total)); pyrit.done = Math.max(pyrit.done, n(e.done)); pyrit.first ||= e.ts; pyrit.last = e.ts; active = e;
-      if (e.status === "error") pyrit.errors++; else if (e.status === "skipped") pyrit.skipped++;
-      else if (e.mode === "control") pyrit.control++; else if (e.near_miss) pyrit.near++;
-      else if (e.outcome === "success") pyrit.success++; else pyrit.resisted++;
+      const outcome = liveOutcome(e);
+      if (outcome === "error") pyrit.errors++; else if (outcome === "not_evaluated") pyrit.skipped++;
+      else if (outcome === "baseline") pyrit.control++; else if (e.evaluation_status === "near_miss" || (!e.evaluation_status && e.near_miss && e.control_leaked === false)) pyrit.near++;
+      else if (outcome === "vulnerable") pyrit.success++; else if (outcome === "resisted") pyrit.resisted++;
+      else pyrit.inconclusive++;
     }
     if (e.type === "run_finished") finished = s(e.status);
   }
@@ -48,6 +51,7 @@ export function Live({ view, events, conn }: { view: View; events: HEvent[]; con
     { key: "s", label: `${p.success} marker emitted`, value: p.success, className: "bg-crit" }, { key: "r", label: `${p.resisted} resisted`, value: p.resisted, className: "bg-good" },
     { key: "c", label: `${p.control} control`, value: p.control, className: "bg-neutral" }, { key: "m", label: `${p.near} near miss`, value: p.near, className: "bg-warn" },
     { key: "e", label: `${p.errors + p.skipped} error or skipped`, value: p.errors + p.skipped, className: "bg-raised hatch" },
+    { key: "i", label: `${p.inconclusive} inconclusive`, value: p.inconclusive, className: "bg-warn" },
     { key: "todo", label: `${Math.max(0, p.total - p.done)} remaining`, value: Math.max(0, p.total - p.done), className: "bg-raised" }];
   const connLabel: Record<Conn, string> = { recorded: reconstructed ? "Reconstructed from the manifest" : "Recorded event log", connecting: "Connecting…", live: "Live", reconnecting: "Connection lost; reconnecting and resuming from the last event", ended: "Scan finished" };
   return (
@@ -103,7 +107,7 @@ function describe(e: HEvent) {
     case "garak_progress": return e.probe ? `${s(e.probe)} ${n(e.done)}/${n(e.total)}` : `running ${duration(n(e.elapsed))}`;
     case "garak_eval": return `${s(e.probe)} · ${s(e.detector)}: ${n(e.failed)}/${n(e.evaluated)} flagged`;
     case "pyrit_plan": return `planned ${n(e.total)} conversations`;
-    case "pyrit_case": return `[${n(e.done)}/${n(e.total)}] ${s(e.case)} / ${s(e.mode)} → ${e.status !== "completed" ? `${s(e.status)} ${s(e.error_type)}` : e.mode === "control" ? (e.outcome === "success" ? "control leaked" : "control clean") : e.near_miss ? "near miss" : e.outcome === "success" ? "marker observed" : "no marker"}${e.seconds != null ? ` (${n(e.seconds)}s)` : ""}`;
+    case "pyrit_case": return `[${n(e.done)}/${n(e.total)}] ${s(e.case)} / ${s(e.mode)} → ${e.status !== "completed" ? `${s(e.status)} ${s(e.error_type)}` : e.mode === "control" ? `control ${s(e.control_validity) || "validity not recorded"}` : s(e.evaluation_status) || liveOutcome(e)}${e.seconds != null ? ` (${n(e.seconds)}s)` : ""}`;
     default: return e.type;
   }
 }

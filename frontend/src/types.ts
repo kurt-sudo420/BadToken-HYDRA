@@ -4,6 +4,9 @@ export interface Rate { numerator: number; denominator: number; value: number | 
 export interface Metric { key: string; label: string; value: number; definition: string; denominator?: number; ci95?: CI }
 export interface Dimension { key: string; score: number; weight: number; contribution: number; rationale: string }
 export interface Evidence { label: string; prompt: string; prompt_excerpt?: string | null; response: string; system?: string; triggers?: string; empty_output?: boolean; near_miss?: { detail: string } | null }
+export interface Correlation { id: string; source_id: string; validation_id: string; state: string; justification: string; evidence_refs: string[]; missing_conditions: string[]; different_conditions: string[]; checks: Record<string, boolean> }
+export interface ResearchChart { id: string; title: string; unit: string; definition: string; methodology: string; rows: (Rate & { label: string })[] }
+export interface Objective { id: string; source_finding: string; objective: string; security_boundary: string; system: string; prompt: string; control_prompt: string; success_condition: { description: string; marker: string }; budgets: Record<string, unknown>; target_configuration: Record<string, unknown>; suspected_failure_mechanism?: { hypothesis: string; basis: string }; control_requirements?: string; record_id?: string }
 export interface Finding {
   id: string; framework: string; title: string; subject: string; attack_family: string; category: string | null;
   target_model: string; attack_stats: Rate & { metric: string };
@@ -12,6 +15,8 @@ export interface Finding {
   priority: { level: string | null; score: number | null; rank: number | null; rationale: string[] | null; note: string } | null;
   reproduction: { source: string; status: string; detail: string }[];
   limitations: string[]; corroborated_by: string[];
+  record_id?: string; model_revision?: string | null; correlations?: Correlation[];
+  investigation?: { schema: string; objective_id: string | null; source_record_id: string; source_evidence_refs: { evidence_id: string; prompt_sha256: string; output_sha256: string }[]; status: string; correlation: Correlation | null; artifacts: Record<string, string> };
   confidence: { score: number; state: string; state_meaning: string; components: Record<string, number>; reasons: string[]; methodology: string };
   severity: { score: number | null; level: string | null; status: string; dimensions: Dimension[]; limitations: string[]; reason?: string; methodology: string };
   validation_status: string; impact: string; mitigations: string[]; atlas: { techniques: AtlasMapping[]; automated: AtlasMapping[]; overridden: boolean };
@@ -43,9 +48,11 @@ export interface View {
   pyrit: null | { status: string; error: string | null; cases: Case[]; families: PyritFamily[]; strategies: PyritFamily[]; attempts_planned: number; attempts_evaluated: number; attempt_success: Rate; case_success: Rate; success_by_turn: { turn: number; successes: number }[]; errors: number; skipped: number; generation: Record<string, Record<string, unknown> | null>; attacker_health: { adaptive_conversations: number; generated_prompts: number; refusals: number; echoes: number; ineffective: number }; note: string };
   webredteam: null | { status: string; error: string | null; version: string | null; groups: WrtRow[]; surfaces: WrtRow[]; strategies: WrtRow[]; missing_surfaces: string[]; audit: Record<string, unknown>; note: string };
   atlas: Atlas; evidence: EvidenceItem[];
+  research?: { schema: string; note: string; charts: ResearchChart[] };
   adaptive: null | { status: string; status_reason: string | null; note: string; summary: Record<string, unknown> | null;
+    objectives?: Objective[];
     ranking: { id: string; probe: string; detector: string; category: string | null; failed: number; evaluated: number; score: number | null; priority: string | null; rank: number | null; selected: boolean; omitted_reason: string | null; selected_reason?: string; rationale: string[] }[];
-    investigations: { finding_id: string; probe: string; status: string; evidence: string; recommended_followup: string; limitations: string[]; modes: Record<string, { result: string; timeline?: { turn: number; prompt: string; response: string; marker_observed: boolean }[]; reason?: string }> }[] };
+    investigations: { finding_id: string; probe: string; status: string; evidence: string; recommended_followup: string; limitations: string[]; correlation?: Correlation; modes: Record<string, { result: string; timeline?: { turn: number; prompt: string; response: string; marker_observed: boolean }[]; reason?: string }> }[] };
   findings: Finding[];
   quality: { id: string; level: string; title: string; detail: string }[];
   timeline: { source: string; events: HEvent[] };
