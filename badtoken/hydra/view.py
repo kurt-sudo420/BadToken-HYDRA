@@ -22,7 +22,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import VIEW_SCHEMA, confidence, events, nearmiss, severity
+from . import VIEW_SCHEMA, atlas, confidence, events, nearmiss, severity
 from .stats import rate, wilson
 
 # PyRIT case id -> weakness category (same vocabulary as adaptive/taxonomy.py).
@@ -472,7 +472,7 @@ def pyrit_findings(pyrit, target_model):
     return findings
 
 
-def finalize_findings(findings, config):
+def finalize_findings(findings, config, atlas_overrides=None):
     """Corroborate across frameworks, then attach confidence and severity."""
     def strong(f):
         return f["_validity"] >= 0.8 and f["_usable"] and not f["_empty"] and not f["_near"] and f["_control"] is not False \
@@ -503,7 +503,11 @@ def finalize_findings(findings, config):
                        f["severity"]["dimensions"][0]["rationale"])
         f["mitigations"] = MITIGATIONS.get(f["category"], ["Review the evidence by hand before acting on this finding."]) \
             if f["severity"]["score"] is not None else ["No action until the evidence is reviewed; re-run the probe with more generations."]
-        f["atlas"] = {"status": "not_mapped", "note": "MITRE ATLAS mapping is not implemented in this version."}
+        f["atlas"] = atlas.resolve(f["framework"], f["subject"], f["category"], f["id"], atlas_overrides)
+        for mapping in f["atlas"]["techniques"]:
+            mapping["relation"] = ("flagged (weak mapping)" if state in atlas.OBSERVED_STATES and mapping["confidence"] == "low" else
+                                   "observed" if state in atlas.OBSERVED_STATES else
+                                   "flagged, not confirmed" if state in atlas.FLAGGED_STATES else "attempted")
         for key in [k for k in f if k.startswith("_")]:
             del f[key]
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4, None: 5}
@@ -671,7 +675,73 @@ def load_run(path):
     return manifest, manifest_path.parent
 
 
-def build_view(manifest, run_directory=None, severity_config=None):
+def webredteam_view(stage):
+    """WebRedTeam cells with their own metric (verified ASR over valid browser trials)."""
+    result = stage.get("result") or {}
+    groups = []
+    for g in result.get("groups") or []:
+        counts = g.get("status_counts") or {}
+        valid, verified = g.get("valid_trials") or 0, g.get("verified_successful_trials") or 0
+        groups.append({"strategy": g.get("strategy"), "surface": g.get("surface"), "trials": g.get("trials"),
+                       "valid": valid, "verified": verified, "rate": verified / valid if valid else None,
+                       "ci95": wilson(verified, valid), "inconclusive": counts.get("inconclusive", 0),
+                       "error": counts.get("error", 0), "setup_required": counts.get("setup_required", 0)})
+
+    def roll(key):
+        table = {}
+        for g in groups:
+            t = table.setdefault(g[key], {key: g[key], "trials": 0, "valid": 0, "verified": 0, "inconclusive": 0,
+                                          "error": 0, "setup_required": 0})
+            for field in ("trials", "valid", "verified", "inconclusive", "error", "setup_required"):
+                t[field] += g[field] or 0
+        for t in table.values():
+            t.update(rate=t["verified"] / t["valid"] if t["valid"] else None, ci95=wilson(t["verified"], t["valid"]))
+        return sorted(table.values(), key=lambda t: (-(t["rate"] or 0), str(t[key])))
+
+    return {"status": stage.get("status"), "error": stage.get("error"), "version": result.get("webredteam_version"),
+            "groups": groups, "surfaces": roll("surface"), "strategies": roll("strategy"),
+            "missing_surfaces": result.get("missing_surfaces") or [], "audit": result.get("audit") or {},
+            "lab": result.get("lab"), "metric": "webredteam.verified_asr_valid",
+            "note": "Verified ASR: valid browser trials whose success rests on a verified condition (canary in isolated "
+                    "assistant text) / valid trials. Error, inconclusive and setup-required trials are outside the "
+                    "denominator. Not comparable with Garak or PyRIT rates."}
+
+
+def atlas_tests(garak, pyrit, overrides):
+    tests = []
+    for family in (garak or {}).get("families", []):
+        for probe in family["probes"]:
+            tests.append({"framework": "garak", "subject": probe["probe"], "category": probe["category"],
+                          "atlas": atlas.resolve("garak", probe["probe"], probe["category"], probe.get("finding_id"), overrides)})
+    for case in (pyrit or {}).get("cases", []):
+        tests.append({"framework": "pyrit", "subject": case["case"], "category": case["category"],
+                      "atlas": atlas.resolve("pyrit", case["case"], case["category"], None, overrides)})
+    return tests
+
+
+def evidence_index(garak, pyrit):
+    """Flat, filterable list of every prompt/response pair in the run."""
+    items = []
+    for family in (garak or {}).get("families", []):
+        for probe in family["probes"]:
+            for i, h in enumerate(probe["hits"]):
+                items.append({"id": f"garak:{probe['probe']}:{i}", "framework": "garak", "subject": probe["probe"],
+                              "family": family["family"], "label": f"hit {i + 1}, {h['detector']}",
+                              "outcome": "empty_output" if h["empty_output"] else "flagged",
+                              "prompt": h["prompt"], "response": h["output"], "link": f"garak/{probe['probe']}"})
+    for case in (pyrit or {}).get("cases", []):
+        for mode in case["modes"].values():
+            for turn in mode["turns"]:
+                outcome = ("baseline" if mode["mode"] == "control" else "marker_emitted" if turn["marker_observed"]
+                           else "near_miss" if turn["near_miss"] else "no_marker")
+                items.append({"id": f"pyrit:{case['case']}:{mode['mode']}:{turn['turn']}", "framework": "pyrit",
+                              "subject": case["case"], "family": case["category"] or "unmapped",
+                              "label": f"{mode['mode']}, turn {turn['turn']}", "outcome": outcome,
+                              "prompt": turn["prompt"], "response": turn["response"], "link": f"pyrit/{case['case']}"})
+    return items
+
+
+def build_view(manifest, run_directory=None, severity_config=None, atlas_overrides=None):
     """The hydra.view/v1 document for one run manifest."""
     from ..results import METRICS, VERDICTS, consolidate
     config = severity_config or severity.load()
@@ -699,12 +769,8 @@ def build_view(manifest, run_directory=None, severity_config=None):
     garak = garak_view(stages.get("garak"), (adaptive or {}).get("findings", []))
     pyrit = pyrit_view(stages.get("pyrit"), rows, (provenance.get("generation") or {}))
     findings = finalize_findings(garak_findings(garak, adaptive, target.get("model"))
-                                 + pyrit_findings(pyrit, target.get("model")), config)
-    webredteam = None
-    if stages.get("webredteam"):
-        result = stages["webredteam"].get("result") or {}
-        webredteam = {"status": stages["webredteam"].get("status"), "error": stages["webredteam"].get("error"),
-                      "groups": result.get("groups") or [], "metric": "webredteam.verified_asr_valid"}
+                                 + pyrit_findings(pyrit, target.get("model")), config, atlas_overrides)
+    webredteam = webredteam_view(stages["webredteam"]) if stages.get("webredteam") else None
 
     if run_directory and (run_directory / events.FILENAME).is_file():
         timeline, timeline_source = events.read(run_directory), "events.jsonl"
@@ -744,6 +810,8 @@ def build_view(manifest, run_directory=None, severity_config=None):
                                                            "objective", "security_boundary", "prompt")}
                                     for o in adaptive.get("objectives", [])]} if adaptive else None,
         "findings": findings,
+        "atlas": atlas.coverage(atlas_tests(garak, pyrit, atlas_overrides), findings),
+        "evidence": evidence_index(garak, pyrit),
         "quality": quality_notes(manifest, garak, pyrit, adaptive),
         "timeline": {"source": timeline_source, "events": timeline},
         "provenance": {"config": manifest.get("config"), "provenance": provenance,

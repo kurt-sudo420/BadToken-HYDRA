@@ -107,6 +107,20 @@ def create_app(runs_directory):
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=f"Run could not be read: {type(exc).__name__}") from exc
 
+    @app.get("/api/history")
+    def history():
+        from .store import history as build_history
+        return JSONResponse(build_history(root), headers=headers)
+
+    @app.get("/api/compare")
+    def compare(a: str, b: str, adaptive: bool = False):
+        from .compare import compare_views
+        views = []
+        for run_id in (a, b):
+            manifest, directory = load_run(locate(run_id))
+            views.append(build_view(manifest, directory))
+        return JSONResponse(compare_views(views[0], views[1], include_adaptive=adaptive), headers=headers)
+
     @app.get("/api/runs/{run_id}/events")
     async def stream(run_id: str, request: Request, after: int = 0):
         directory = locate(run_id)

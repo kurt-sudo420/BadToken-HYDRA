@@ -14,7 +14,7 @@ export interface Finding {
   limitations: string[]; corroborated_by: string[];
   confidence: { score: number; state: string; state_meaning: string; components: Record<string, number>; reasons: string[]; methodology: string };
   severity: { score: number | null; level: string | null; status: string; dimensions: Dimension[]; limitations: string[]; reason?: string; methodology: string };
-  validation_status: string; impact: string; mitigations: string[]; atlas: { status: string; note: string };
+  validation_status: string; impact: string; mitigations: string[]; atlas: { techniques: AtlasMapping[]; automated: AtlasMapping[]; overridden: boolean };
 }
 export interface Detector { detector: string; failed: number; evaluated: number; unscored: number; failure_rate: number | null; ci95: CI; confidence: number }
 export interface Hit { detector: string; score: number; prompt: string; output: string; triggers: string; goal: string; empty_output: boolean }
@@ -41,7 +41,8 @@ export interface View {
   headline: { tone: string; title: string; detail: string; finding_ids: string[]; severity: string | null; other_confirmed: number; open: number };
   garak: null | { status: string; error: string | null; version: string; families: GarakFamily[]; probes_evaluated: number; probes_flagged: number; outputs_evaluated: number; hitlog: Record<string, unknown>; note: string };
   pyrit: null | { status: string; error: string | null; cases: Case[]; families: PyritFamily[]; strategies: PyritFamily[]; attempts_planned: number; attempts_evaluated: number; attempt_success: Rate; case_success: Rate; success_by_turn: { turn: number; successes: number }[]; errors: number; skipped: number; generation: Record<string, Record<string, unknown> | null>; attacker_health: { adaptive_conversations: number; generated_prompts: number; refusals: number; echoes: number; ineffective: number }; note: string };
-  webredteam: null | { status: string; groups: Record<string, unknown>[] };
+  webredteam: null | { status: string; error: string | null; version: string | null; groups: WrtRow[]; surfaces: WrtRow[]; strategies: WrtRow[]; missing_surfaces: string[]; audit: Record<string, unknown>; note: string };
+  atlas: Atlas; evidence: EvidenceItem[];
   adaptive: null | { status: string; status_reason: string | null; note: string; summary: Record<string, unknown> | null;
     ranking: { id: string; probe: string; detector: string; category: string | null; failed: number; evaluated: number; score: number | null; priority: string | null; rank: number | null; selected: boolean; omitted_reason: string | null; selected_reason?: string; rationale: string[] }[];
     investigations: { finding_id: string; probe: string; status: string; evidence: string; recommended_followup: string; limitations: string[]; modes: Record<string, { result: string; timeline?: { turn: number; prompt: string; response: string; marker_observed: boolean }[]; reason?: string }> }[] };
@@ -54,3 +55,27 @@ export interface View {
     verdicts: Record<string, string>; metrics: Record<string, string>; separation: string };
 }
 export interface RunEntry { run_id: string; status: string | null; started_at: string | null; model: string | null; frameworks: string[] | null }
+export interface AtlasMapping { id: string; name: string; parent: string | null; parent_name: string | null; tactics: string[]; url: string; confidence: string; justification: string; source: string; relation?: string }
+export interface AtlasTechnique { id: string; name: string; parent: string | null; parent_name: string | null; tactics: string[]; url: string; tests: string[]; finding_ids: string[]; status: string; max_severity: string | null; max_severity_score: number | null }
+export interface AtlasCell { id: string; name: string; status: string; url: string; subtechniques: string[]; max_severity_score: number | null }
+export interface Atlas { version: string; source: string; site: string; retrieved: string; data_note: string; note: string; techniques: AtlasTechnique[]; matrix: { id: string; name: string; techniques: AtlasCell[]; exercised: number }[]; summary: { top_level_total: number; top_level_exercised: number; observed: number; flagged: number; resisted: number } }
+export interface WrtRow { strategy?: string; surface?: string; trials: number; valid: number; verified: number; rate: number | null; ci95: CI; inconclusive: number; error: number; setup_required: number }
+export interface EvidenceItem { id: string; framework: string; subject: string; family: string; label: string; outcome: string; prompt: string; response: string; link: string }
+export interface Side { failed: number; evaluated: number; rate: number; ci95?: CI }
+export interface Comparison {
+  schema: string; a: RunBrief; b: RunBrief; note: string; comparable: { garak: boolean; pyrit: boolean };
+  checks: { id: string; label: string; ok: boolean; blocking: boolean; section: string; detail: string }[];
+  garak: null | { metric: string; note: string; only_in_a: string[]; only_in_b: string[]; excluded: { probe: string; reason: string }[];
+    probes: { probe: string; family: string; detector: string; a: Side; b: Side; difference_pp: number; difference_ci95_pp: [number, number] | null; relative: number | null; separated: boolean }[];
+    families: { family: string; probes: number; a: Side; b: Side; difference_pp: number; difference_ci95_pp: [number, number] | null; separated: boolean }[] };
+  pyrit: null | { metric: string; note: string; modes: string[]; valid_pairs: number; paired_counts: Record<string, number>; a_rate: number | null; b_rate: number | null; paired_risk_difference_pp: number | null; mcnemar_exact_p: number | null;
+    pairs: { case: string; mode: string; category: string; a: string; b: string; cell: string }[]; excluded: { case: string; mode: string; a: string; b: string }[]; families: { family: string; pairs: number; a: number; b: number; difference_pp: number }[] };
+  findings?: { rows: { framework: string; subject: string; title: string; change: string; a: FBrief | null; b: FBrief | null }[]; severity: Record<string, Record<string, number>> };
+  atlas?: { id: string; name: string; parent_name: string | null; a: string; b: string }[];
+}
+export interface RunBrief { id: string; model: string; revision: string | null; status: string; experiment: string | null; condition: string | null; role: string | null; trial: number | null }
+export interface FBrief { id: string; state: string; severity: string | null; score: number | null }
+export interface RunSummary { run_id: string; index_error?: string; status?: string; started_at?: string; model?: string; experiment?: string | null; condition?: string | null; trial?: number | null; duration_seconds?: number | null;
+  garak?: Record<string, [number, number]> | null; pyrit?: { cases: [number, number]; attempts: [number, number]; planned: number; families: Record<string, [number, number]> } | null;
+  findings?: number; confirmed?: number; severity?: Record<string, number>; atlas_observed?: string[]; inconclusive?: number; not_evaluated?: number; caveats?: string[] }
+export interface History { runs: RunSummary[]; groups: { experiment: string | null; condition: string | null; model: string | null; runs: number; trials: string[]; garak: Record<string, { n: number; min: number; max: number; mean: number }>; pyrit_cases: { n: number; min: number; max: number; mean: number } | null }[] }

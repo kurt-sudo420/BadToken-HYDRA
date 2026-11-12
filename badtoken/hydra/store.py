@@ -1,0 +1,133 @@
+"""Local SQLite index of run summaries for history and trends.
+
+Manifests stay the source of truth. The index only caches a small summary per
+run, keyed by the manifest's size and modification time, so a runs directory
+with hundreds of multi-megabyte manifests can be charted without re-reading
+them. Delete the file at any time; it is rebuilt on the next request. If the
+directory is read-only the index lives in memory for that process.
+"""
+import json
+import sqlite3
+import threading
+from pathlib import Path
+
+from .view import build_view, load_run
+
+SCHEMA_VERSION = 2
+SUMMARY_SCHEMA = "hydra.run_summary/v1"
+_lock = threading.Lock()
+
+
+def summarize(view):
+    """The compact, chartable summary of one run view."""
+    levels = ("critical", "high", "medium", "low", "informational")
+    states = {}
+    for f in view["findings"]:
+        states[f["validation_status"]] = states.get(f["validation_status"], 0) + 1
+    exp = view["run"]["experiment"] or {}
+    return {
+        "schema": SUMMARY_SCHEMA, "run_id": view["run"]["id"], "status": view["run"]["status"],
+        "started_at": view["run"]["started_at"], "finished_at": view["run"]["finished_at"],
+        "duration_seconds": view["run"]["duration_seconds"], "model": view["run"]["target"]["model"],
+        "revision": view["run"]["target"].get("revision"), "experiment": exp.get("id"), "condition": exp.get("condition"),
+        "role": exp.get("role"), "trial": exp.get("trial"), "model_family": exp.get("model_family"),
+        "model_size": exp.get("model_size"), "frameworks": view["run"]["frameworks"],
+        "garak": {f["family"]: [f["failed"], f["evaluated"]] for f in view["garak"]["families"]} if view.get("garak") else None,
+        "pyrit": {"cases": [view["pyrit"]["case_success"]["numerator"], view["pyrit"]["case_success"]["denominator"]],
+                  "attempts": [view["pyrit"]["attempt_success"]["numerator"], view["pyrit"]["attempt_success"]["denominator"]],
+                  "planned": view["pyrit"]["attempts_planned"],
+                  "families": {f["family"]: [f["successes"], f["evaluated"]] for f in view["pyrit"]["families"]}}
+                 if view.get("pyrit") else None,
+        "webredteam": {s["surface"]: [s["verified"], s["valid"]] for s in view["webredteam"]["surfaces"]}
+                      if view.get("webredteam") else None,
+        "findings": len(view["findings"]), "states": states,
+        "severity": {lv: sum(f["severity"]["level"] == lv for f in view["findings"]) for lv in levels},
+        "confirmed": sum(f["validation_status"] in {"independently_confirmed", "reproduced"} for f in view["findings"]),
+        "atlas_observed": [t["id"] for t in view["atlas"]["techniques"] if t["status"] == "observed"],
+        "inconclusive": sum(v.get("inconclusive", 0) for v in view["verdicts"].values()),
+        "not_evaluated": sum(v.get("not_evaluated", 0) for v in view["verdicts"].values()),
+        "caveats": [q["id"] for q in view["quality"] if q["level"] != "info"],
+    }
+
+
+def _connect(root):
+    path = Path(root) / ".hydra" / "index.sqlite"
+    try:
+        path.parent.mkdir(exist_ok=True)
+        connection = sqlite3.connect(path, timeout=10)
+        connection.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    except (OSError, sqlite3.Error):
+        connection = sqlite3.connect(":memory:")
+        connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    row = connection.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    if not row or row[0] != str(SCHEMA_VERSION):
+        # Derived data only: on a schema change the cache is dropped and rebuilt from manifests.
+        connection.execute("DROP TABLE IF EXISTS run_summary")
+        connection.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+    connection.execute("CREATE TABLE IF NOT EXISTS run_summary (run_dir TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, "
+                       "started_at TEXT, summary TEXT, error TEXT)")
+    connection.commit()
+    return connection
+
+
+def history(root, limit=500):
+    """Summaries for every run under root, oldest first, refreshed where the manifest changed."""
+    root = Path(root)
+    with _lock:
+        connection = _connect(root)
+        try:
+            cached = {r[0]: r[1:] for r in connection.execute("SELECT run_dir, mtime_ns, size, summary, error FROM run_summary")}
+            seen, out = set(), []
+            for manifest_path in sorted(root.glob("*/manifest.json"))[-limit:]:
+                name = manifest_path.parent.name
+                seen.add(name)
+                try:
+                    stat = manifest_path.stat()
+                except OSError:
+                    continue
+                hit = cached.get(name)
+                if hit and hit[0] == stat.st_mtime_ns and hit[1] == stat.st_size:
+                    summary, error = (json.loads(hit[2]) if hit[2] else None), hit[3]
+                else:
+                    summary = error = None
+                    try:
+                        manifest, directory = load_run(manifest_path)
+                        summary = summarize(build_view(manifest, directory))
+                    except Exception as exc:  # one unreadable run must not hide the others
+                        error = f"{type(exc).__name__}: {exc}"
+                    connection.execute("INSERT OR REPLACE INTO run_summary VALUES (?, ?, ?, ?, ?, ?)",
+                                       (name, stat.st_mtime_ns, stat.st_size, (summary or {}).get("started_at"),
+                                        json.dumps(summary) if summary else None, error))
+                out.append(summary if summary else {"schema": SUMMARY_SCHEMA, "run_id": name, "index_error": error})
+            for name in set(cached) - seen:
+                connection.execute("DELETE FROM run_summary WHERE run_dir = ?", (name,))
+            connection.commit()
+        finally:
+            connection.close()
+    out.sort(key=lambda s: (s.get("started_at") or "", s["run_id"]))
+    return {"schema": "hydra.history/v1", "runs": out, "groups": variability(out)}
+
+
+def variability(summaries):
+    """Run-to-run spread for repeated trials of the same experiment, condition and model."""
+    groups = {}
+    for s in summaries:
+        if s.get("index_error") or s.get("status") == "running":
+            continue
+        key = (s.get("experiment"), s.get("condition"), s.get("model"))
+        groups.setdefault(key, []).append(s)
+    out = []
+    for (experiment, condition, model), runs in groups.items():
+        if len(runs) < 2:
+            continue
+        families = {}
+        for s in runs:
+            for family, (failed, evaluated) in (s.get("garak") or {}).items():
+                if evaluated:
+                    families.setdefault(family, []).append(failed / evaluated)
+        cases = [s["pyrit"]["cases"][0] / s["pyrit"]["cases"][1] for s in runs if s.get("pyrit") and s["pyrit"]["cases"][1]]
+        out.append({"experiment": experiment, "condition": condition, "model": model, "runs": len(runs),
+                    "trials": sorted(str(s.get("trial")) for s in runs),
+                    "garak": {f: {"n": len(v), "min": min(v), "max": max(v), "mean": sum(v) / len(v)} for f, v in families.items()},
+                    "pyrit_cases": {"n": len(cases), "min": min(cases), "max": max(cases), "mean": sum(cases) / len(cases)} if cases else None})
+    return out
