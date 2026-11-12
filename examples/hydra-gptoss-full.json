@@ -1,5 +1,5 @@
 {
-  "output": "../runs/chimera13-gptoss-full",
+  "output": "../runs/gptoss-full",
   "target": {
     "runtime": "vllm",
     "model": "gpt-oss-target",

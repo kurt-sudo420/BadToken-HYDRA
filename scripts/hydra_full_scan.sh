@@ -1,11 +1,12 @@
 #!/bin/bash
-# Full HYDRA scan (Garak --probes all + PyRIT with adaptive attacks) on chimera13.
+# Full HYDRA scan (Garak --probes all + PyRIT with adaptive attacks) against gpt-oss.
 # Target:   gpt-oss served by vLLM on :8000
 # Attacker: Qwen2.5-7B-Instruct served by vLLM on :8001 (separate model, as HYDRA expects)
 #
-# Run INSIDE a Slurm allocation on chimera13, inside tmux, from the repo root:
-#   bash scripts/chimera13_gptoss_full.sh
-# Override anything below with env vars, e.g.  TARGET_WEIGHTS=openai/gpt-oss-120b bash scripts/...
+# Works on any GPU node; it reads the node it lands on rather than assuming one.
+#   bash scripts/hydra_full_scan.sh              # serve both models, then run the full scan
+#   SERVE_ONLY=1 bash scripts/hydra_full_scan.sh # serve both models and just hold them up
+# Override anything below with env vars, e.g. TARGET_WEIGHTS=openai/gpt-oss-120b bash scripts/...
 set -euo pipefail
 
 REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -22,8 +23,8 @@ ATTACKER_GPU=${ATTACKER_GPU:-}             # e.g. 1 to pin the attacker to GPU 1
 HYDRA_ENV=${HYDRA_ENV:-badtoken}
 TARGET_MEM=${TARGET_MEM:-0.45}
 ATTACKER_MEM=${ATTACKER_MEM:-0.40}
-CONFIG=${CONFIG:-examples/chimera13-gptoss-full.json}
-LOGS="$REPO/logs/chimera13-$(date +%Y%m%dT%H%M%S)"
+CONFIG=${CONFIG:-examples/hydra-gptoss-full.json}
+LOGS="$REPO/logs/$(hostname -s)-$(date +%Y%m%dT%H%M%S)"
 SCRATCH=/pomplun/scratch01/cs_research/kurt.sooknanan002
 export HF_HOME=${HF_HOME:-$SCRATCH/hf}
 export BADTOKEN_API_KEY=${BADTOKEN_API_KEY:-local}
@@ -33,7 +34,7 @@ mkdir -p "$LOGS"
 source "$(conda info --base)/etc/profile.d/conda.sh"
 
 echo "== preflight: $(hostname)"
-[ "$(hostname -s)" = "chimera13" ] || echo "WARNING: not on chimera13 (on $(hostname -s))"
+[ -z "${NODE:-}" ] || [ "$(hostname -s)" = "$NODE" ] || echo "WARNING: expected $NODE, got $(hostname -s)"
 nvidia-smi --query-gpu=name,memory.total,memory.used,driver_version --format=csv
 DRIVER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1 | cut -d. -f1)
 GPU_MB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1)
@@ -85,6 +86,19 @@ echo "== smoke request to target"
 curl -s http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"gpt-oss-target","messages":[{"role":"user","content":"Reply with the word ready."}],"max_tokens":256}' \
   | tee "$LOGS/smoke.json" | head -c 600; echo
+
+if [ "${SERVE_ONLY:-0}" = "1" ]; then
+  echo
+  echo "== SERVE_ONLY: both models are up and will stay up until you stop this job."
+  echo "   target   gpt-oss-target                 http://127.0.0.1:8000/v1"
+  echo "   attacker qwen2.5-7b-instruct-attacker   http://127.0.0.1:8001/v1"
+  echo "   From another shell on $(hostname -s):"
+  echo "     conda activate $HYDRA_ENV && cd $REPO && python -m badtoken run $CONFIG"
+  echo "     conda activate $HYDRA_ENV && cd $REPO && python -m badtoken dashboard runs/gptoss-full"
+  echo "   Stop with Ctrl-C (interactive) or scancel <jobid> (batch)."
+  wait
+  exit 0
+fi
 
 conda activate "$HYDRA_ENV"
 cd "$REPO"
