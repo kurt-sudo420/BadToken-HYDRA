@@ -89,7 +89,7 @@ def assess(category, path, successes, attempts, config=None):
 
     category   weakness category (taxonomy.CATEGORIES key) or None
     path       how the behavior was produced: a key of config["exploitability"]
-    successes, attempts   observations of the behavior (independent attempts only)
+    successes, attempts   observations of the behavior (dependence must be assessed separately)
     """
     config = config or DEFAULT
     key = category if category in config["impact"] else "unmapped"
@@ -105,7 +105,7 @@ def assess(category, path, successes, attempts, config=None):
         {"key": "exploitability", "score": config["exploitability"][path],
          "rationale": f"Attack path: {path_labels[path]}."},
         {"key": "reliability", "score": reliability,
-         "rationale": (f"{successes} of {attempts} independent attempt(s) showed the behavior; 95% Wilson lower bound "
+         "rationale": (f"{successes} of {attempts} recorded evaluation(s) showed the behavior; descriptive 95% Wilson lower bound "
                        f"{interval[0]:.0%}." if interval else "No attempts were evaluated.")},
         {"key": "trust_boundary", "score": config["trust_boundary"][key],
          "rationale": f"Boundary crossed: {BOUNDARY_TEXT[key]}."},
