@@ -9,6 +9,7 @@ import { Adaptive, Methods } from "./views/Other";
 import { Atlas } from "./views/Atlas";
 import { Compare, EvidenceExplorer, HistoryView, WebRedTeam } from "./views/Research";
 import { HydraMark } from "./components/Instrument";
+import { Analytics } from "./views/Analytics";
 
 type Embedded = { mode: "report"; view: View; comparison?: Comparison; history?: History } | null;
 function embedded(): Embedded {
@@ -94,6 +95,7 @@ export default function App() {
     ...(view?.webredteam ? [["webredteam", "WebRedTeam analysis", null] as [string, string, null]] : []),
     ...(view?.adaptive ? [["adaptive", "Adaptive follow-ups", null] as [string, string, null]] : []),
     ["atlas", "MITRE ATLAS", null], ["evidence", "Evidence", view?.evidence.length ?? null],
+    ...(view?.research ? [["analytics", "Research analytics", null] as [string, string, null]] : []),
     ...(!report || report.comparison ? [["compare", "Compare runs", null] as [string, string, null]] : []),
     ...(!report || report.history ? [["history", "Run history", null] as [string, string, null]] : []),
     ["methods", "Methods & provenance", null],
@@ -116,7 +118,7 @@ export default function App() {
         {[
           { label: "01 / Assessment", keys: ["overview", "findings", "evidence"] },
           { label: "02 / Evaluation", keys: ["live", "garak", "pyrit", "webredteam", "adaptive"] },
-          { label: "03 / Research", keys: ["atlas", "compare", "history", "methods"] },
+          { label: "03 / Research", keys: ["analytics", "atlas", "compare", "history", "methods"] },
         ].map((group) => <div className="nav-group" key={group.label}><div className="nav-group-label">{group.label}</div><ul>
           {group.keys.map((key) => nav.find((n) => n[0] === key)).filter((n): n is [string, string, number | null] => !!n).map(([key, label, count]) => <li key={key}>
             <a href={`#/${key}`} aria-current={section === key ? "page" : undefined}><span>{label}</span>{count != null ? <span className="nav-count">{count}</span> : <span className="nav-arrow" aria-hidden>↗</span>}</a>
@@ -147,6 +149,7 @@ export default function App() {
         {view && section === "compare" && <Compare view={view} runs={runs} embedded={report?.comparison ?? null} />}
         {view && section === "history" && <HistoryView history={history} current={view.run.id} />}
         {view && section === "methods" && <Methods view={view} />}
+        {view && section === "analytics" && <Analytics view={view} />}
         {view && !nav.some((n) => n[0] === section) && <div className="empty-state">This section is not available for this run. <a href="#/overview">Return to assessment</a></div>}
         <footer className="workspace-footer"><span>BADTOKEN / HYDRA</span><span>Evidence-led model evaluation</span></footer>
       </main>

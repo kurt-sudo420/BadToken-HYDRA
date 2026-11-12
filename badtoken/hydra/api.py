@@ -44,17 +44,18 @@ def sse(event):
 async def event_stream(directory, after=0, poll=POLL_SECONDS, heartbeat=HEARTBEAT_SECONDS, is_disconnected=None):
     """Yield SSE frames: everything after `after`, then new events until the run finishes."""
     path = Path(directory) / events.FILENAME
+    reader = events.EventTail(path)
     idle = 0.0
     finished = False
     while True:
-        batch = await asyncio.to_thread(events.read, path, after)
+        batch = await asyncio.to_thread(reader.poll, after)
         for event in batch:
             after = event["seq"]
             finished = finished or event.get("type") == "run_finished"
             yield sse(event)
         if batch:
             idle = 0.0
-        if finished or (not path.is_file() and _manifest_done(directory)):
+        if finished or (not batch and _manifest_done(directory)):
             yield "event: end\ndata: {}\n\n"
             return
         if is_disconnected is not None and await is_disconnected():

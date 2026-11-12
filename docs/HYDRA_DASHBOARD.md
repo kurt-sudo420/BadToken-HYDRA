@@ -329,3 +329,13 @@ python -m pytest -q                           # whole suite
 - Not exercised against a live Garak or PyRIT process in this change: the hooks
   were verified with the real pipeline and replayed stage results.
 - The adaptive follow-up prompt templates are unchanged.
+
+## Research analytics and investigation evidence (2.1)
+
+Research → Research analytics exposes framework-specific datasets with exact counts, units, eligibility rules and descriptive intervals. Select a measurement and export SVG or PNG for the current page (20 rows), or CSV/JSON for all rows. SVG carries complete machine-readable metadata; PNG uses twice the SVG dimensions. Labels and methodology are included; no external fonts, scripts or network resources are required.
+
+Open a Garak finding to inspect its discovery → prioritization → objective → control → attack attempts → assessment chain. Expand each attempt for its target transcript and exact-marker observations. Synthetic objective outcomes and original-observation correlation states are shown separately. Missing objectives, controls or evidence are explicit.
+
+Live PyRIT counts use normalized server outcomes and deduplicate replayed events. Adaptive-stage plans cannot replace the standard PyRIT workload. Older events without a known clean control remain inconclusive.
+
+Validation commands: `npm --prefix frontend run test:research`, `npm --prefix frontend run build`, `python scripts/preview_redesign.py`, `python scripts/preview_research.py`, then `node scripts/validate_research.cjs` with `HYDRA_PLAYWRIGHT_PATH` pointing to an existing Playwright installation. The browser checks use synthetic fixtures; the preview script separately checks the repository’s three saved Garak summaries. See [measurement contracts and limitations](HYDRA_2_1_ENGINEERING.md).

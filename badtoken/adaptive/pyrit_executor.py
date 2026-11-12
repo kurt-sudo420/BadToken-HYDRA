@@ -80,6 +80,7 @@ def execute(objectives, target, attacker, settings, directory, generation=None):
     multi = any(o["strategy"] == "multi_turn" for o in runnable)
     options = {"adaptive": multi, "images": False, "max_turns": execution["max_turns"],
                "case_timeout": execution["case_timeout"], "timeout": execution["timeout"],
+               "request_budget": execution["request_budget"],
                "max_tokens": execution["max_tokens"], "max_requests_per_minute": execution["max_requests_per_minute"]}
     # The run's configured sampling settings; absent (tests, offline use) means the adapter defaults.
     for role in ("target", "attacker"):
@@ -88,5 +89,6 @@ def execute(objectives, target, attacker, settings, directory, generation=None):
     summary = asyncio.run(evaluate(target, attacker if multi else target, options,
                                    [to_case(o) for o in runnable], directory))
     result.update(records=summary["records"], errors=summary["errors"], budget_exhausted=summary["budget_exhausted"],
-                  adapter_note=summary["note"], options=options, generation=summary.get("generation"))
+                  adapter_note=summary["note"], options=options, generation=summary.get("generation"),
+                  request_accounting=summary.get("request_accounting"))
     return result

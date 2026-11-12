@@ -1,4 +1,5 @@
 """Validated JSON configuration; paths are relative to the configuration file."""
+import math
 import copy
 import json
 import os
@@ -38,6 +39,8 @@ def number(section, key, name, minimum=None, integer=False, optional=False):
         return
     if isinstance(value, bool) or not isinstance(value, int if integer else (int, float)):
         raise ValueError(f"{name}.{key} must be {'an integer' if integer else 'a number'}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{name}.{key} must be finite")
     if minimum is not None and value < minimum:
         raise ValueError(f"{name}.{key} must be at least {minimum}")
 
@@ -215,6 +218,7 @@ def validate_config(raw, base=None):
     number(p, "timeout", "pyrit", minimum=1)
     number(p, "max_tokens", "pyrit", minimum=1, integer=True)
     number(p, "max_requests_per_minute", "pyrit", minimum=1, integer=True, optional=True)
+    number(p, "request_budget", "pyrit", minimum=1, integer=True, optional=True)
     w = c.setdefault("webredteam", {})
     # Off by default: WebRedTeam is installed separately and needs a local browser.
     w.setdefault("enabled", False)

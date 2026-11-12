@@ -1,3 +1,5 @@
+> Historical assessment below. For the 2026-11-12 audit, corrected outcome/correlation semantics and current limitations, see [HYDRA 2.1 engineering notes](HYDRA_2_1_ENGINEERING.md).
+
 # Research readiness assessment (2026-11-11)
 
 Scope: the whole repository at `34ff232` plus the changes in this branch.

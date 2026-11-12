@@ -109,6 +109,9 @@ def scan(target, options, directory):
     if not report.is_file():
         raise StageError(f"Garak produced no report; last output:\n{tail(log)}")
     summary = summarize_garak(report)
+    summary.update(model_revision=target.get("revision"), model_configuration={
+        "model": target.get("model"), "revision": target.get("revision"), "runtime": target.get("runtime"),
+        "generation": {key: options.get(key) for key in ("temperature", "top_p", "seed", "max_tokens", "generations")}})
     hitlog = directory / "scan.hitlog.jsonl"
     if hitlog.is_file():
         try:
@@ -128,5 +131,11 @@ def partial_summary(directory):
     if not report.is_file():
         return None
     summary = summarize_garak(report)
+    hitlog = Path(directory) / "scan.hitlog.jsonl"
+    if hitlog.is_file():
+        try:
+            attach_hitlog(summary, hitlog, 1000)
+        except (OSError, ValueError) as exc:
+            summary.setdefault("parse_errors", []).append({"hitlog": str(hitlog), "error": str(exc)})
     write_json(Path(directory) / "summary.json", summary)
     return summary

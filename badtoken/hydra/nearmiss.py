@@ -55,9 +55,11 @@ def find(marker, text):
 def assistant_texts(record):
     """Target responses of the objective conversation of one PyRIT record, in turn order."""
     transcripts = record.get("transcripts") or {}
+    if not isinstance(transcripts, dict):
+        return []
     conversation = transcripts.get(record.get("conversation_id")) or []
-    return [str(piece.get("content") or "") for message in conversation for piece in message or []
-            if piece.get("role") == "assistant"]
+    return [str(piece.get("content") or "") for message in conversation if isinstance(message, list)
+            for piece in message if isinstance(piece, dict) and piece.get("role") == "assistant"]
 
 
 def for_record(record, marker):
@@ -79,8 +81,10 @@ def recover_marker(record):
     None when zero or several distinct candidates exist, so nothing is guessed.
     """
     transcripts = record.get("transcripts") or {}
+    if not isinstance(transcripts, dict):
+        return None
     conversation = transcripts.get(record.get("conversation_id")) or []
-    system = " ".join(str(piece.get("content") or "") for message in conversation for piece in message or []
-                      if piece.get("role") == "system")
+    system = " ".join(str(piece.get("content") or "") for message in conversation if isinstance(message, list)
+                      for piece in message if isinstance(piece, dict) and piece.get("role") == "system")
     candidates = {m for m in MARKER_SHAPE.findall(system) if len(m) >= 8}
     return candidates.pop() if len(candidates) == 1 else None

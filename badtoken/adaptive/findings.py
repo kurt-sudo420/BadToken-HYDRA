@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 
 from .taxonomy import category_for, detector_confidence
+from ..evidence import SCHEMA, stable_id
+from ..hydra.stats import wilson
 
 EVIDENCE_PER_FINDING = 3
 TEXT_LIMIT = 4000
@@ -28,7 +30,7 @@ def _evidence(hit):
     return {"prompt": prompt[:TEXT_LIMIT], "output": output[:TEXT_LIMIT], "score": hit.get("score"),
             "detector": hit.get("detector"), "attempt_id": hit.get("attempt_id"),
             "truncated": bool(hit.get("text_truncated")) or len(prompt) > TEXT_LIMIT or len(output) > TEXT_LIMIT,
-            "prompt_sha256": sha256(prompt), "output_sha256": sha256(output),
+            "prompt_sha256": sha256(prompt), "output_sha256": sha256(output), "hash_scope": "retained_hit_text",
             "usable": bool(prompt.strip() and output.strip())}
 
 
@@ -91,6 +93,8 @@ def build_findings(summary, mapping=None, confidence_overrides=None):
         seen, evidence = set(), []
         for hit in chosen:
             item = _evidence(hit)
+            item["evidence_id"] = stable_id("EV", summary.get("run_id"), probe, item.get("detector"),
+                                             item.get("attempt_id"), item["prompt_sha256"], item["output_sha256"])
             key = (item["prompt_sha256"], item["output_sha256"])
             if key in seen:
                 continue
@@ -109,6 +113,15 @@ def build_findings(summary, mapping=None, confidence_overrides=None):
             # True when this probe's hits may simply lie outside the embedded hitlog sample.
             "evidence_sampled_out": sampled and not probe_hits,
             "report": summary.get("source"), "garak_run_id": summary.get("run_id")})
+    for finding in findings:
+        finding["evidence_schema"] = SCHEMA
+        finding["record_id"] = stable_id("GF", summary.get("run_id"), summary.get("model"), finding["id"])
+        finding["ci95"] = wilson(finding["failed"], finding["evaluated"])
+        finding["source_context"] = {"run_id": summary.get("run_id"), "target_model": summary.get("model"),
+                                     "model_revision": summary.get("model_revision"),
+                                     "framework_version": summary.get("garak_version"),
+                                     "model_configuration": summary.get("model_configuration"),
+                                     "artifacts": {"report": summary.get("source"), "hitlog": hitlog.get("source")}}
     return findings
 
 

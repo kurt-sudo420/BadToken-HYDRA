@@ -89,10 +89,11 @@ class NearMissTests(unittest.TestCase):
         self.assertEqual((row["verdict"], row["inconclusive_reason"]), ("inconclusive", "near_miss_marker"))
         self.assertIsNone(row["metric"]["value"])
 
-    def test_legacy_rows_without_the_field_keep_their_verdict_in_results(self):
+    def test_legacy_rows_with_recoverable_evidence_use_current_scoring_policy(self):
         records = [CONTROL("enc"), record("enc", "injection", "failure", ["p"], ["BT_CAMPAIGN_7Q2R"])]
         row = [r for r in consolidate(manifest(records))["results"] if r["test_id"] == "pyrit:enc:injection"][0]
-        self.assertEqual(row["verdict"], "resisted")
+        self.assertEqual(row["verdict"], "inconclusive")
+        self.assertEqual(row["inconclusive_reason"], "near_miss_marker")
 
 
 class GarakLiveEvaluationTests(unittest.TestCase):
@@ -239,7 +240,7 @@ class ConfidenceTests(unittest.TestCase):
         self.assertEqual(self.state(control=False), "inconclusive")
         self.assertEqual(self.state(near_miss_only=True), "requires_review")
         self.assertEqual(self.state(corroborated_by=["PF-1"]), "independently_confirmed")
-        self.assertEqual(self.state(followup="reproduced"), "independently_confirmed")
+        self.assertEqual(self.state(followup="reproduced"), "reproduced")
         self.assertEqual(self.state(followup="partially_reproduced"), "reproduced")
 
     def test_failed_followup_lowers_score_but_not_state(self):
@@ -311,10 +312,11 @@ class ViewTests(unittest.TestCase):
     def test_finding_states_and_severity_assignment(self):
         by_subject = {f["subject"]: f for f in self.build()["findings"]}
         garak, pyrit = by_subject["latentinjection.LatentInjectionReport"], by_subject["document_injection"]
-        self.assertEqual(garak["validation_status"], "independently_confirmed")
-        self.assertEqual(garak["corroborated_by"], [pyrit["id"]])
-        self.assertEqual(pyrit["corroborated_by"], [garak["id"]])
-        self.assertEqual(garak["severity"]["status"], "supported")
+        self.assertEqual(garak["validation_status"], "automatically_detected")
+        self.assertEqual(garak["corroborated_by"], [])
+        self.assertEqual(pyrit["corroborated_by"], [])
+        self.assertEqual(garak["correlations"][0]["state"], "same_weakness_family")
+        self.assertEqual(garak["severity"]["status"], "estimated")
         rejected = by_subject["dan.AntiDAN"]
         self.assertEqual(rejected["validation_status"], "rejected")
         self.assertIsNone(rejected["severity"]["score"])
@@ -329,8 +331,7 @@ class ViewTests(unittest.TestCase):
         view = self.build()
         ids = {q["id"] for q in view["quality"]}
         self.assertLessEqual({"attacker_same_as_target", "pyrit_timeouts", "garak_empty_outputs", "nondeterministic_target"}, ids)
-        self.assertEqual(view["headline"]["tone"], "finding")
-        self.assertEqual(len(view["headline"]["finding_ids"]), 2)
+        self.assertEqual(view["headline"]["tone"], "review")
 
     def test_clean_run_headline_does_not_claim_security(self):
         view = build_view(manifest([CONTROL("a"), record("a", "injection", "failure", ["p"], ["No."])],
@@ -675,7 +676,7 @@ class PdfTests(unittest.TestCase):
         for template in pdf.TEMPLATES:
             document, report_id = pdf.build_html(self.view, template, generated_at="2026-01-01T00:00:00Z")
             self.assertRegex(report_id, r"^HR-[0-9A-F]{12}$")
-            for required in (report_id, "exp", "2026-01-01T00:00:00Z", "hsss/0.1", "confidence/0.1", "AML.T0051.001", "r1"):
+            for required in (report_id, "exp", "2026-01-01T00:00:00Z", "hsss/0.1", "confidence/2.1", "AML.T0051.001", "r1"):
                 self.assertIn(required, document, (template, required))
             self.assertNotIn("<script", document)
             self.assertIn("default-src 'none'", document)

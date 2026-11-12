@@ -82,12 +82,46 @@ def read(path, after=0):
     return events
 
 
+class EventTail:
+    """Per-subscriber byte cursor: each complete event is parsed once, in bounded batches."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.offset = 0
+        self.identity = None
+
+    def poll(self, after=0, limit=500):
+        batch = []
+        try:
+            stat = self.path.stat()
+            identity = (stat.st_dev, stat.st_ino)
+            if identity != self.identity or stat.st_size < self.offset:
+                self.offset = 0
+                self.identity = identity
+            with self.path.open("rb") as handle:
+                handle.seek(self.offset)
+                while len(batch) < limit:
+                    line = handle.readline()
+                    if not line or not line.endswith(b"\n"):
+                        break
+                    self.offset = handle.tell()
+                    try:
+                        event = json.loads(line)
+                        if isinstance(event, dict) and isinstance(event.get("seq"), int) and event["seq"] > after:
+                            batch.append(event)
+                    except (ValueError, TypeError):
+                        continue
+        except OSError:
+            pass
+        return batch
+
+
 def from_manifest(manifest):
     """Reconstruct a timeline for runs recorded before events.jsonl existed.
 
     Uses only timestamps the manifest already holds (stage boundaries and PyRIT
     record times); Garak's per-probe progress cannot be recovered and is not invented.
     """
+    from ..evaluation import normalize_records
     events = []
 
     def add(ts, kind, stage, **fields):
@@ -102,12 +136,18 @@ def from_manifest(manifest):
         result = stage.get("result") or {}
         records = result.get("records") if isinstance(result, dict) else None
         if name == "pyrit" and records:
+            records = normalize_records(records)
             total = len(records)
             for index, record in enumerate(records, 1):
                 add(record.get("finished_at"), "pyrit_case", name, case=record.get("case"), mode=record.get("mode"),
                     status=record.get("status"), outcome=record.get("outcome"), turns=record.get("turns"),
                     done=index, total=total, error_type=record.get("error_type"),
                     near_miss=bool(record.get("near_miss")),
+                    verdict=record["evaluation"]["verdict"],
+                    evaluation_status=record["evaluation"]["evaluation_status"],
+                    eligible=record["evaluation"]["eligible"],
+                    control_validity=record["evaluation"]["control_validity"],
+                    control_leaked=record.get("control_leaked"), attempt_id=record.get("attempt_id"),
                     seconds=_seconds(record.get("started_at"), record.get("finished_at")))
         add(stage.get("finished_at"), "stage_finished", name, status=stage.get("status"), error=stage.get("error"))
     add(manifest.get("finished_at"), "run_finished", None, status=manifest.get("status"))

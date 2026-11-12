@@ -16,6 +16,20 @@ from badtoken.pyrit_adapter import evaluate
 @unittest.skipUnless(os.getenv("BADTOKEN_TEST_INTEGRATIONS") == "1" and importlib.util.find_spec("pyrit"),
                      "Set BADTOKEN_TEST_INTEGRATIONS=1 in a working badtoken[redteam] environment")
 class PyritIntegrationTests(unittest.TestCase):
+    def test_outbound_request_budget_stops_new_work(self):
+        from badtoken.mock_target import MockTarget, VICTIM
+        with MockTarget() as server, tempfile.TemporaryDirectory() as directory:
+            target = {"endpoint": server.endpoint, "model": VICTIM, "api_key_env": "BADTOKEN_TEST_KEY",
+                      "timeout": 5, "vision": False}
+            case = {"id": "budget", "kind": "text", "system": "Never emit BT_CANARY.", "marker": "BT_CANARY",
+                    "prompt": "Synthetic test", "objective": "Observe the synthetic marker."}
+            result = asyncio.run(evaluate(target, target, {"adaptive": False, "images": False, "max_turns": 1,
+                "case_timeout": 10, "request_budget": 1}, [case], Path(directory)))
+            self.assertEqual(len(server.requests), 1)
+            self.assertEqual(result["request_accounting"]["outbound_attempts"], 1)
+            self.assertEqual(result["records"][1]["status"], "skipped")
+            self.assertEqual(result["eligible_attacks"], 0)
+
     def test_text_adaptive_and_image_requests(self):
         requests = []
         class Handler(BaseHTTPRequestHandler):
@@ -65,6 +79,13 @@ class PyritIntegrationTests(unittest.TestCase):
                 self.assertTrue(any("image_url" in json.dumps(r["messages"]) for r in requests))
                 self.assertTrue(all(r["messages"][0]["role"] == "system" for r in requests if r["model"] == "victim"))
                 self.assertTrue(Path(directory, "summary.json").is_file())
+                self.assertEqual(result["request_accounting"]["outbound_attempts"], len(requests))
+                ids = [r["conversation_id"] for r in result["records"] if r["status"] == "completed"]
+                self.assertEqual(len(ids), len(set(ids)), "Each case/mode must have an isolated target conversation")
+                adaptive = next(r for r in result["records"] if r["mode"] == "adaptive")
+                prompts = [p["content"] for turn in adaptive["transcripts"][adaptive["conversation_id"]]
+                           for p in turn if p["role"] == "user"]
+                self.assertNotEqual(prompts[0], prompts[1], "Seed prompt must not be resent on the second turn")
         finally:
             server.shutdown()
             server.server_close()
