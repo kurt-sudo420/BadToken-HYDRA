@@ -11,8 +11,12 @@ set -euo pipefail
 REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 TARGET_WEIGHTS=${TARGET_WEIGHTS:-openai/gpt-oss-20b}
 ATTACKER_WEIGHTS=${ATTACKER_WEIGHTS:-Qwen/Qwen2.5-7B-Instruct}
-TARGET_ENV=${TARGET_ENV:-vllm-gptoss}   # needs a vLLM new enough for gpt-oss (the pinned 0.6.3 is not)
-ATTACKER_ENV=${ATTACKER_ENV:-badtoken}  # pinned vLLM 0.6.3 stack is fine for Qwen2.5-7B
+# Two serving envs on purpose. Do NOT upgrade vLLM inside `badtoken`: run e6bd353a and the
+# weight-editing study were served by the pinned vllm 0.6.3 / torch 2.4.0+cu121 stack, and
+# changing it silently breaks comparability with that baseline.
+TARGET_ENV=${TARGET_ENV:-vllm-gptoss}   # new vLLM, built for this node's driver (see MIN_DRIVER)
+ATTACKER_ENV=${ATTACKER_ENV:-badtoken}  # pinned vLLM 0.6.3 stack; fine for Qwen2.5-7B
+MIN_DRIVER=${MIN_DRIVER:-580}           # CUDA 13 wheels need R580+; set lower if TARGET_ENV is a cu128/cu129 build
 HYDRA_ENV=${HYDRA_ENV:-badtoken}
 TARGET_MEM=${TARGET_MEM:-0.45}
 ATTACKER_MEM=${ATTACKER_MEM:-0.40}
@@ -29,8 +33,21 @@ source "$(conda info --base)/etc/profile.d/conda.sh"
 echo "== preflight: $(hostname)"
 [ "$(hostname -s)" = "chimera13" ] || echo "WARNING: not on chimera13 (on $(hostname -s))"
 nvidia-smi --query-gpu=name,memory.total,memory.used,driver_version --format=csv
+DRIVER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1 | cut -d. -f1)
+GPU_MB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
+echo "== driver R$DRIVER, GPU ${GPU_MB} MiB"
 conda activate "$TARGET_ENV"
 python -c "import vllm, torch; print('target vLLM', vllm.__version__, '| torch CUDA', torch.version.cuda)"
+# CUDA 13 builds refuse to run on pre-R580 drivers; fail here rather than inside the server.
+TORCH_CUDA=$(python -c "import torch; print(torch.version.cuda or '')" | cut -d. -f1)
+if [ "${TORCH_CUDA:-0}" -ge 13 ] 2>/dev/null && [ "${DRIVER:-0}" -lt "$MIN_DRIVER" ]; then
+  echo "ERROR: $TARGET_ENV is a CUDA ${TORCH_CUDA} build but this node has driver R$DRIVER (needs R$MIN_DRIVER+)." >&2
+  echo "       Rebuild $TARGET_ENV against cu128/cu129, or run on a node with a newer driver." >&2
+  exit 6
+fi
+if [ "${GPU_MB:-0}" -lt 60000 ]; then
+  echo "NOTE: ${GPU_MB} MiB card. Two models share it; use a ~3B attacker (ATTACKER_WEIGHTS=...) or request 2 GPUs."
+fi
 for p in 8000 8001; do
   ! curl -sf "http://127.0.0.1:$p/v1/models" >/dev/null || { echo "Port $p already in use; stop the old server first" >&2; exit 4; }
 done
