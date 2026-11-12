@@ -88,7 +88,7 @@ pre { font-size: 7.8pt; line-height: 1.55; background: #f0f5fa; color: #183451;
 .finding { border-top: .5pt solid #dce7ef; padding-top: 8pt; margin-top: 6pt; }
 footer { border-top: 1pt solid #aac7d9; color: #56728c; margin-top: 25pt; }
 
-footer { margin-top: 18pt; padding-top: 5pt; border-top: 0.5pt solid #c9cdd4; font-size: 8pt; color: #6b7280; }
+footer { margin-top: 25pt; padding-top: 7pt; border-top: 1pt solid #aac7d9; font-size: 8pt; color: #56728c; }
 """
 
 
