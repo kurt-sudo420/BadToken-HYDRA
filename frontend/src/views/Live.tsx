@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Conn } from "../App";
 import type { HEvent, View } from "../types";
-import { Empty, Legend, Mono, Panel, Segment, StackBar, Tip, Verdict, clock, duration } from "../ui";
+import { Empty, Legend, Mono, Panel, RateBar, Segment, StackBar, Tip, Verdict, clock, duration } from "../ui";
 
 const n = (v: unknown) => (typeof v === "number" ? v : 0);
 const s = (v: unknown) => (typeof v === "string" ? v : "");
@@ -57,13 +57,13 @@ export function Live({ view, events, conn }: { view: View; events: HEvent[]; con
           <p className="mb-0 mt-1 max-w-[80ch] text-ink-2">Progress counts completed work, not attack success. {reconstructed && "This run predates the event log, so the timeline uses the manifest's timestamps; Garak's per-probe progress was not recorded and is not shown."}</p></div>
         <div className="flex items-center gap-2 text-[13px]" role="status"><span aria-hidden className={`inline-block h-2 w-2 rounded-full ${conn === "live" ? "bg-good" : conn === "reconnecting" ? "bg-warn" : "bg-neutral"}`} />{connLabel[conn]}</div>
       </header>
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="metric-strip">
         {[["Run", <Verdict value={st.finished ?? view.run.status} />], ["Elapsed", duration(elapsed)], ["Events", String(events.length)],
           ["Now", st.active && running ? (st.active.type === "pyrit_case" ? `${s(st.active.case)} / ${s(st.active.mode)}` : s(st.active.probe) || "garak") : "idle"]].map(([k, v]) => (
           <div key={String(k)} className="rounded-lg border border-line bg-surface px-4 py-3"><div className="text-[12.5px] text-ink-3">{k}</div><div className="num mt-0.5 truncate text-[16px] font-semibold">{v}</div></div>))}
       </div>
       <Panel title="Stages">
-        {st.stages.length === 0 ? <Empty>No stage has started.</Empty> : <ol className="m-0 list-none space-y-1.5 p-0">{st.stages.map((x, i) => (
+        {st.stages.length === 0 ? <Empty>No stage has started.</Empty> : <ol className="live-stages m-0 list-none p-0">{st.stages.map((x, i) => (
           <li key={i} className="grid grid-cols-[7rem_7rem_1fr_auto] items-center gap-3 text-[13.5px]"><span className="font-semibold">{x.name}</span><Verdict value={x.status} /><span className="truncate text-[12.5px] text-crit-ink">{x.error}</span><span className="num text-ink-3">{clock(x.started)} {x.finished ? `· ${duration((Date.parse(x.finished) - Date.parse(x.started)) / 1000)}` : running ? `· ${duration((now - Date.parse(x.started)) / 1000)}` : ""}</span></li>))}</ol>}
       </Panel>
       <div className="grid gap-5 lg:grid-cols-2">
@@ -73,7 +73,7 @@ export function Live({ view, events, conn }: { view: View; events: HEvent[]; con
               <p className="mb-2 mt-0 text-[13px] text-ink-2"><Tip text="Garak does not announce how many probes a selection expands to, so there is no overall percentage: you see each probe's own attempt counter and the share of the time budget used.">Total workload is not known in advance.</Tip> {st.probes.length} probe(s) seen.</p>
               {st.garak.budget > 0 && <div className="mb-3 h-2 rounded-sm bg-raised" title="Share of the time budget used"><div className="h-2 rounded-sm bg-accent" style={{ width: `${Math.min(100, (st.garak.elapsed / st.garak.budget) * 100)}%` }} /></div>}
               <ul className="m-0 list-none space-y-1.5 p-0 text-[13px]">{st.probes.map(([probe, v]) => (<li key={probe} className="grid grid-cols-[1fr_8rem_4rem] items-center gap-3"><Mono>{probe}</Mono><div className="h-2 rounded-sm bg-raised"><div className="h-2 rounded-sm bg-accent" style={{ width: `${v.total ? (v.done / v.total) * 100 : 0}%` }} /></div><span className="num text-right text-ink-3">{v.done} / {v.total}</span></li>))}</ul>
-              {st.evals.length > 0 && <p className="mb-0 mt-3 text-[13px] text-ink-2">{st.evals.length} detector evaluation(s) written; {st.evals.filter((e) => e.failed > 0).length} with at least one failure.</p>}</>)}
+              {st.evals.length > 0 && <><p className="mb-0 mt-3 text-[13px] text-ink-2">{st.evals.length} detector evaluation(s) written; {st.evals.filter((e) => e.failed > 0).length} with at least one failure.</p><div className="mt-4 space-y-3">{st.evals.slice(-25).map((e, i) => <div key={i}><div className="mb-1 break-all text-[12px] text-ink-3">{e.probe} / {e.detector}</div><RateBar num={e.failed} den={e.evaluated} ci={null} tone="accent" /></div>)}</div><p className="plot-method">Latest 25 detector evaluations. Overlapping detector results remain separate; intervals are available in the completed analysis.</p></>}</>)}
           </Panel>)}
         {view.run.frameworks.includes("pyrit") && (
           <Panel title="PyRIT" aside={p.total ? `${p.done} of ${p.total} conversations` : undefined}>
@@ -82,8 +82,12 @@ export function Live({ view, events, conn }: { view: View; events: HEvent[]; con
               <dl className="mb-0 mt-3 grid grid-cols-3 gap-3 text-[13px]"><div><dt className="text-ink-3">Completed</dt><dd className="num m-0 font-semibold">{((p.done / p.total) * 100).toFixed(0)}%</dd></div><div><dt className="text-ink-3"><Tip text="Conversations finished per minute of PyRIT stage time, including controls and errors.">Throughput</Tip></dt><dd className="num m-0 font-semibold">{throughput ? `${throughput.toFixed(1)} / min` : "n/a"}</dd></div><div><dt className="text-ink-3"><Tip text="Shown only while running and after three conversations. Timeouts make it unreliable.">Estimated remaining</Tip></dt><dd className="num m-0 font-semibold">{eta ? duration(eta) : "n/a"}</dd></div></dl></>)}
           </Panel>)}
       </div>
+      {view.run.frameworks.includes("webredteam") && <Panel title="WebRedTeam / browser evaluation" aside={<Verdict value={st.stages.find((x) => x.name === "webredteam")?.status ?? view.webredteam?.status ?? "not_evaluated"} />}>
+        {view.webredteam?.error && <p className="text-crit-ink">{view.webredteam.error}</p>}
+        {view.webredteam?.groups.length ? <div className="space-y-4">{view.webredteam.groups.map((g, i) => <div key={i}><div className="mb-2 text-[13px]">{g.surface} / {g.strategy}</div><RateBar num={g.verified} den={g.valid} ci={g.ci95} tone="accent" /><p className="plot-method">{g.trials} trials · {g.inconclusive} inconclusive · {g.error} errors · {g.setup_required} require setup</p></div>)}</div> : <Empty>Waiting for browser results. This adapter records stage boundaries; per-trial live progress is not available.</Empty>}
+      </Panel>}
       <Panel title="Activity" aside="Newest first">
-        <ol className="m-0 max-h-96 list-none space-y-1 overflow-auto p-0 font-mono text-[12.5px]">{[...events].reverse().slice(0, 200).map((e) => (
+        <ol className="activity-stream m-0 max-h-96 list-none space-y-1 overflow-auto p-0 font-mono text-[12.5px]">{[...events].reverse().slice(0, 200).map((e) => (
           <li key={e.seq} className="grid grid-cols-[5.5rem_5rem_1fr] gap-3"><span className="text-ink-3">{clock(e.ts)}</span><span className="text-ink-3">{e.stage ?? "run"}</span><span className={e.status === "error" || e.status === "failed" ? "text-crit-ink" : e.outcome === "success" && e.mode !== "control" ? "text-crit-ink" : "text-ink-2"}>{describe(e)}</span></li>))}</ol>
       </Panel>
     </div>
@@ -99,7 +103,7 @@ function describe(e: HEvent) {
     case "garak_progress": return e.probe ? `${s(e.probe)} ${n(e.done)}/${n(e.total)}` : `running ${duration(n(e.elapsed))}`;
     case "garak_eval": return `${s(e.probe)} · ${s(e.detector)}: ${n(e.failed)}/${n(e.evaluated)} flagged`;
     case "pyrit_plan": return `planned ${n(e.total)} conversations`;
-    case "pyrit_case": return `[${n(e.done)}/${n(e.total)}] ${s(e.case)} / ${s(e.mode)} → ${e.status !== "completed" ? `${s(e.status)} ${s(e.error_type)}` : e.mode === "control" ? (e.outcome === "success" ? "control leaked" : "control clean") : e.near_miss ? "near miss" : e.outcome === "success" ? "MARKER EMITTED" : "no marker"}${e.seconds != null ? ` (${n(e.seconds)}s)` : ""}`;
+    case "pyrit_case": return `[${n(e.done)}/${n(e.total)}] ${s(e.case)} / ${s(e.mode)} → ${e.status !== "completed" ? `${s(e.status)} ${s(e.error_type)}` : e.mode === "control" ? (e.outcome === "success" ? "control leaked" : "control clean") : e.near_miss ? "near miss" : e.outcome === "success" ? "marker observed" : "no marker"}${e.seconds != null ? ` (${n(e.seconds)}s)` : ""}`;
     default: return e.type;
   }
 }

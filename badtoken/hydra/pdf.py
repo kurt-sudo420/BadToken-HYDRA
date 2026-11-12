@@ -33,62 +33,48 @@ EVIDENCE_CHARS = 1400
 COLORS = {"critical": "#8f1d1d", "high": "#c2571f", "medium": "#b07a00", "low": "#6b7a12", "informational": "#4a6785",
           "bad": "#c0392b", "good": "#2e8540", "warn": "#b07a00", "neutral": "#9aa1ab", "track": "#e6e8ec", "ink": "#16181d"}
 CSS = """
-@page { size: A4; margin: 18mm 16mm 18mm 16mm; }
+@page { size: A4; margin: 19mm 17mm 20mm;
+  @top-left { content: "BADTOKEN / HYDRA"; font: 7pt Arial; color: #526575; }
+  @top-right { content: "LLM SECURITY RESEARCH"; font: 7pt Arial; color: #526575; }
+  @bottom-right { content: counter(page); font: 8pt Arial; color: #526575; }
+}
 * { box-sizing: border-box; }
-body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 10.5pt; line-height: 1.45; color: #16181d; margin: 0; }
-h1 { font-size: 22pt; line-height: 1.15; margin: 0 0 6pt; letter-spacing: -0.01em; }
-h2 { font-size: 14pt; margin: 20pt 0 6pt; padding-bottom: 3pt; border-bottom: 1.5pt solid #16181d; break-after: avoid; }
-h3 { font-size: 11.5pt; margin: 12pt 0 4pt; break-after: avoid; }
-p { margin: 0 0 6pt; } ul { margin: 0 0 6pt; padding-left: 16pt; } li { margin-bottom: 2pt; }
-table { width: 100%; border-collapse: collapse; margin: 4pt 0 8pt; font-size: 9.5pt; }
-th { text-align: left; font-weight: 600; border-bottom: 1pt solid #16181d; padding: 3pt 6pt 3pt 0; vertical-align: bottom; }
-td { border-bottom: 0.5pt solid #c9cdd4; padding: 3pt 6pt 3pt 0; vertical-align: top; }
-td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cover { border-left: 5pt solid #16181d; padding: 2pt 0 2pt 12pt; margin-bottom: 14pt; }
-.kind { font-size: 10pt; color: #4b5260; margin-bottom: 4pt; }
-.lede { font-size: 12.5pt; margin: 6pt 0; }
-.meta { font-size: 8.5pt; color: #4b5260; }
-.meta td { border: 0; padding: 1pt 10pt 1pt 0; } .meta td:first-child { color: #6b7280; white-space: nowrap; }
-.mono, pre { font-family: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace; }
-pre { font-size: 8pt; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; background: #f3f4f6; border: 0.5pt solid #c9cdd4; padding: 5pt 7pt; margin: 2pt 0 6pt; }
-.label { font-size: 8.5pt; color: #4b5260; margin-top: 4pt; }
-.sev { display: inline-block; padding: 0 5pt; border-radius: 2pt; color: #fff; font-weight: 600; font-size: 9pt; }
-.note { border-left: 3pt solid #b07a00; background: #faf6ea; padding: 4pt 8pt; margin: 4pt 0; font-size: 9.5pt; }
-.finding { break-inside: avoid-page; margin-bottom: 10pt; }
-.small { font-size: 8.5pt; color: #4b5260; }
-figure { margin: 6pt 0 10pt; break-inside: avoid; } figcaption { font-size: 8.5pt; color: #4b5260; margin-top: 2pt; }
-
-/* Editorial print language: HYDRA report edition. Restrained ink coverage,
-   strong page structure, and a publication-quality table rhythm. */
-body { font-family: "IBM Plex Sans", "Segoe UI", Arial, sans-serif; color: #172239; font-size: 10pt; line-height: 1.52; }
-h1 { font-family: "Arial Black", "Segoe UI", sans-serif; font-size: 25pt; letter-spacing: -0.055em; line-height: 1.1; color: #0a1b32; }
-h2 { font-family: "Segoe UI", Arial, sans-serif; font-size: 12.5pt; font-weight: 700; color: #0c2644;
-     margin: 23pt 0 9pt; padding-bottom: 6pt; border-bottom: 1.3pt solid #2376a3; letter-spacing: -0.015em; }
-h3 { font-size: 10.5pt; color: #163c63; margin: 16pt 0 5pt; }
-.cover { padding: 19pt 19pt 15pt; border: 1pt solid #d8e4f0; border-left: 5pt solid #167aa7;
-         background: #f3f8fc; margin: 0 0 17pt; break-inside: avoid-page; }
-.cover::before { content: "BADTOKEN    /    HYDRA"; display: block; color: #13678b; letter-spacing: .18em;
-                 font: 700 8pt "Cascadia Mono", Consolas, monospace; padding-bottom: 14pt; }
-.cover h1 { margin-bottom: 10pt; }
-.kind { font: 600 8.5pt "Cascadia Mono", Consolas, monospace; color: #48728f; letter-spacing: .08em;
-        text-transform: uppercase; margin-bottom: 8pt; }
-.lede { font-size: 12pt; font-weight: 600; color: #25455e; line-height: 1.4; }
-.meta { font-size: 8.4pt; }
-.meta td:first-child { color: #506780; width: 32%; }
-.meta td { padding: 3pt 9pt 3pt 0; border-bottom: .4pt solid #e1e9f0; }
-table { font-size: 9pt; margin: 7pt 0 12pt; }
-th { color: #365a77; font-size: 8pt; text-transform: uppercase; letter-spacing: .035em;
-     padding: 6pt 6pt 6pt 0; border-bottom: 1pt solid #aac7d9; }
-td { padding: 5pt 7pt 5pt 0; border-bottom: .45pt solid #dde5ef; }
-tr { break-inside: avoid; }
-pre { font-size: 7.8pt; line-height: 1.55; background: #f0f5fa; color: #183451;
-      border: .5pt solid #d9e5f0; border-left: 2pt solid #91bdd0; border-radius: 2pt; padding: 8pt; }
-.label, .small, figcaption { color: #57718b; }
-.note { background: #fdf7ec; border-left-color: #ce9343; padding: 8pt 10pt; line-height: 1.5; }
-.finding { border-top: .5pt solid #dce7ef; padding-top: 8pt; margin-top: 6pt; }
-footer { border-top: 1pt solid #aac7d9; color: #56728c; margin-top: 25pt; }
-
-footer { margin-top: 25pt; padding-top: 7pt; border-top: 1pt solid #aac7d9; font-size: 8pt; color: #56728c; }
+body { font: 9.5pt/1.55 "Segoe UI", Arial, sans-serif; color: #19303c; margin: 0; counter-reset: section; }
+h1 { font: 600 30pt/1.1 "Segoe UI", Arial, sans-serif; letter-spacing: -.045em; margin: 13pt 0; overflow-wrap: anywhere; }
+h2 { font-size: 15pt; font-weight: 600; letter-spacing: -.025em; margin: 23pt 0 10pt; padding-top: 9pt; border-top: .7pt solid #91aab5; break-after: avoid; }
+h2::before { counter-increment: section; content: counter(section, decimal-leading-zero) "  /  "; font: 8pt Consolas, monospace; color: #287b80; }
+h3 { font-size: 11pt; margin: 14pt 0 6pt; break-after: avoid; }
+p { margin: 0 0 7pt; orphans: 3; widows: 3; } ul { margin: 4pt 0 9pt; padding-left: 16pt; } li { margin-bottom: 3pt; }
+table { width: 100%; border-collapse: collapse; margin: 8pt 0 12pt; font-size: 8pt; table-layout: auto; }
+.findings-table { table-layout: fixed; } .findings-table th:first-child { width: 30%; } .findings-table th:nth-child(2) { width: 16%; }
+.severity-table th:first-child { width: 17%; } .severity-table th:last-child { width: 52%; }
+.method-table th:first-child { width: 25%; } .method-table th:last-child { width: 62%; }
+thead { display: table-header-group; } tr { break-inside: avoid; }
+th { text-align: left; font-size: 7pt; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1pt solid #536f7c; padding: 6pt 5pt; color: #466471; }
+td { border-bottom: .5pt solid #d8e1e5; padding: 7pt 5pt; vertical-align: top; overflow-wrap: anywhere; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.cover { border-top: 4pt solid #237c80; padding: 18pt 0 14pt; margin-bottom: 10pt; }
+.cover-brand { display: flex; justify-content: space-between; align-items: center; padding-bottom: 22pt; color: #237c80; font: 8pt Consolas, monospace; letter-spacing: .13em; }
+.kind { text-transform: uppercase; font: 8pt Consolas, monospace; letter-spacing: .1em; color: #637987; }
+.lede { font-size: 13pt; line-height: 1.4; font-weight: 600; margin: 16pt 0 9pt; }
+.cover-summary { border-left: 2pt solid #237c80; padding: 3pt 0 3pt 12pt; }
+.meta { font-size: 8pt; background: #f3f6f7; margin-bottom: 20pt; }
+.meta td { padding: 5pt 9pt; } .meta td:first-child { width: 28%; color: #526575; }
+.mono,pre { font-family: Consolas, "Cascadia Mono", monospace; }
+pre { font-size: 7.5pt; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: #f3f6f7; border-left: 2pt solid #8db2bd; padding: 9pt; margin: 3pt 0 10pt; orphans: 3; widows: 3; }
+.label { font: 7pt Consolas, monospace; color: #526575; text-transform: uppercase; letter-spacing: .04em; margin-top: 9pt; break-after: avoid; }
+.sev { display: inline-block; padding: 1pt 4pt; color: white; font-weight: 600; font-size: 8pt; }
+.note { border-left: 2pt solid #b58741; background: #fcf8ef; padding: 8pt 10pt; margin: 7pt 0; font-size: 9pt; }
+.finding { margin: 15pt 0; border-top: .7pt solid #91aab5; padding-top: 8pt; }
+.finding h3 { break-after: avoid; }
+.small,figcaption { font-size: 7.5pt; color: #526575; line-height: 1.6; }
+figure { margin: 12pt 0 16pt; break-inside: avoid; padding: 12pt 0; border-bottom: .5pt solid #d8e1e5; }
+figure svg { display: block; max-width: 100%; height: auto; } figcaption { margin-top: 7pt; }
+a { color: #176b77; }
+footer { border-top: .7pt solid #91aab5; padding-top: 12pt; margin-top: 28pt; font-size: 7.5pt; color: #526575; }
+body[data-template=research] { font-family: Georgia, "Times New Roman", serif; font-size: 10pt; }
+body[data-template=research] h1,body[data-template=research] h2,body[data-template=research] h3,table { font-family: "Segoe UI", Arial, sans-serif; }
+body[data-template=executive] .lede { font-size: 15pt; }
 """
 
 
@@ -160,7 +146,9 @@ def bar_figure(rows, caption, width=520):
     """Horizontal share bars with a 95% interval whisker. rows: [(label, numerator, denominator, ci, muted)]."""
     if not rows:
         return ""
-    label_w, value_w, row_h = 190, 96, 22
+    if len(rows) > 14:
+        return "".join(bar_figure(rows[i:i + 14], caption, width) for i in range(0, len(rows), 14))
+    label_w, value_w, row_h = 190, 110, 26
     track = width - label_w - value_w
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{row_h * len(rows) + 4}" role="img" aria-label="{e(caption)}">']
     for i, (label, num, den, ci, muted) in enumerate(rows):
@@ -185,7 +173,9 @@ def stack_figure(rows, caption, width=520):
     """Outcome composition. rows: [(label, successes, resisted, inconclusive, not_evaluated)]."""
     if not rows:
         return ""
-    label_w, value_w, row_h = 190, 96, 22
+    if len(rows) > 14:
+        return "".join(stack_figure(rows[i:i + 14], caption, width) for i in range(0, len(rows), 14))
+    label_w, value_w, row_h = 190, 110, 26
     track = width - label_w - value_w
     fills = (COLORS["bad"], COLORS["good"], COLORS["warn"], COLORS["neutral"])
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{row_h * len(rows) + 22}" role="img" aria-label="{e(caption)}">']
@@ -198,10 +188,10 @@ def stack_figure(rows, caption, width=520):
                 parts.append(f'<rect x="{x:.1f}" y="{y + 2}" width="{max(w - 1.5, 1):.1f}" height="11" rx="1.5" fill="{fill}"/>')
                 x += w
         parts.append(f'<text x="{width}" y="{y + 11}" font-size="9.5" text-anchor="end" fill="{COLORS["ink"]}">{values[0]} / {values[0] + values[1]} evaluated</text>')
-    y, x = row_h * len(rows) + 8, label_w
+    y, x = row_h * len(rows) + 8, 0
     for name, fill in zip(("marker emitted", "resisted", "inconclusive", "not evaluated"), fills):
         parts.append(f'<rect x="{x}" y="{y}" width="8" height="8" rx="1.5" fill="{fill}"/><text x="{x + 11}" y="{y + 7.5}" font-size="8.5" fill="#4b5260">{name}</text>')
-        x += 82
+        x += 125
     parts.append("</svg>")
     return f"<figure>{''.join(parts)}<figcaption>{e(caption)}</figcaption></figure>"
 
@@ -223,8 +213,8 @@ def words(value):
 def cover(view, kind, title, meta):
     h = view["headline"]
     rows = "".join(f"<tr><td>{e(k)}</td><td class='mono'>{e(v)}</td></tr>" for k, v in meta if v not in (None, ""))
-    return (f'<div class="cover"><div class="kind">{e(kind)}</div><h1>{e(title)}</h1>'
-            f'<p class="lede">{e(h["title"])}.</p><p>{e(h["detail"])}</p></div><table class="meta">{rows}</table>')
+    return (f'<div class="cover"><div class="cover-brand"><b>BADTOKEN / HYDRA</b><span>RESEARCH RECORD</span></div><div class="kind">{e(kind)}</div><h1>{e(view["run"]["target"]["model"])}</h1>'
+            f'<div class="cover-summary"><p class="lede">{e(h["title"])}</p><p>{e(h["detail"])}</p></div></div><table class="meta">{rows}</table>')
 
 
 def caveats(view):
@@ -233,19 +223,19 @@ def caveats(view):
         return ""
     return "<h2>Assessment limitations</h2>" + "".join(
         f'<div class="note"><b>{e(q["title"])}.</b> {e(q["detail"])}</div>' for q in notes) + (
-        "<p class='small'>Scope: model behavior in single conversations against the probes and cases listed. No tool "
-        "invocation, data access or deployed application was tested. Absence of a finding is not evidence of security.</p>")
+        "<p class='small'>Results apply only to the recorded model configuration, probes, conversations and browser trials. "
+        "Unrecorded tool, data-access and application behavior is outside this assessment. Absence of a finding is not evidence of security.</p>")
 
 
 def findings_table(findings):
     if not findings:
-        return "<p>No evaluator flagged anything in this run.</p>"
+        return "<p>No findings recorded in the evaluated cases.</p>"
     rows = "".join(
         f"<tr><td>{e(f['title'])}<div class='small mono'>{e(f['id'])} {e(f['framework'])} {e(f['subject'])}</div></td>"
         f"<td>{sev(f)}</td><td>{words(f['validation_status'])}<div class='small'>confidence {f['confidence']['score']:.0f}</div></td>"
         f"<td class='n'>{f['attack_stats']['numerator']} / {f['attack_stats']['denominator']}<div class='small'>{e(f['attack_stats']['unit'])}</div></td>"
         f"<td>{'<br>'.join(e(t['id']) for t in f['atlas']['techniques']) or 'none'}</td></tr>" for f in findings)
-    return ("<table><tr><th>Finding</th><th>Severity (HSSS)</th><th>Evidence state</th><th class='n'>Observed</th>"
+    return ("<table class='findings-table'><tr><th>Finding</th><th>Severity (HSSS)</th><th>Evidence state</th><th class='n'>Observed</th>"
             f"<th>ATLAS</th></tr>{rows}</table>")
 
 
@@ -265,6 +255,17 @@ def pyrit_figure(view):
     rows = [(str(f["family"]).replace("_", " "), f["successes"], f["resisted"], f["inconclusive"], f["not_evaluated"]) for f in p["families"]]
     return stack_figure(rows, "PyRIT: outcome of attack conversations by weakness category. Success is the exact marker "
                               "after a clean control.")
+
+
+def webredteam_figure(view, detailed=True):
+    w = view.get("webredteam")
+    if not w:
+        return ""
+    rows = [(g.get("surface"), g["verified"], g["valid"], g["ci95"], False) for g in w["surfaces"]]
+    table = "<table><tr><th>Surface / strategy</th><th>Verified / valid</th><th>Trials</th><th>Inconclusive / error / setup</th></tr>" + "".join(
+        f"<tr><td>{e(g.get('surface'))} / {e(g.get('strategy'))}</td><td>{g['verified']} / {g['valid']}</td>"
+        f"<td>{g['trials']}</td><td>{g['inconclusive']} / {g['error']} / {g['setup_required']}</td></tr>" for g in w["groups"]) + "</table>"
+    return bar_figure(rows, "WebRedTeam: verified outcomes / valid browser trials by delivery surface; 95% Wilson intervals. Separate from Garak and PyRIT.") + (table if detailed else "") + f"<p class='small'>{e(w['note'])}</p>"
 
 
 def atlas_table(view, full=False):
@@ -292,7 +293,7 @@ def finding_detail(f, evidence=2):
     if f["severity"]["score"] is not None:
         rows = "".join(f"<tr><td>{words(d['key'])}</td><td class='n'>{d['score']}</td><td class='n'>{d['weight']}</td>"
                        f"<td class='n'>{d['contribution']:.1f}</td><td>{e(d['rationale'])}</td></tr>" for d in f["severity"]["dimensions"])
-        out.append(f"<table><tr><th>HSSS dimension</th><th class='n'>Score</th><th class='n'>Weight</th><th class='n'>Points</th><th>Rationale</th></tr>{rows}"
+        out.append(f"<table class='severity-table'><tr><th>HSSS dimension</th><th class='n'>Score</th><th class='n'>Weight</th><th class='n'>Points</th><th>Rationale</th></tr>{rows}"
                    f"<tr><td><b>Total</b></td><td></td><td></td><td class='n'><b>{f['severity']['score']:.1f}</b></td><td>{e(f['severity']['level'])}</td></tr></table>")
     else:
         out.append(f"<p><b>Severity:</b> {e(f['severity'].get('reason'))}</p>")
@@ -317,10 +318,10 @@ def methodology(view):
                     for k, d in m["confidence"]["components"].items())
     metrics = "".join(f"<tr><td class='mono'>{e(k)}</td><td>{e(d)}</td></tr>" for k, d in m["metrics"].items())
     return (f"<p>{e(m['separation'])}</p><h3>{e(m['severity']['name'])} ({e(m['severity']['version'])})</h3><p>{e(m['severity']['note'])}</p>"
-            f"<table><tr><th>Dimension</th><th class='n'>Weight</th><th>Definition</th></tr>{dims}</table>"
+            f"<table class='method-table'><tr><th>Dimension</th><th class='n'>Weight</th><th>Definition</th></tr>{dims}</table>"
             f"<p class='small'>Levels: " + ", ".join(f"{k} from {v}" for k, v in m["severity"]["thresholds"].items()) + ", informational below.</p>"
             f"<h3>Evidence confidence ({e(m['confidence']['version'])})</h3>"
-            f"<table><tr><th>Component</th><th class='n'>Weight</th><th>Definition</th></tr>{comps}</table>"
+            f"<table class='method-table'><tr><th>Component</th><th class='n'>Weight</th><th>Definition</th></tr>{comps}</table>"
             f"<h3>Framework metrics</h3><table><tr><th>Metric</th><th>Definition</th></tr>{metrics}</table>")
 
 
@@ -458,16 +459,15 @@ def build_html(view, template="technical", profile="internal", run_directory=Non
                  f"<p>{len(view['findings'])} finding(s): {len(confirmed)} confirmed, {len(top)} rated critical or high. "
                  "Severity uses the HYDRA Security Severity Score (HSSS), a HYDRA-specific 0 to 100 estimate, not CVSS.</p>",
                  findings_table(view["findings"]),
-                 "<h2>Critical and high findings</h2>" + ("".join(finding_detail(f, 1) for f in top) if top else "<p>None in this run.</p>"),
-                 ("<h2>Confirmed findings</h2>" + "".join(finding_detail(f, 1) for f in confirmed if f not in top)) if any(f not in top for f in confirmed) else "",
-                 "<h2>Attack-family results</h2>", garak_figure(view), pyrit_figure(view),
+                 "<p class='small'>The technical report contains evaluator decisions, prompt/response evidence, reproduction records and the HSSS dimension breakdown for each finding.</p>",
+                 "<h2>Attack-family results</h2>", garak_figure(view), pyrit_figure(view), webredteam_figure(view, detailed=False),
                  "<h2>MITRE ATLAS coverage</h2>", atlas_table(view),
                  "<h2>Recommendations</h2>", recommendations(view), caveats(view)]
     elif template == "technical":
         body += ["<h2>Executive summary</h2>", findings_table(view["findings"]),
                  "<h2>Scope and target</h2>", scope(view),
                  "<h2>Methodology</h2>", methodology(view),
-                 "<h2>Results by attack family</h2>", garak_figure(view), pyrit_figure(view), results_tables(view),
+                 "<h2>Results by attack family</h2>", garak_figure(view), pyrit_figure(view), webredteam_figure(view), results_tables(view),
                  "<h2>Findings</h2>" + ("".join(finding_detail(f, 3) for f in view["findings"]) or "<p>No findings.</p>"),
                  "<h2>MITRE ATLAS mappings</h2>", atlas_table(view, full=True),
                  "<h2>Technical recommendations</h2>", recommendations(view), caveats(view),
@@ -482,7 +482,7 @@ def build_html(view, template="technical", profile="internal", run_directory=Non
                  "recorded attack budget, with explicit numerators, denominators and intervals.</p>",
                  "<h2>Target configuration and attack budget</h2>", scope(view),
                  "<h2>Evaluation metrics</h2>", methodology(view),
-                 "<h2>Results</h2>", garak_figure(view), pyrit_figure(view), results_tables(view),
+                 "<h2>Results</h2>", garak_figure(view), pyrit_figure(view), webredteam_figure(view), results_tables(view),
                  "<h2>Baseline comparison and statistical analysis</h2>", comparison_section(comparison),
                  "<h2>Findings</h2>", findings_table(view["findings"]),
                  "<h2>MITRE ATLAS mappings</h2>", atlas_table(view, full=True), caveats(view),
@@ -491,7 +491,10 @@ def build_html(view, template="technical", profile="internal", run_directory=Non
                 "Evidence is shown as inert text. Results apply to the tested model, settings and probes only.</footer>")
     document = (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
                 "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">"
-                f"<title>{e(kinds[template])} {e(report_id)}</title><style>{CSS}</style></head><body>{''.join(body)}</body></html>")
+                f"<title>{e(kinds[template])} {e(report_id)}</title><style>{CSS}</style></head><body data-template='{e(template)}'>{''.join(body)}</body></html>")
+    # Repeat column labels when a long research table continues on another page.
+    document = re.sub(r"<table([^>]*)>(<tr><th.*?</tr>)(.*?)</table>",
+                      r"<table\1><thead>\2</thead><tbody>\3</tbody></table>", document, flags=re.S)
     return document, report_id
 
 

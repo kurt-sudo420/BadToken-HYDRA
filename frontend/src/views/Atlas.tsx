@@ -16,15 +16,16 @@ export function Atlas({ view }: { view: View }) {
   const a = view.atlas;
   const [mode, setMode] = useState<"coverage" | "severity">("coverage");
   const [all, setAll] = useState(false);
+  const [status, setStatus] = useState("all");
   const [selected, setSelected] = useState<string | null>(a.techniques[0]?.parent ?? a.techniques[0]?.id ?? null);
-  const columns = a.matrix.filter((t) => all || t.exercised > 0);
+  const columns = a.matrix.filter((t) => all || t.exercised > 0).map((t) => ({ ...t, techniques: t.techniques.filter((c) => (all || c.status !== "not_tested") && (status === "all" || c.status === status)) })).filter((t) => t.techniques.length > 0);
   const detail = a.techniques.filter((t) => t.id === selected || t.parent === selected);
   const name = a.matrix.flatMap((t) => t.techniques).find((c) => c.id === selected)?.name;
   return (
     <div className="space-y-5">
       <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">MITRE ATLAS coverage</h1>
         <p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{a.note} IDs and names are copied from ATLAS {a.version}; mappings and their justifications are HYDRA's.</p></header>
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="metric-strip">
         {[["Techniques exercised", `${a.summary.top_level_exercised}`, ` / ${a.summary.top_level_total}`, "Top-level ATLAS techniques that at least one probe or case maps to. Not a security score."],
           ["Observed", `${a.summary.observed}`, "", "Techniques (including sub-techniques) with a confirmed or automatically detected finding."],
           ["Flagged, not confirmed", `${a.summary.flagged}`, "", "Techniques whose only findings are candidates or need review."],
@@ -32,17 +33,19 @@ export function Atlas({ view }: { view: View }) {
           <div key={k} className="rounded-lg border border-line bg-surface p-4"><div className="text-[13px] text-ink-2"><Tip text={tip}>{k}</Tip></div><div className="num mt-1 text-[24px] font-semibold leading-none">{v}<span className="text-[15px] font-normal text-ink-3">{d}</span></div></div>))}
       </div>
       <Panel title="Technique matrix" aside={
-        <span className="flex items-center gap-3">
+        <span className="flex flex-wrap items-center gap-3">
+          <label>Status <select value={status} onChange={(e) => { setStatus(e.target.value); if (e.target.value === "not_tested") setAll(true); }} className="border border-line bg-bg px-2"><option value="all">All states</option>{Object.entries(LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
           <span role="group" aria-label="Matrix view" className="inline-flex overflow-hidden rounded border border-line-strong">{(["coverage", "severity"] as const).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)} className={`border-0 px-2.5 py-0.5 text-[12.5px] ${mode === m ? "bg-raised text-ink" : "bg-transparent text-ink-2"}`}>{cap(m)} view</button>)}</span>
-          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />All {a.matrix.length} tactics</label></span>}>
-        <div className="overflow-x-auto pb-2"><div className="flex gap-2" style={{ minWidth: columns.length * 168 }}>
+          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />Include untested techniques</label></span>}>
+        {columns.length === 0 && <p className="empty-state">No techniques match the selected scope and status.</p>}
+        <div className="overflow-x-auto pb-2" tabIndex={0} role="region" aria-label="ATLAS technique matrix"><div className="grid grid-flow-col auto-cols-[minmax(168px,1fr)] gap-3" style={{ minWidth: columns.length * 180 }}>
           {columns.map((tactic) => (
-            <div key={tactic.id} className="w-40 shrink-0">
-              <div className="mb-1.5 border-b border-line-strong pb-1"><div className="text-[13px] font-semibold leading-tight">{tactic.name}</div><div className="num text-[12px] text-ink-3">{tactic.exercised} of {tactic.techniques.length} exercised</div></div>
-              <div className="space-y-1">{tactic.techniques.filter((c) => all || c.status !== "not_tested" || tactic.exercised > 0).map((c) => (
-                <button key={c.id} onClick={() => setSelected(c.id)} aria-pressed={selected === c.id} title={`${c.id} ${c.name}: ${LABEL[c.status]}`}
-                  className={`block w-full rounded border px-1.5 py-1 text-left text-[12px] leading-tight ${mode === "coverage" ? COVER[c.status] : sevClass(c)} ${selected === c.id ? "ring-2 ring-accent" : ""}`}>
-                  <span aria-hidden className="mr-1 font-bold">{ICON[c.status]}</span>{c.name}</button>))}</div>
+            <div key={tactic.id} className="min-w-0">
+              <div className="mb-1.5 border-b border-line-strong pb-1"><div className="text-[13px] font-semibold leading-tight">{tactic.name}</div><div className="num text-[12px] text-ink-3">{tactic.exercised} exercised · {tactic.techniques.length} shown</div></div>
+              <div className="space-y-1">{tactic.techniques.map((c) => (
+                <button key={c.id} data-status={c.status} data-mode={mode} data-severity={c.max_severity_score == null ? "none" : c.max_severity_score >= 90 ? "critical" : "rated"} onClick={() => setSelected(c.id)} aria-pressed={selected === c.id} title={`${c.id} ${c.name}: ${LABEL[c.status]}`}
+                  className={`matrix-cell block w-full rounded border px-1.5 py-1 text-left text-[12px] leading-tight ${mode === "coverage" ? COVER[c.status] : sevClass(c)} ${selected === c.id ? "ring-2 ring-accent" : ""}`}>
+                  <span className="matrix-cell-code">{c.id}</span><span aria-hidden className="mr-1 font-bold">{ICON[c.status]}</span>{c.name}</button>))}</div>
             </div>))}
         </div></div>
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-ink-2">

@@ -8,6 +8,7 @@ import { Garak, Pyrit } from "./views/Frameworks";
 import { Adaptive, Methods } from "./views/Other";
 import { Atlas } from "./views/Atlas";
 import { Compare, EvidenceExplorer, HistoryView, WebRedTeam } from "./views/Research";
+import { HydraMark } from "./components/Instrument";
 
 type Embedded = { mode: "report"; view: View; comparison?: Comparison; history?: History } | null;
 function embedded(): Embedded {
@@ -30,6 +31,9 @@ export default function App() {
   const [events, setEvents] = useState<HEvent[]>(report?.view.timeline.events ?? []);
   const [conn, setConn] = useState<Conn>(report ? "recorded" : "connecting");
   const [error, setError] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => { setMenuOpen(false); mainRef.current?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, [hash]);
   const lastSeq = useRef(0);
   const [history, setHistory] = useState<History | null>(report?.history ?? null);
   useEffect(() => {
@@ -96,12 +100,12 @@ export default function App() {
   ];
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-[1440px]">
-      <nav aria-label="Sections" className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-line px-3 py-4">
-        <div className="px-2 pb-4">
-          <div className="text-[17px] font-semibold tracking-tight">BadToken HYDRA</div>
-          <div className="text-[12.5px] text-ink-3">Model security / evidence</div>
-        </div>
+    <div className="app-shell">
+      <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); mainRef.current?.focus(); }}>Skip to assessment</a>
+      <nav aria-label="Sections" className={`sidebar ${menuOpen ? "is-open" : ""}`}>
+        <a className="brand" href="#/overview" aria-label="BadToken HYDRA assessment"><HydraMark /><span><span className="brand-parent">BADTOKEN</span><strong>HYDRA<span className="brand-period">.</span></strong></span></a>
+        <button className="mobile-menu" aria-expanded={menuOpen} aria-controls="section-links" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? "Close" : "Explore"} <span aria-hidden>≡</span></button>
+        <div className="nav-content" id="section-links">
         {!report && runs.length > 0 && (
           <label className="mb-3 block px-2 text-[12.5px] text-ink-3">Run
             <select value={runId ?? ""} onChange={(e) => setRunId(e.target.value)} className="mt-1 w-full rounded border border-line-strong bg-raised px-1.5 py-1 font-mono text-[12px] text-ink">
@@ -109,24 +113,28 @@ export default function App() {
             </select>
           </label>
         )}
-        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-          {nav.map(([key, label, count]) => (
-            <li key={key}><a href={`#/${key}`} aria-current={section === key ? "page" : undefined}
-              className={`flex items-center justify-between rounded-md px-2 py-1.5 text-[14px] no-underline ${section === key ? "bg-raised font-semibold text-ink" : "text-ink-2 hover:bg-raised/60"}`}>
-              {label}{count != null && <span className="num text-[12.5px] text-ink-3">{count}</span>}</a></li>
-          ))}
-        </ul>
+        {[
+          { label: "01 / Assessment", keys: ["overview", "findings", "evidence"] },
+          { label: "02 / Evaluation", keys: ["live", "garak", "pyrit", "webredteam", "adaptive"] },
+          { label: "03 / Research", keys: ["atlas", "compare", "history", "methods"] },
+        ].map((group) => <div className="nav-group" key={group.label}><div className="nav-group-label">{group.label}</div><ul>
+          {group.keys.map((key) => nav.find((n) => n[0] === key)).filter((n): n is [string, string, number | null] => !!n).map(([key, label, count]) => <li key={key}>
+            <a href={`#/${key}`} aria-current={section === key ? "page" : undefined}><span>{label}</span>{count != null ? <span className="nav-count">{count}</span> : <span className="nav-arrow" aria-hidden>↗</span>}</a>
+          </li>)}
+        </ul></div>)}
+        </div>
         {view && (
-          <div className="mt-auto space-y-1 border-t border-line px-2 pt-3 text-[12.5px] text-ink-3">
-            <div className="font-mono text-[12px] text-ink-2">{view.run.id}</div>
-            <div>{view.run.target.model}</div>
+          <div className="sidebar-record">
+            <span className="eyebrow">{report ? "Offline research record" : "Connected workspace"}</span>
+            <div className="record-id">{view.run.id}</div>
             <div className="flex items-center gap-2"><Verdict value={view.run.status} /><span>{clock(view.run.started_at)}</span></div>
           </div>
         )}
       </nav>
-      <main className="min-w-0 flex-1 px-7 py-6">
+      <main id="main" ref={mainRef} tabIndex={-1} className="workspace">
+        <div className="workspace-bar"><span>LLM SECURITY RESEARCH <span className="workspace-divider">/</span> {nav.find((n) => n[0] === section)?.[1] ?? "Assessment"}</span><span className="workspace-mode"><i />{report ? "OFFLINE REPORT" : conn.toUpperCase()}</span></div>
         {error && !view && <p className="rounded-md border border-line bg-surface p-4 text-ink-2">{error}</p>}
-        {!view && !error && <p className="text-ink-3">Loading run…</p>}
+        {!view && !error && <div className="empty-state" role="status">Loading assessment…</div>}
         {view && section === "overview" && <Overview view={view} />}
         {view && section === "live" && <Live view={view} events={timeline} conn={conn} />}
         {view && section === "findings" && <Findings view={view} selected={arg} />}
@@ -139,6 +147,8 @@ export default function App() {
         {view && section === "compare" && <Compare view={view} runs={runs} embedded={report?.comparison ?? null} />}
         {view && section === "history" && <HistoryView history={history} current={view.run.id} />}
         {view && section === "methods" && <Methods view={view} />}
+        {view && !nav.some((n) => n[0] === section) && <div className="empty-state">This section is not available for this run. <a href="#/overview">Return to assessment</a></div>}
+        <footer className="workspace-footer"><span>BADTOKEN / HYDRA</span><span>Evidence-led model evaluation</span></footer>
       </main>
     </div>
   );

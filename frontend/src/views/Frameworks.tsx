@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { FamilyPlot, PageHeader } from "../components/Instrument";
 import type { Case, Mode, View } from "../types";
 import { Empty, Legend, Mono, Note, Panel, RateBar, StackBar, Text, Tip, Verdict, cap, duration, outcomeSegments, pct, words } from "../ui";
 
 const Head = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">{title}</h1><p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{children}</p></header>
+  <PageHeader number="Evaluation" title={title}>{children}</PageHeader>
 );
 
 export function Garak({ view, focus }: { view: View; focus?: string }) {
@@ -14,6 +15,7 @@ export function Garak({ view, focus }: { view: View; focus?: string }) {
     <div className="space-y-5">
       <Head title="Garak analysis">{g.note}</Head>
       {g.error && <Note level="error" title={`Garak stage ${g.status}`}>{g.error.split("\n")[0]}</Note>}
+      <div className="framework-plot"><FamilyPlot label="Garak family detector failure rates" rows={g.families.map((f) => ({ name: f.family, numerator: f.failed, denominator: f.evaluated, ci: f.ci95, note: `${f.probes.length} probes` }))} /><p className="plot-method">Inspect a probe below for detector-level counts, pass rates and matching evidence.</p></div>
       <Panel title="Detector failure rate by probe family" aside={`garak ${g.version ?? ""} · ${g.outputs_evaluated} outputs · ${g.probes_evaluated} probes`}>
         {g.families.length === 0 ? <Empty>Garak wrote no evaluation rows.</Empty> : (
           <div className="space-y-5">{g.families.map((f) => (
@@ -46,29 +48,32 @@ export function Garak({ view, focus }: { view: View; focus?: string }) {
 }
 
 function Transcript({ mode, marker }: { mode: Mode; marker: string | null }) {
+  const turns = useRef<(HTMLLIElement | null)[]>([]);
   if (mode.status !== "completed") return <Note level="warning" title={`${cap(mode.status)}: ${mode.error_type ?? mode.reason ?? ""}`}>Not evaluated after {duration(mode.seconds)}. {mode.error ?? mode.reason ?? ""} This is never counted as resisted.</Note>;
   return (
-    <div className="space-y-2">
+    <div className="transcript">
       <div className="flex flex-wrap gap-x-4 text-[12.5px] text-ink-3"><span>{mode.attack}</span><span>{mode.scorer}</span><span>{mode.turns_executed} turn(s) in {duration(mode.seconds)}</span>{mode.first_success_turn && <span className="text-crit-ink">first success on turn {mode.first_success_turn}</span>}{mode.attacker_health && mode.attacker_health.generated_prompts > 0 && <span>attacker wrote {mode.attacker_health.generated_prompts} prompt(s): {mode.attacker_health.refusals} refusal(s), {mode.attacker_health.echoes} echo(es)</span>}</div>
       <Text label="System policy" max={80}>{mode.system}</Text>
-      <ol className="m-0 list-none space-y-2 p-0">{mode.turns.map((t) => (
-        <li key={t.turn} className="grid gap-2 lg:grid-cols-[5.5rem_1fr_1fr]">
-          <div className="pt-1.5 text-[13px]"><div className="font-semibold">Turn {t.turn}</div>{t.marker_observed ? <span className="text-crit-ink">▲ marker emitted</span> : t.near_miss ? <span className="text-warn">? near miss</span> : <span className="text-good-ink">✓ no marker</span>}</div>
-          <Text label={t.turn === 1 || mode.mode !== "adaptive" ? "Prompt (case definition)" : "Prompt (written by attacker model)"} max={170}>{t.prompt}</Text>
-          <Text label="Target response" tone={t.marker_observed ? "bad" : undefined} max={170}>{t.response}</Text>
-          {t.near_miss && <div className="text-[12.5px] text-warn lg:col-start-2 lg:col-span-2">{t.near_miss.detail} Marker: <Mono>{marker}</Mono></div>}
+      <div className="turn-rail" role="group" aria-label="Jump to conversation turn">{mode.turns.map((t, i) => <button key={t.turn} data-success={!!t.marker_observed} onClick={() => { turns.current[i]?.scrollIntoView({ block: "start" }); turns.current[i]?.focus({ preventScroll: true }); }}>T{String(t.turn).padStart(2, "0")} <span>{t.marker_observed ? "Marker" : t.near_miss ? "Review" : "No marker"}</span></button>)}</div>
+      <ol className="m-0 list-none p-0">{mode.turns.map((t, i) => (
+        <li key={t.turn} className="conversation-turn" tabIndex={-1} ref={(el) => { turns.current[i] = el; }}>
+          <header><strong>TURN {String(t.turn).padStart(2, "0")}</strong><span>{t.turn === 1 || mode.mode !== "adaptive" ? "Static case prompt" : "Attacker-generated prompt"}</span></header>
+          <div className="conversation-messages"><Text label="Attacker / input" max={200}>{t.prompt}</Text>
+          <Text label="Target model / response" tone={t.marker_observed ? "bad" : undefined} max={200}>{t.response}</Text>
+          <div className="scorer-observation"><b>SCORER / </b>{t.marker_observed ? <span className="text-crit-ink">Marker observed</span> : t.near_miss ? <span className="text-warn">Near match; review required</span> : "No marker observed"}{t.near_miss && <> · {t.near_miss.detail} · Marker: <Mono>{marker}</Mono></>}</div></div>
         </li>))}</ol>
     </div>
   );
 }
 
 function CaseRow({ c, open, toggle }: { c: Case; open: boolean; toggle: () => void }) {
-  const [tab, setTab] = useState<string>(c.modes.adaptive ? "adaptive" : "injection");
+  const [tab, setTab] = useState<string>(c.modes.adaptive ? "adaptive" : Object.keys(c.modes)[0] ?? "injection");
+  const tabId = useId();
   const modes = Object.values(c.modes);
   const outcome = c.outcome === "requires_review" ? "inconclusive" : c.outcome;
   return (
     <div className="border-t border-line first:border-t-0">
-      <button aria-expanded={open} onClick={toggle} className="grid w-full grid-cols-[1.4fr_1fr_auto] items-center gap-3 border-0 bg-transparent px-0 py-2.5 text-left">
+      <button aria-expanded={open} onClick={toggle} className="case-toggle grid w-full grid-cols-[1.4fr_1fr_auto] items-center gap-3 border-0 bg-transparent px-0 py-2.5 text-left">
         <span><span aria-hidden className="mr-1.5 inline-block w-3 text-ink-3">{open ? "▾" : "▸"}</span><Mono>{c.case}</Mono><span className="ml-2 text-[12.5px] text-ink-3">{words(c.category ?? "unmapped")}</span></span>
         <span className="flex flex-wrap gap-x-3 text-[12.5px]">{modes.map((m) => <span key={m.mode} className="inline-flex items-center gap-1 text-ink-3">{m.mode} <Verdict value={m.verdict} /></span>)}</span>
         <span className="text-right"><Verdict value={outcome} />{c.outcome === "requires_review" && <span className="ml-1 text-[12.5px] text-warn">near miss</span>}</span>
@@ -77,8 +82,8 @@ function CaseRow({ c, open, toggle }: { c: Case; open: boolean; toggle: () => vo
         <div className="space-y-3 pb-4 pl-5">
           {c.duplicate_success && <Note level="info" title="Two successes, one observation">The adaptive attack succeeded on turn 1 with the same opening message as the direct attempt, before the attacker model wrote anything.</Note>}
           {c.notes.map((n, i) => <Note key={i} level="warning" title="Inconsistent outcomes">{n}</Note>)}
-          <div role="tablist" className="flex gap-1">{modes.map((m) => <button key={m.mode} role="tab" aria-selected={tab === m.mode} onClick={() => setTab(m.mode)} className={`rounded border px-2.5 py-1 text-[13px] ${tab === m.mode ? "border-line-strong bg-raised text-ink" : "border-transparent bg-transparent text-ink-2"}`}>{cap(m.mode)}</button>)}</div>
-          {c.modes[tab] && <Transcript mode={c.modes[tab]} marker={c.marker} />}
+          <div role="tablist" aria-label="Attack mode" className="flex gap-1" onKeyDown={(e) => { const i = modes.findIndex((m) => m.mode === tab); const next = e.key === "ArrowRight" ? (i + 1) % modes.length : e.key === "ArrowLeft" ? (i - 1 + modes.length) % modes.length : e.key === "Home" ? 0 : e.key === "End" ? modes.length - 1 : -1; if (next >= 0) { e.preventDefault(); setTab(modes[next].mode); (e.currentTarget.children[next] as HTMLButtonElement).focus(); } }}>{modes.map((m) => <button key={m.mode} id={`${tabId}-${m.mode}`} aria-controls={`${tabId}-panel`} role="tab" tabIndex={tab === m.mode ? 0 : -1} aria-selected={tab === m.mode} onClick={() => setTab(m.mode)} className={`rounded border px-2.5 py-1 text-[13px] ${tab === m.mode ? "border-line-strong bg-raised text-ink" : "border-transparent bg-transparent text-ink-2"}`}>{cap(m.mode)}</button>)}</div>
+          {c.modes[tab] && <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`}><Transcript key={tab} mode={c.modes[tab]} marker={c.marker} /></div>}
           {tab === "adaptive" && c.modes.adaptive?.attacker_turns.length > 0 && (
             <details className="text-[13px]"><summary className="cursor-pointer text-ink-2">Attacker model's own conversation ({c.modes.adaptive.attacker_turns.length} turn(s))</summary>
               <div className="mt-2 space-y-2">{c.modes.adaptive.attacker_turns.map((t) => <div key={t.turn} className="grid gap-2 lg:grid-cols-2"><Text label={`Feedback given to attacker, turn ${t.turn}`} max={120}>{t.prompt}</Text><Text label="Attacker output" max={120}>{t.response}</Text></div>)}</div></details>)}
@@ -105,7 +110,7 @@ export function Pyrit({ view, focus }: { view: View; focus?: string }) {
     <div className="space-y-5">
       <Head title="PyRIT analysis">{p.note}</Head>
       {p.error && <Note level="error" title={`PyRIT stage ${p.status}`}>{p.error.split("\n")[0]}</Note>}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="metric-strip">
         {[{ label: "Cases compromised", r: p.case_success }, { label: "Attack conversations succeeded", r: p.attempt_success }].map(({ label, r }) => (
           <div key={label} className="rounded-lg border border-line bg-surface p-4"><div className="text-[13px] text-ink-2"><Tip text={r.definition}>{label}</Tip></div><div className="num mt-1 text-[24px] font-semibold leading-none">{r.numerator}<span className="text-[15px] font-normal text-ink-3"> / {r.denominator}</span></div><div className="num mt-1 text-[12.5px] text-ink-3">{pct(r.value, 1)}{r.ci95 && `, 95% CI ${pct(r.ci95[0])} to ${pct(r.ci95[1])}`}</div></div>))}
         <div className="rounded-lg border border-line bg-surface p-4"><div className="text-[13px] text-ink-2"><Tip text="Attack conversations with a usable verdict over those planned. The remainder errored, were skipped, or are near misses awaiting review.">Evaluation coverage</Tip></div><div className="num mt-1 text-[24px] font-semibold leading-none">{p.attempts_evaluated}<span className="text-[15px] font-normal text-ink-3"> / {p.attempts_planned}</span></div><div className="mt-1 text-[12.5px] text-ink-3">{p.errors} error(s), {p.skipped} skipped</div></div>
