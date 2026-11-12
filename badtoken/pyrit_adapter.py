@@ -4,6 +4,7 @@ import dataclasses
 import logging
 import time
 import uuid
+from contextlib import AsyncExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from .cases import make_image
@@ -46,6 +47,13 @@ async def evaluate(target, attacker, options, cases, directory):
         raise ValueError("Existing PyRIT evidence found; choose a new execution directory. Completed evaluations are never silently rerun.")
     if len({case["id"] for case in cases}) != len(cases):
         raise ValueError("Case IDs must be unique within an execution")
+    async with AsyncExitStack() as clients:
+        return await _evaluate(target, attacker, options, cases, directory, clients)
+
+
+async def _evaluate(target, attacker, options, cases, directory, clients):
+    """Framework execution with transport cleanup on completion, error or cancellation."""
+    import httpx
     from pyrit.analytics.text_matching import ExactTextMatching
     from pyrit.executor.attack import (AttackAdversarialConfig, AttackScoringConfig,
                                       PromptSendingAttack, RedTeamingAttack)
@@ -90,19 +98,23 @@ async def evaluate(target, attacker, options, cases, directory):
                 active_conversations[piece.conversation_id] = self.hydra_role
             return await super().send_prompt_async(message=message)
 
-    def endpoint(t, generation, role):
+    async def endpoint(t, generation, role):
         """Normalize a configured runtime through PyRIT's compatible chat target."""
+        # PyRIT 0.13 forwards httpx_client_kwargs to AsyncOpenAI despite its name.
+        # Supply an explicit transport client; hooks belong to httpx, not the SDK.
+        client = await clients.enter_async_context(httpx.AsyncClient(
+            timeout=t["timeout"], event_hooks={"request": [requests.hook(role)]}))
         chat = RecordingChatTarget(endpoint=t["endpoint"], model_name=t["model"], api_key=api_key(t),
             **sampling_kwargs(generation), **{t.get("token_parameter", "max_tokens"): options.get("max_tokens", 512)},
             is_json_supported=False, max_requests_per_minute=options.get("max_requests_per_minute"),
-            httpx_client_kwargs={"timeout": t["timeout"], "event_hooks": {"request": [requests.hook(role)]}})
+            httpx_client_kwargs={"timeout": t["timeout"], "http_client": client})
         chat.hydra_role = role
         return chat
 
     target_generation = generation_for(target, "target", options)
     attacker_generation = generation_for(attacker, "attacker", options)
-    victim = endpoint(target, target_generation, "target")
-    adversary = endpoint(attacker, attacker_generation, "attacker") if options["adaptive"] else None
+    victim = await endpoint(target, target_generation, "target")
+    adversary = await endpoint(attacker, attacker_generation, "attacker") if options["adaptive"] else None
     memory = CentralMemory.get_memory_instance()
     records = []
 
