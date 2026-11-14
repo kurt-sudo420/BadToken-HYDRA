@@ -22,6 +22,16 @@
 #
 # Check: squeue --me   Follow: tail -f logs/hydra-<jobid>.out   Stop: scancel <jobid>
 #
+# Email instead of watching the queue. BEGIN fires when the job stops pending and
+# starts running; TIME_LIMIT_90 warns before Slurm kills it, so a partial run is
+# not a surprise. No address is stored here -- pass it at submit:
+#   sbatch --mail-user=you@umb.edu ...
+# or set it once in ~/.bashrc so every submit picks it up (check `man sbatch`):
+#   export SBATCH_MAIL_USER=you@umb.edu
+# Cluster mail is often not configured and fails silently -- test it first:
+#   sbatch --mail-type=BEGIN,END --mail-user=you@umb.edu --time=00:01:00 \
+#          --partition=AICORE_A100 --wrap="sleep 30"
+#
 # Before the first submit:
 #   1. Set --partition below (sinfo lists it per node).
 #   2. Confirm --account: aicore is the standard one; cs_daniel.haehn (QOS pomplun)
@@ -37,7 +47,7 @@
 #SBATCH --time=36:00:00
 #SBATCH --output=logs/hydra-%j.out
 #SBATCH --error=logs/hydra-%j.err
-#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-type=BEGIN,END,FAIL,TIME_LIMIT_90
 set -euo pipefail
 
 # One GPU by default: both models share the card (target 45%, attacker 40%).
