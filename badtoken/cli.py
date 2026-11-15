@@ -286,6 +286,7 @@ def main(argv=None):
     report.add_argument("--recover-hits", action="store_true", help="Recover hits from scored JSONL attempts")
     report.add_argument("--hit-threshold", type=float, help="Explicit threshold when the historical report omitted it; counts are checked against evaluations")
     report.add_argument("--max-hits", type=int, default=1000)
+    report.add_argument("--legacy", action="store_true", help="Use the older HTML report instead of the HYDRA dashboard")
     hits = commands.add_parser("hitlog", help="Create a standalone hitlog evidence dashboard")
     hits.add_argument("input", type=Path)
     hits.add_argument("--output", type=Path, required=True)
@@ -296,6 +297,7 @@ def main(argv=None):
     render = commands.add_parser("render", help="Rebuild an HTML dashboard from a saved manifest or summary")
     render.add_argument("input", type=Path)
     render.add_argument("--output", type=Path, required=True)
+    render.add_argument("--legacy", action="store_true", help="Use the older HTML report instead of the HYDRA dashboard")
     history_cmd = commands.add_parser("history", help="Render an execution-history page for a runs directory")
     history_cmd.add_argument("runs", type=Path)
     history_cmd.add_argument("--output", type=Path, required=True)
@@ -330,6 +332,7 @@ def main(argv=None):
     hydra.add_argument("--atlas-overrides", type=Path, help="JSON of reviewer ATLAS mappings keyed by finding id or subject")
     hydra.add_argument("--compare", type=Path, metavar="BASELINE", help="Embed a comparison against this baseline run")
     hydra.add_argument("--history", action="store_true", help="Embed the history of the run's sibling runs")
+    hydra.add_argument("--open", action="store_true", help="Open the generated dashboard in your browser")
     hcompare = commands.add_parser("hydra-compare", help="Compare two runs with comparability checks (A is the baseline)")
     hcompare.add_argument("baseline", type=Path)
     hcompare.add_argument("other", type=Path)
@@ -444,7 +447,11 @@ def main(argv=None):
                     raise ValueError("Hit recovery requires a JSONL report with scored attempts")
                 summary["hitlog"] = recover_hits(args.input, args.max_hits, args.hit_threshold)
             write_json(args.output, summary)
-            render_report(args.output.with_suffix(".html"), summary)
+            if args.legacy:
+                render_report(args.output.with_suffix(".html"), summary)
+            else:
+                from .hydra.render import write_payload_report
+                write_payload_report(args.output.with_suffix(".html"), summary)
             print(f"Imported {len(summary['rows'])} evaluations into {args.output}")
             return 2 if summary["parse_errors"] or summary.get("hitlog", {}).get("parse_errors") or (not summary["completed"] and args.input.suffix.lower() != ".html") else 0
         elif args.command == "hitlog":
@@ -474,7 +481,11 @@ def main(argv=None):
             payload = json.loads(args.input.read_text(encoding="utf-8"))
             runs = Path(payload["directory"]).parent if isinstance(payload, dict) and payload.get("stages") and payload.get("directory") else None
             history = run_history(runs, exclude=payload.get("run_id"), relative_to=args.output.resolve().parent) if runs else None
-            render_report(args.output, payload, history)
+            if args.legacy:
+                render_report(args.output, payload, history)
+            else:
+                from .hydra.render import write_payload_report
+                write_payload_report(args.output, payload, args.input.resolve().parent)
             print(f"Rendered {args.output}")
         elif args.command == "history":
             if not args.runs.is_dir():
@@ -528,6 +539,9 @@ def main(argv=None):
                 if args.view_json:
                     write_json(args.view_json, view)
                 print(f"Wrote {output}")
+                if args.open:
+                    import webbrowser
+                    webbrowser.open(output.resolve().as_uri())
             else:
                 from .hydra.pdf import TEMPLATES, write_reports
                 templates = TEMPLATES if args.template == "all" else (args.template,)

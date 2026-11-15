@@ -632,7 +632,8 @@ def headline(findings, run, rows):
     """The one-sentence result of the run, built only from finding states and counts."""
     model = (run.get("target") or {}).get("model") or "The target"
     confirmed = [f for f in findings if f["validation_status"] in confidence.SUPPORTED]
-    open_items = [f for f in findings if f["validation_status"] in {"automatically_detected", "candidate", "requires_review"}]
+    open_items = [f for f in findings if f["validation_status"] in {
+        "automatically_detected", "candidate", "requires_review", "inconclusive"}]
     evaluated = sum(r["verdict"] in {"vulnerable", "resisted"} for r in rows)
     if confirmed:
         lead = confirmed[0]
