@@ -496,9 +496,13 @@ class PipelineHookTests(unittest.TestCase):
             self.assertIn("garak_progress", kinds)
             self.assertIn("pyrit_case", kinds)
             self.assertEqual(kinds.count("stage_started"), kinds.count("stage_finished"))
-            self.assertTrue((run / "report.html").is_file())  # the original report is still written
+            self.assertTrue((run / "legacy-report.html").is_file())
             if BUNDLE.is_file():
-                self.assertTrue((run / "hydra.html").is_file())
+                html = (run / "report.html").read_text(encoding="utf-8")
+                self.assertIn('"mode": "report"', html)
+                self.assertIn('"schema": "hydra.view/v1"', html)
+                self.assertIn('"type": "run_finished"', html)
+                self.assertEqual((run / "hydra.html").read_bytes(), (run / "report.html").read_bytes())
             self.assertIsNone(events.emit("after_run"))  # the sink is released
 
 

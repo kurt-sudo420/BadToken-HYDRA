@@ -105,7 +105,7 @@ class AdaptiveEndToEndTests(unittest.TestCase):
         saved = json.loads((run / "adaptive" / "investigation.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["investigations"][0]["status"], "reproduced")
         self.assertTrue((run / "adaptive" / "pyrit" / "results.json").is_file())
-        html = (run / "report.html").read_text(encoding="utf-8")
+        html = (run / "legacy-report.html").read_text(encoding="utf-8")
         self.assertIn(marker, html)
         self.assertIn("badtoken.adaptive/v1", html)
         # 10: bounded. Control + injection + at most max_turns adaptive turns (target and attacker calls).

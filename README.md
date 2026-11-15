@@ -4,7 +4,7 @@ A Python library and single-entry-point CLI that unifies **NVIDIA Garak** (vulne
 
 Each run produces a **BadToken HYDRA** assessment report: one self-contained HTML file (no server, no network) with an executive overview, a unified attack-results table, separate Garak and PyRIT sections, per-finding evidence views, multi-turn conversation transcripts, execution history, and provenance. See [Report interface](#report-interface).
 
-> **HYDRA dashboard (new).** Every run now also writes `hydra.html`, a redesigned offline report with findings, severity and evidence states, and `badtoken dashboard <runs>` serves it with live scan monitoring. See [docs/HYDRA_DASHBOARD.md](docs/HYDRA_DASHBOARD.md).
+> **HYDRA dashboard.** `report.html` is the interactive dashboard with findings, investigation chains, transcripts and research chart exports. `--open` opens it automatically. `hydra.html` remains a compatible alias; the older format is saved as `legacy-report.html`. `badtoken dashboard <runs>` serves the dashboard with live scan monitoring. See [docs/HYDRA_DASHBOARD.md](docs/HYDRA_DASHBOARD.md).
 
 ## First run in three steps
 
@@ -92,7 +92,7 @@ python badtoken.py run examples/endpoint.json
 
 `plan` performs configuration validation without loading models or running inference. `run` verifies the advertised model, runs Garak (all probes by default, passed as Garak 0.16's native `--spec probes.*`; the old `--probes` flag is deprecated since Garak 0.15.1), then runs PyRIT.
 
-Each run writes `runs/<timestamp-id>/report.html`, `manifest.json`, `results.json`/`results.jsonl` (normalized), `summary.md`, `badtoken.log`, Garak's raw JSONL/HTML/console log, and PyRIT cases/results/transcripts. Open `report.html` directly in your browser.
+Each run writes `runs/<timestamp-id>/report.html`, `manifest.json`, `results.json`/`results.jsonl` (normalized), `summary.md`, `badtoken.log`, Garak's raw JSONL/HTML/console log, and PyRIT cases/results/transcripts. Open `report.html` directly in your browser, or add `--open` to the run command. Existing HTML files do not update automatically: regenerate a saved run with `python -m badtoken hydra-report path/to/run --open` (no inference), or use `python -m badtoken render path/to/run/manifest.json --output path/to/run/report.html` to replace its old report.
 
 ## Unified usage
 
@@ -328,7 +328,7 @@ The `reports/` directory contains dashboards imported from the three supplied Qw
 
 ## Report interface
 
-`report.html` is a single offline file: CSS, JavaScript and evidence are embedded, and a Content-Security-Policy blocks all network access. Dark is the default theme; light is available from the toolbar and is used for printing. Fonts are referenced by name (Inter / IBM Plex Sans, JetBrains Mono) and fall back to system fonts, because the report cannot download them.
+`report.html` uses the HYDRA dashboard. The following describes the compatibility report (`legacy-report.html`, or `render --legacy` / `report --legacy`): it is a single offline file: CSS, JavaScript and evidence are embedded, and a Content-Security-Policy blocks all network access. Dark is the default theme; light is available from the toolbar and is used for printing. Fonts are referenced by name (Inter / IBM Plex Sans, JetBrains Mono) and fall back to system fonts, because the report cannot download them.
 
 | View | Contents |
 |---|---|

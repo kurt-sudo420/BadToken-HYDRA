@@ -1,3 +1,5 @@
+> Default output: normal runs now write this dashboard to `report.html`; `--open` opens it. `hydra.html` is an alias and `legacy-report.html` preserves the older report. To update an existing saved run without model calls: `python -m badtoken hydra-report path/to/run --open`. For a saved Garak summary: `python -m badtoken render reports/scan.json --output reports/dashboard.html`.
+
 # HYDRA dashboard and reports
 
 This adds an analytics layer on top of the existing pipeline. Nothing about how

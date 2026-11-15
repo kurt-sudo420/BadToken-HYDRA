@@ -152,7 +152,7 @@ class ReportRenderTests(unittest.TestCase):
         (runs / "r1" / "manifest.json").write_text(json.dumps(manifest(runs, "r1")), encoding="utf-8")
         with redirect_stdout(io.StringIO()):
             self.assertEqual(main(["history", str(runs), "--output", str(self.root / "history.html")]), 0)
-            self.assertEqual(main(["render", str(runs / "r1" / "manifest.json"), "--output", str(runs / "r1" / "report.html")]), 0)
+            self.assertEqual(main(["render", str(runs / "r1" / "manifest.json"), "--output", str(runs / "r1" / "report.html"), "--legacy"]), 0)
         data = embedded((self.root / "history.html").read_text(encoding="utf-8"))
         self.assertEqual((data["status"], [e["run_id"] for e in data["history"]]), ("history", ["r1"]))
         self.assertEqual(embedded((runs / "r1" / "report.html").read_text(encoding="utf-8"))["history"], [])

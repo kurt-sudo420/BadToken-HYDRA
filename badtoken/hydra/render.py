@@ -69,3 +69,24 @@ def write_report(path, view, comparison=None, history=None):
     temporary.write_text(html, encoding="utf-8")
     temporary.replace(path)
     return path
+
+
+def write_payload_report(path, payload, directory=None):
+    """Render a saved manifest or a standalone Garak summary with the dashboard."""
+    from .view import build_view
+    if isinstance(payload, dict) and "stages" in payload:
+        manifest = payload
+    elif isinstance(payload, dict) and "rows" in payload:
+        manifest = {
+            "run_id": payload.get("run_id") or Path(path).stem,
+            "status": "completed" if payload.get("completed") and not payload.get("parse_errors") else "partial",
+            "frameworks": ["garak"],
+            "config": {"target": {"model": payload.get("model") or "Imported Garak report"}},
+            "stages": [{"name": "garak", "status": "completed" if payload.get("completed") else "partial",
+                        "result": payload}],
+        }
+    else:
+        # Bundles, evidence-only hitlogs and history indexes use the specialist renderer.
+        from ..reports import render_report
+        return render_report(path, payload)
+    return write_report(path, build_view(manifest, directory))

@@ -586,7 +586,7 @@ class PipelineIntegrationTests(unittest.TestCase):
         self.assertEqual(manifest["adaptive"]["summary"]["reproduction"]["reproduced"], 5)
         run = Path(manifest["directory"])
         self.assertTrue((run / "adaptive" / "investigation.json").is_file())
-        html = (run / "report.html").read_text(encoding="utf-8")
+        html = (run / "legacy-report.html").read_text(encoding="utf-8")
         self.assertIn("badtoken.adaptive/v1", html)
         # Follow-ups confirm existing findings; they must not inflate the run's verdict totals.
         self.assertNotIn("adaptive", manifest["results"]["frameworks"])

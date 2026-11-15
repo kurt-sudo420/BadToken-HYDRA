@@ -261,7 +261,15 @@ def run_pipeline(config):
     def save():
         """Refresh the machine-readable manifest and human-readable dashboard."""
         write_json(directory / "manifest.json", manifest)
-        render_report(directory / "report.html", manifest, history)
+        render_report(directory / "legacy-report.html", manifest, history)
+        try:
+            from .hydra.render import write_payload_report
+            write_payload_report(directory / "report.html", manifest, directory)
+        except Exception as exc:
+            # Preserve evidence even if a broken installation cannot render the dashboard.
+            log.warning("HYDRA dashboard unavailable; report.html uses the legacy fallback: %s: %s",
+                        type(exc).__name__, exc)
+            render_report(directory / "report.html", manifest, history)
 
     def begin(name):
         log.info("stage %s started", name)
@@ -403,13 +411,12 @@ def run_pipeline(config):
             if "webredteam" in frameworks:
                 from .unified import write_unified
                 manifest["unified_report"] = write_unified(manifest, directory / "unified_report.json")
-            save()
             events.emit("run_finished", stage=None, status=manifest["status"])
+            save()
             try:
-                # The new report sits beside report.html; a rendering problem never fails a run.
-                from .hydra.render import write_report
-                from .hydra.view import build_view
-                write_report(directory / "hydra.html", build_view(manifest, directory))
+                # Keep existing hydra.html links working; report.html is now the dashboard.
+                from shutil import copyfile
+                copyfile(directory / "report.html", directory / "hydra.html")
             except Exception as exc:
                 log.warning("HYDRA report not written: %s: %s", type(exc).__name__, exc)
             log.info("run %s finished: %s (%s)", run_id, manifest["status"], directory)
