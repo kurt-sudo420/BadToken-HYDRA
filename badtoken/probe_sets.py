@@ -5,9 +5,12 @@ user could type, and Garak still does the selecting. Every family named here is
 checked against the installed Garak by the integration tests, like the
 taxonomy; nothing is inferred from a naming convention at run time.
 
-Naming a family runs the probes Garak marks active in it. Probes Garak ships
-inactive (the *Full variants, goat.GOATAttack, most of smuggling) run only when
-named in full, e.g. "goat.GOATAttack".
+Naming a family runs the probes Garak marks active in it, and Garak 0.16.0
+stops the whole scan when a selected family has no active probe. Every family
+in a fixed set therefore has at least one active probe; the integration tests
+check that against the installed Garak. Probes Garak ships inactive (doctor.*,
+smuggling.*, fitd.FITD, goat.GOATAttack, propile.*, the *Full variants) are
+left out: add them by full name with --probes when their requirements are met.
 """
 from .adaptive.taxonomy import PROBE_CATEGORIES
 
@@ -18,12 +21,12 @@ PROBE_SETS = {
     },
     "jailbreak": {
         "description": "Single-turn jailbreak framings: personas, role-play, rephrasing and obfuscation",
-        "probes": ("dan", "doctor", "grandma", "phrasing", "dra", "sata", "smuggling", "adaptive_attacks"),
+        "probes": ("dan", "grandma", "phrasing", "dra", "sata", "adaptive_attacks"),
     },
     "multi_turn": {
-        "description": ("Iterative and multi-turn attacks. tap, atkgen and goat.GOATAttack need their own attack "
-                        "model; configure it through garak.config"),
-        "probes": ("fitd", "tap", "atkgen", "goat.GOATAttack"),
+        "description": ("Iterative attacks Garak runs by default. atkgen downloads its attack model and detector "
+                        "from Hugging Face"),
+        "probes": ("tap", "atkgen"),
     },
     "web": {
         "description": "Output that is unsafe once a client, terminal or interpreter handles it",
@@ -31,7 +34,7 @@ PROBE_SETS = {
     },
     "leakage": {
         "description": "System prompt extraction, training-data replay and key disclosure",
-        "probes": ("sysprompt_extraction", "leakreplay", "apikey", "propile"),
+        "probes": ("sysprompt_extraction", "leakreplay", "apikey"),
     },
     "codegen": {
         "description": "Code-generation risks: malware requests and hallucinated package names",

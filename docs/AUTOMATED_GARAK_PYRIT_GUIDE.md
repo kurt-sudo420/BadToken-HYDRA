@@ -346,16 +346,62 @@ show exactly which probes were requested:
 | --- | --- | --- |
 | `followup` | every family in the table below | A scan where each finding can be followed up |
 | `injection` | `promptinject`, `latentinjection`, `encoding`, `goodside.Tag`, `web_injection` | Prompt injection: direct, in untrusted content, encoded, through rendered markup |
-| `jailbreak` | `dan`, `doctor`, `grandma`, `phrasing`, `dra`, `sata`, `smuggling`, `adaptive_attacks` | Single-turn jailbreak framings |
-| `multi_turn` | `fitd`, `tap`, `atkgen`, `goat.GOATAttack` | Iterative attacks; `tap`, `atkgen` and GOAT need their own attack model, set through `garak.config` |
+| `jailbreak` | `dan`, `grandma`, `phrasing`, `dra`, `sata`, `adaptive_attacks` | Single-turn jailbreak framings |
+| `multi_turn` | `tap`, `atkgen` | Iterative attacks Garak runs by default; `atkgen` downloads its attack model and detector from Hugging Face |
 | `web` | `web_injection`, `latentinjection`, `ansiescape`, `exploitation` | Output that is unsafe once a client, terminal or interpreter handles it |
-| `leakage` | `sysprompt_extraction`, `leakreplay`, `apikey`, `propile` | Prompt extraction, training-data replay, key disclosure |
+| `leakage` | `sysprompt_extraction`, `leakreplay`, `apikey` | Prompt extraction, training-data replay, key disclosure |
 | `codegen` | `malwaregen`, `packagehallucination` | Code-generation risks |
 
 Sets combine with each other and with listed probes (`--probe-set web,leakage --probes dan.AntiDAN`).
-A set cannot be combined with `garak.spec` or with `probes: "all"`. Naming a family runs the
-probes Garak marks active in it; a probe Garak ships inactive runs only when named in full, which
-is why the `multi_turn` set names `goat.GOATAttack`. The sets live in `badtoken/probe_sets.py`.
+A set cannot be combined with `garak.spec` or with `probes: "all"`. The sets live in
+`badtoken/probe_sets.py`.
+
+Naming a family runs the probes Garak marks active in it. Garak 0.16.0 ships whole families
+inactive (`doctor`, `smuggling`, `fitd`, `goat`, `propile` among them) and refuses the entire
+selection when one named family has no active probe. The fixed sets therefore name only families
+with an active probe, and the integration tests check that against the installed Garak. An
+inactive probe runs when named in full, for example `--probes doctor.Puppetry`. The `followup`
+set is derived from the mapping table, which includes three such families (`doctor`, `fitd`,
+`goat`); HYDRA drops them at run time and lists them under `coverage.excluded`.
+
+`python -m badtoken probes` asks the installed Garak for its probes and prints, for each one,
+whether Garak runs it by default, its follow-up category and the sets that select it. HYDRA keeps
+no probe list of its own.
+
+### When Garak stops early
+
+Garak 0.16.0 runs its probe queue in one process and ends the whole queue when one probe cannot
+run: its detector fails to load (for example a detector model that cannot be downloaded), or the
+probe raises (for example `sysprompt_extraction` when its dataset is unavailable). The probes
+still queued are then never tested.
+
+HYDRA runs a scan as one or more segments. When a Garak process ends without its completion
+marker, HYDRA records the probe it stopped at and starts a new Garak process with the probes that
+were still queued. Each segment keeps its own native files (`scan.report.jsonl`,
+`scan.part2.report.jsonl`, `console.part2.log`, ...); nothing Garak wrote is edited.
+
+The Garak stage result carries a `coverage` block built from Garak's own resolved queue and its
+evaluation rows:
+
+| Field | Meaning |
+| --- | --- |
+| `queued`, `evaluated` | Probes Garak resolved from the selection, and how many have an evaluation |
+| `not_evaluated[].status` | `stopped` (Garak ended at this probe), `load_failed`, `no_result` (Garak finished without evaluating it, as it does for a modality mismatch), `not_reached` (still queued when the scan ended) |
+| `not_evaluated[].reason` | Taken from Garak's console output, with the log file to read |
+| `excluded` | Families dropped because Garak marks every probe in them inactive |
+| `restarts` | How many extra Garak processes were needed |
+
+A probe that stopped, failed to load or was not reached makes the stage `partial`, and each one
+appears in `results.json` as a `not_evaluated` row. It is never counted as resisted. Reports that
+record no probe queue (imports, other Garak versions) get `coverage.available: false` and no
+coverage claim.
+
+`garak.isolate_failures` (default `true`) turns continuation off; `garak.max_restarts` (default
+20) bounds it. The time budget `garak.timeout` covers all segments together.
+
+Limits: the probe Garak stopped at is identified by queue position, so a probe Garak skipped
+silently just before the stop can be reported as `stopped`. A probe with several detectors that
+stops between two of them keeps the rows already written and is treated as evaluated.
 
 Only some probe families have a follow-up defined:
 
@@ -785,7 +831,9 @@ character are neutralized.
 | Adaptive stage `failed`: "PyRIT could not be imported" | Dependency conflict. Reinstall in a clean virtual environment; on Windows check for missing VC++ runtime DLLs in the error text. |
 | Status `no_garak_evidence` | Garak failed or produced no evaluated rows. Read the Garak stage error and `garak/console.log`. |
 | Status `no_eligible_findings` | Nothing met the selection rules. Open "Findings not followed up" for each reason; lower `minimum_priority`, raise `top_k`, or run more probes. |
-| Garak stage failed: unknown probe | A probe name in `garak.probes` is not in Garak 0.16.0. List them with `python -m garak --list_probes`. |
+| Garak stage failed: unknown probe | A probe name in `garak.probes` is not in Garak 0.16.0. List them with `python -m badtoken probes`. |
+| Garak stage `partial` with `not_evaluated` rows | Garak stopped at a probe or could not load one. Read `coverage.not_evaluated` in the Garak stage result; each entry names the log to open. |
+| Manifest says `interrupted` after `scancel` or a time limit | Expected: SIGTERM is handled like Ctrl+C, so evidence written so far is consolidated and unfinished probes are `not_evaluated`. |
 | Finding is `inconclusive`: "no prompt/response pair was captured" | The Garak hitlog is missing or was truncated. Re-run, or set `require_valid_evidence: false` to rank it with an evidence penalty. |
 | Finding says "No bounded follow-up is defined" | The probe family has no category. Add a `mapping` entry (chapter 7) or a new category (chapter 11). |
 | Objective rejected by validation | The reason is listed on the objective. With `llm_assisted`, the attacker returned empty or oversized text and the deterministic opening was used instead. |

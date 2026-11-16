@@ -36,7 +36,7 @@ class ProbeSetTests(unittest.TestCase):
     def test_sets_and_listed_probes_combine_in_order_without_duplicates(self):
         self.assertEqual(expand("web, leakage", "dan.AntiDAN,web_injection"),
                          "web_injection,latentinjection,ansiescape,exploitation,sysprompt_extraction,leakreplay,"
-                         "apikey,propile,dan.AntiDAN")
+                         "apikey,dan.AntiDAN")
         self.assertEqual(garak(probe_set="codegen", probes="dan")["probes"], "malwaregen,packagehallucination,dan")
 
     def test_followup_set_tracks_the_taxonomy(self):
@@ -85,7 +85,7 @@ class ProbeSetCliTests(unittest.TestCase):
     def test_probe_set_flag_replaces_configured_probes(self):
         code, out = self.plan({"probes": "all"}, "--probe-set", "leakage")
         self.assertEqual(code, 0, out)
-        self.assertEqual(json.loads(out)["config"]["garak"]["probes"], "sysprompt_extraction,leakreplay,apikey,propile")
+        self.assertEqual(json.loads(out)["config"]["garak"]["probes"], "sysprompt_extraction,leakreplay,apikey")
 
     def test_probe_set_flag_combines_with_probes_flag(self):
         code, out = self.plan({"probes": "encoding"}, "--probe-set", "codegen", "--probes", "dan.AntiDAN")

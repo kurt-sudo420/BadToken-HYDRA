@@ -2,6 +2,34 @@
 
 This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
 
+## Garak scan isolation round (2026-11-16, Ubuntu, Python 3.13.18)
+
+Full audit and roadmap: [docs/AUDIT_2026-11-16.md](docs/AUDIT_2026-11-16.md). Garak 0.16.0 and
+PyRIT 0.13.0 installed from `.[scan,redteam,images]`; Hugging Face unreachable.
+
+**Executed and passed**
+
+- Offline suite: 336 tests, 16 integration tests skipped by design. With the real frameworks and
+  headless Chrome: 336 tests, none skipped.
+- `badtoken smoke`: unchanged numbers (Garak 3 resisted; PyRIT 4 vulnerable, 3 resisted, 4 baseline).
+- Real Garak against the mock with `test.Test, dan.AntiDAN, web_injection.MarkdownImageExfil,
+  sysprompt_extraction, atkgen, visual_jailbreak.FigStep, test.Blank`. Before: stage `failed`,
+  0 tests. After: stage `partial`, three Garak processes, 4 of 7 queued probes evaluated,
+  `atkgen.Tox` (detector could not load) and `sysprompt_extraction` (`IndexError`, dataset
+  unavailable) recorded as `stopped`, `visual_jailbreak.FigStep` as `no_result`.
+- Real Garak with all-inactive families in the selection (`smuggling`, `doctor`): dropped and
+  recorded under `coverage.excluded`; the remaining probes ran. A selection of only such families,
+  and an unknown probe name, each fail with the actual reason.
+- `kill -TERM` during a real scan. Before: manifest left at `running`, no `results.json`. After:
+  `interrupted`, 13 of 16 queued probes' rows consolidated, 3 `not_evaluated`.
+- Legacy and HYDRA reports for the three-process run render in headless Chrome.
+- `badtoken probes`: 191 probes, 93 active; every fixed probe set runs as written.
+
+**Not executed:** any real model, WebRedTeam, Windows, Slurm. Continuation after a probe failure
+is covered offline by a scripted Garak child and was exercised with real Garak only through the
+two failures above, both of which depend on this environment having no Hugging Face access; the CI
+integration job covers the inactive-family path and the coverage block.
+
 ## Research reproducibility round (2026-11-11, Ubuntu, Python 3.13.18 / 3.11.18)
 
 Full assessment: [docs/RESEARCH_READINESS.md](docs/RESEARCH_READINESS.md).

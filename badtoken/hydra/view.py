@@ -177,6 +177,7 @@ def garak_view(stage, adaptive_findings):
                        "truncated": hitlog.get("truncated"), "provenance": hitlog.get("provenance"),
                        "identity_verified": hitlog.get("identity_verified")},
             "parse_errors": summary.get("parse_errors") or [], "metric": "garak.detector_failure_rate",
+            "coverage": summary.get("coverage"), "segments": summary.get("segments"),
             "note": GARAK_NOTE}
 
 
