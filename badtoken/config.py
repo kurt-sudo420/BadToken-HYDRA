@@ -161,6 +161,19 @@ def validate_config(raw, base=None):
     number(o, "retry_delay", "orchestration", minimum=0)
     g = c.setdefault("garak", {})
     g.setdefault("enabled", True)
+    if g.get("probes") is None:
+        g.pop("probes", None)
+    if g.get("probe_set") is not None:
+        # A named set expands to an ordinary probe list here, so the Garak adapter,
+        # the manifest and the report all see exactly which probes were requested.
+        from .probe_sets import expand
+        if g.get("spec"):
+            raise ValueError("Use garak.probe_set or garak.spec, not both")
+        if str(g.get("probes", "")).strip().lower() in {"all", "*"}:
+            raise ValueError("garak.probes 'all' already includes every probe; drop garak.probe_set or list probes")
+        if "probes" in g and not isinstance(g["probes"], str):
+            raise ValueError("garak.probes must be a nonempty probe specification such as 'all' or 'dan,encoding'")
+        g["probes"] = expand(g["probe_set"], g.get("probes"))
     g.setdefault("probes", "all")
     g.setdefault("generations", 1)
     g.setdefault("timeout", 172800)

@@ -101,6 +101,7 @@ python -m badtoken smoke                                   # real Garak + PyRIT 
 python -m badtoken check examples/vllm.json                # dry run: versions, real imports, /models, one chat call
 python -m badtoken run examples/vllm.json                  # both frameworks
 python -m badtoken run examples/vllm.json --garak-only --probes dan,encoding
+python -m badtoken run examples/vllm.json --garak-only --probe-set injection,web   # named probe groups
 python -m badtoken run examples/vllm.json --pyrit-only --fail-on-findings
 python -m badtoken run examples/vllm.json --spec "probes.dan,tag:owasp:llm01" --output runs/owasp
 ```
@@ -119,7 +120,7 @@ python -m badtoken run examples/vllm.json --spec "probes.dan,tag:owasp:llm01" --
 
 | Section | Key options (defaults) |
 |---|---|
-| `garak` | `probes` (`"all"`) or native `spec`; `generations` (1); `timeout` s (172800); `max_tokens` (512); `parallel_attempts`, `parallel_requests`, `seed`; `config` (Garak YAML); `extra_args` (e.g. `["--detectors", "..."]`); `python` (separate Garak interpreter) |
+| `garak` | `probes` (`"all"`), `probe_set` (`followup`, `injection`, `jailbreak`, `multi_turn`, `web`, `leakage`, `codegen`) or native `spec`; `generations` (1); `timeout` s (172800); `max_tokens` (512); `parallel_attempts`, `parallel_requests`, `seed`; `config` (Garak YAML); `extra_args` (e.g. `["--detectors", "..."]`); `python` (separate Garak interpreter) |
 | `pyrit` | `adaptive` (true); `images` (true); `max_turns` (5); `case_timeout` s (900); `timeout` stage budget s (86400); `max_tokens` (512); `max_requests_per_minute` |
 | `orchestration` | `fail_fast` (false); `discovery_retries` (3); `retry_delay` s (2) |
 

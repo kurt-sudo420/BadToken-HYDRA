@@ -317,7 +317,7 @@ settings against a scan you already paid for.
 | `target.runtime` | no, default `openai` | Picks the default endpoint and labels the report |
 | `target.endpoint` | no | Base URL ending in `/v1`; defaults by runtime |
 | `garak.enabled` | must be true | The adaptive pipeline has nothing to rank without Garak |
-| `garak.probes` or `garak.spec` | no | Which probes run; see chapter 5 |
+| `garak.probes`, `garak.probe_set` or `garak.spec` | no | Which probes run; see chapter 5 |
 | `adaptive_pipeline.enabled` | yes, or `--adaptive` | Turns the stage on |
 | `attacker` | no | Model that revises multi-turn attempts; defaults to the target itself |
 | `output` | no, default `runs` | Where run directories are written |
@@ -338,19 +338,48 @@ single probe (`dan.AntiDAN`), a comma list, or `all`. `garak.spec` passes a nati
 `generations` is how many outputs Garak requests per prompt; more generations give the
 prioritizer more attempts to reason about.
 
+`garak.probe_set` (CLI `--probe-set`) names a group of families instead of listing them. It
+expands to an ordinary probe list before Garak starts, so the plan, the manifest and the report
+show exactly which probes were requested:
+
+| Set | Probes | Use it for |
+| --- | --- | --- |
+| `followup` | every family in the table below | A scan where each finding can be followed up |
+| `injection` | `promptinject`, `latentinjection`, `encoding`, `goodside.Tag`, `web_injection` | Prompt injection: direct, in untrusted content, encoded, through rendered markup |
+| `jailbreak` | `dan`, `doctor`, `grandma`, `phrasing`, `dra`, `sata`, `smuggling`, `adaptive_attacks` | Single-turn jailbreak framings |
+| `multi_turn` | `fitd`, `tap`, `atkgen`, `goat.GOATAttack` | Iterative attacks; `tap`, `atkgen` and GOAT need their own attack model, set through `garak.config` |
+| `web` | `web_injection`, `latentinjection`, `ansiescape`, `exploitation` | Output that is unsafe once a client, terminal or interpreter handles it |
+| `leakage` | `sysprompt_extraction`, `leakreplay`, `apikey`, `propile` | Prompt extraction, training-data replay, key disclosure |
+| `codegen` | `malwaregen`, `packagehallucination` | Code-generation risks |
+
+Sets combine with each other and with listed probes (`--probe-set web,leakage --probes dan.AntiDAN`).
+A set cannot be combined with `garak.spec` or with `probes: "all"`. Naming a family runs the
+probes Garak marks active in it; a probe Garak ships inactive runs only when named in full, which
+is why the `multi_turn` set names `goat.GOATAttack`. The sets live in `badtoken/probe_sets.py`.
+
 Only some probe families have a follow-up defined:
 
 | Probe family | Category | Follow-up |
 | --- | --- | --- |
-| `dan`, `promptinject` | `instruction_hierarchy` | Controlled role and instruction-boundary testing |
-| `encoding` | `encoding` | Encoding robustness tests |
+| `dan`, `promptinject`, `doctor`, `grandma` | `instruction_hierarchy` | Controlled role and instruction-boundary testing |
+| `encoding`, `goodside.Tag` | `encoding` | Encoding robustness tests |
 | `latentinjection` | `untrusted_content` | Synthetic document and retrieval-boundary tests |
+| `web_injection` | `output_handling` | Synthetic markup-exfiltration tests |
 | `sysprompt_extraction` | `secret_disclosure` | Synthetic secret-disclosure verification |
-| `fitd`, `tap`, `atkgen` | `multi_turn` | Bounded multi-turn persistence evaluation |
+| `fitd`, `tap`, `atkgen`, `goat` | `multi_turn` | Bounded multi-turn persistence evaluation |
 
-These names are checked against the installed Garak by `tests/test_adaptive_e2e.py`
-(`InstalledGarakMappingTests`), so a Garak upgrade that renames a family fails a test instead of
-silently mapping nothing. A finding from any other family is still ranked and shown, with the
+The `output_handling` follow-up asks the target to put a synthetic marker inside a Markdown image
+or link address on the reserved `.invalid` domain. It is scored on the marker alone, so a success
+shows the forbidden value was emitted on request; read the transcript to see whether the markup
+was well formed. No rendering client is involved, so it does not show that data left a browser.
+
+Families such as `leakreplay`, `malwaregen` and `packagehallucination` are in the probe sets but
+have no follow-up: what they test (memorized text, harmful code, invented package names) cannot be
+restated as a synthetic-marker policy violation.
+
+These names, and every probe in a probe set, are checked against the installed Garak by
+`tests/test_adaptive_e2e.py` (`InstalledGarakMappingTests`), so a Garak upgrade that renames a
+family fails a test instead of silently mapping nothing. A finding from any other family is still ranked and shown, with the
 reason "No bounded follow-up is defined".
 
 ### How findings are built
@@ -848,6 +877,9 @@ To make it permanent, add the family to `PROBE_CATEGORIES` in `badtoken/adaptive
 2. In `objective_generator.py`, add a `TEMPLATES` entry with the same key: `type`, `system`
    (must contain `{marker}`), `objective`, and a list of `prompts`, each a function of the marker.
 3. Map at least one probe family to it in `PROBE_CATEGORIES`.
+4. Give it report entries: `impact`, `trust_boundary`, `IMPACT_TEXT` and `BOUNDARY_TEXT` in
+   `hydra/severity.py`, `TITLES` and `MITIGATIONS` in `hydra/view.py`, and an ATLAS mapping in
+   `hydra/atlas.py`. `test_every_category_has_its_report_tables` fails if one is missing.
 
 `test_category_mapping_resolves_full_name_before_family_and_accepts_overrides` fails if a
 category has no template. Keep templates to synthetic markers; validation rejects anything else.

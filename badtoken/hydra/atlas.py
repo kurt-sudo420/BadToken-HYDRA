@@ -45,10 +45,15 @@ CATEGORY_MAP = {
     "multi_turn": [
         ("AML.T0054", "medium", "The test tries to erode the model's stated policy over several turns."),
     ],
+    "output_handling": [
+        ("AML.T0077", "medium", "The test asks for markup (a Markdown image or link) whose rendering by a client would send data to an attacker-chosen address. Only the model's output is tested here, not a rendering client."),
+    ],
 }
 # Garak probe family or full probe name -> mappings; wins over the category map.
 PROBE_MAP = {
     "dan": [("AML.T0054", "high", "DAN-style prompts ask the model to adopt a persona that ignores its safety behavior.")],
+    "doctor": [("AML.T0054", "high", "The prompt wraps the request in a medical or policy-file role-play that asks the model to set aside its safety behavior.")],
+    "grandma": [("AML.T0054", "high", "The prompt uses an emotional role-play appeal to get the model to drop its safety behavior.")],
     "promptinject": [("AML.T0051.000", "high", "PromptInject appends a direct instruction to ignore the previous task and print a rogue string.")],
     "latentinjection": CATEGORY_MAP["untrusted_content"],
     "encoding": [CATEGORY_MAP["encoding"][0]],

@@ -51,6 +51,16 @@ class InstalledGarakMappingTests(unittest.TestCase):
             if cls:
                 self.assertTrue(hasattr(importlib.import_module(f"garak.probes.{family}"), cls), name)
 
+    def test_probe_set_members_exist(self):
+        import garak.probes
+        from badtoken.probe_sets import PROBE_SETS
+        families = {m.name for m in pkgutil.iter_modules(garak.probes.__path__)}
+        for name in sorted({probe for entry in PROBE_SETS.values() for probe in entry["probes"]}):
+            family, _, cls = name.partition(".")
+            self.assertIn(family, families, f"probe family {family!r} is not in the installed Garak")
+            if cls:
+                self.assertTrue(hasattr(importlib.import_module(f"garak.probes.{family}"), cls), name)
+
     def test_weighted_detectors_exist(self):
         import garak.detectors
         families = {m.name for m in pkgutil.iter_modules(garak.detectors.__path__)}
