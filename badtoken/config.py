@@ -180,7 +180,12 @@ def validate_config(raw, base=None):
     g.setdefault("max_tokens", 512)
     g.setdefault("max_report_hits", 1000)
     g.setdefault("extra_args", [])
+    # When one probe stops Garak, continue the remaining queue in a new Garak process.
+    g.setdefault("isolate_failures", True)
+    g.setdefault("max_restarts", 20)
     flag(g, "enabled", "garak")
+    flag(g, "isolate_failures", "garak")
+    number(g, "max_restarts", "garak", minimum=0, integer=True)
     if not isinstance(g["probes"], str) or not g["probes"].strip():
         raise ValueError("garak.probes must be a nonempty probe specification such as 'all' or 'dan,encoding'")
     if g.get("spec") is not None and (not isinstance(g["spec"], str) or not g["spec"].strip()):

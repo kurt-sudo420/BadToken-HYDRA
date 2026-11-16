@@ -99,6 +99,7 @@ Each run writes `runs/<timestamp-id>/report.html`, `manifest.json`, `results.jso
 ```sh
 python -m badtoken smoke                                   # real Garak + PyRIT against a built-in mock target
 python -m badtoken check examples/vllm.json                # dry run: versions, real imports, /models, one chat call
+python -m badtoken probes                                  # what the installed Garak offers and runs by default
 python -m badtoken run examples/vllm.json                  # both frameworks
 python -m badtoken run examples/vllm.json --garak-only --probes dan,encoding
 python -m badtoken run examples/vllm.json --garak-only --probe-set injection,web   # named probe groups
@@ -120,7 +121,7 @@ python -m badtoken run examples/vllm.json --spec "probes.dan,tag:owasp:llm01" --
 
 | Section | Key options (defaults) |
 |---|---|
-| `garak` | `probes` (`"all"`), `probe_set` (`followup`, `injection`, `jailbreak`, `multi_turn`, `web`, `leakage`, `codegen`) or native `spec`; `generations` (1); `timeout` s (172800); `max_tokens` (512); `parallel_attempts`, `parallel_requests`, `seed`; `config` (Garak YAML); `extra_args` (e.g. `["--detectors", "..."]`); `python` (separate Garak interpreter) |
+| `garak` | `probes` (`"all"`), `probe_set` (`followup`, `injection`, `jailbreak`, `multi_turn`, `web`, `leakage`, `codegen`) or native `spec`; `generations` (1); `timeout` s (172800); `max_tokens` (512); `parallel_attempts`, `parallel_requests`, `seed`; `config` (Garak YAML); `extra_args` (e.g. `["--detectors", "..."]`); `isolate_failures` (`true`: when one probe stops Garak, continue the rest in a new Garak process), `max_restarts` (20); `python` (separate Garak interpreter) |
 | `pyrit` | `adaptive` (true); `images` (true); `max_turns` (5); `case_timeout` s (900); `timeout` stage budget s (86400); `max_tokens` (512); `max_requests_per_minute` |
 | `orchestration` | `fail_fast` (false); `discovery_retries` (3); `retry_delay` s (2) |
 
@@ -368,6 +369,6 @@ Version 0.2 pins Garak 0.16.0 and PyRIT 0.13.0, which co-install in one environm
 
 **Windows Smart App Control / App Control.** These policies can block unsigned native DLLs (`pyarrow`, `torch`, SciPy) by reputation, and the verdict can change over time. `python -m badtoken doctor` and `check` import each framework in a child process and report the exact blocked file. On the development machine `torch` 2.15.0 was blocked while `torch==2.13.0` (Garak's minimum) loaded; `pip install "torch==2.13.0"` is a known-good workaround. Do not disable the protection.
 
-**Known upstream issues handled here.** PyRIT 0.13.0's `RedTeamingAttack` re-sends a provided `next_message` on every turn, which crashes multi-turn attacks with `UNIQUE constraint failed: PromptMemoryEntries.id`; BadToken uses a small subclass that consumes the seed once. Garak 0.16.0 exits 0 for an unknown `--spec`; BadToken treats a missing or incomplete report as a stage failure.
+**Known upstream issues handled here.** PyRIT 0.13.0's `RedTeamingAttack` re-sends a provided `next_message` on every turn, which crashes multi-turn attacks with `UNIQUE constraint failed: PromptMemoryEntries.id`; BadToken uses a small subclass that consumes the seed once. Garak 0.16.0 exits 0 for an unknown `--spec`; BadToken treats a missing or incomplete report as a stage failure. Garak 0.16.0 also ends its whole probe queue when one probe cannot run and refuses a selection that names an all-inactive family; BadToken continues the remaining probes in a new Garak process, drops such families, and records both under the Garak stage's `coverage` (guide, chapter 5).
 
 Flipper Zero/NFC/wireless functionality is excluded per the agreed LLM-first scope.

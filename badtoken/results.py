@@ -57,6 +57,20 @@ def garak_results(summary, context):
             evidence={"report": summary.get("source"), "report_html": summary.get("report_html"),
                       "hit_examples": [{"prompt": h.get("prompt"), "output": h.get("output"), "score": h.get("score")}
                                        for h in examples]}))
+    evaluated = {row["probe"] for row in summary.get("rows", [])}
+    for gap in (summary.get("coverage") or {}).get("not_evaluated", []):
+        if gap["probe"] in evaluated:
+            continue
+        # A selected probe Garak never evaluated: reported, and never counted as resisted.
+        rows.append(dict(context, framework="garak", framework_version=summary.get("garak_version") or context.get("framework_version"),
+            test_id=f"garak:{gap['probe']}:not-evaluated", attack_type=gap["probe"],
+            attack_family=gap["probe"].split(".", 1)[0], evaluator=None,
+            status="skipped" if gap["status"] in {"no_result", "not_reached"} else "error", verdict="not_evaluated",
+            metric={"name": "garak.detector_failure_rate", "value": None, "numerator": None, "denominator": 0,
+                    "unscored": 0},
+            reused_from=summary.get("reused_from"),
+            evidence={"report": summary.get("source"), "report_html": summary.get("report_html"), "hit_examples": [],
+                      "reason": gap["reason"], "coverage_status": gap["status"], "segment": gap.get("segment")}))
     return rows
 
 

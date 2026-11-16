@@ -138,7 +138,9 @@ def garak_stage(c, target, directory):
     from .garak_adapter import scan
     options = dict(c["garak"], progress_interval=c["orchestration"].get("progress_interval", 30))
     result = scan(target, options, directory / "garak")
-    return ("partial" if result.get("parse_errors") else "completed"), result
+    from .garak_adapter import coverage_failures
+    # A probe that stopped or never loaded is a gap in the scan, not a clean result.
+    return ("partial" if result.get("parse_errors") or coverage_failures(result) else "completed"), result
 
 
 def reused_garak(source, target, directory):

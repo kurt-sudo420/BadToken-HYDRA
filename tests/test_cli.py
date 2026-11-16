@@ -1,6 +1,10 @@
 """CLI selection overrides, dry-run checks, and the exit-code contract."""
 import io
 import json
+import os
+import signal
+import sys
+import time
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -75,6 +79,18 @@ class CliTests(unittest.TestCase):
                 report = run_checks(config, imports=False)
         self.assertEqual(report["problems"], ["garak: expected 0.16.0, found 0.15.0"])
         self.assertTrue(report["target"]["model_ok"] and report["attacker"]["chat"]["ok"])
+
+    @unittest.skipIf(sys.platform == "win32", "SIGTERM cannot be delivered to a console process on Windows")
+    def test_sigterm_takes_the_interrupt_path_and_the_handler_is_restored(self):
+        before = signal.getsignal(signal.SIGTERM)
+
+        def cancelled(argv):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)  # the handler interrupts this
+
+        with patch("badtoken.cli._main", side_effect=cancelled), self.assertRaises(KeyboardInterrupt):
+            main(["plan", str(self.config)])
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
     def test_model_discovery_retries_transient_failures(self):
         with MockTarget(fail_first=2) as mock:

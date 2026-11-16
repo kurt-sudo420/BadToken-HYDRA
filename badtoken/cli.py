@@ -237,6 +237,31 @@ def prioritize_command(args):
 
 
 def main(argv=None):
+    """Run the CLI; treat SIGTERM like Ctrl+C so a cancelled job still saves its evidence.
+
+    Slurm sends SIGTERM on scancel, preemption and at the time limit. Without a
+    handler Python exits at once: the manifest stays "running", the child
+    scanner is not stopped by us, and results already written are never
+    consolidated. Raising KeyboardInterrupt reuses the tested interrupt path.
+    """
+    import signal
+
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    previous = None
+    try:
+        previous = signal.signal(signal.SIGTERM, interrupt)
+    except (ValueError, OSError, AttributeError):
+        pass  # not the main thread, or the platform has no SIGTERM: behave as before
+    try:
+        return _main(argv)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _main(argv=None):
     """Parse user arguments and return a conventional process exit status."""
     parser = argparse.ArgumentParser(prog="badtoken", description="Unified LLM security testing: Garak + PyRIT",
         epilog="Exit codes: 0 completed, 1 failed, 2 partial, 3 findings (--fail-on-findings), 130 interrupted")
@@ -282,6 +307,10 @@ def main(argv=None):
                             help="Selection strategy; random and fixed_order are the non-adaptive baselines")
     prioritize.add_argument("--seed", type=int, help="Seed for --strategy random")
     prioritize.add_argument("--output", type=Path, help="Write the full ranking and objectives as JSON")
+    probes = commands.add_parser("probes", help="List the probes the installed Garak offers, whether it runs each by "
+                                                "default, and what HYDRA does with it; no model is contacted")
+    probes.add_argument("--python", type=Path, help="Garak interpreter, when Garak lives in its own environment")
+    probes.add_argument("--family", help="Show only this probe family")
     mock = commands.add_parser("mock-target", help="Serve the deterministic mock OpenAI-compatible target")
     mock.add_argument("--port", type=int, default=8000)
     commands.add_parser("prepare").add_argument("config", type=Path)
@@ -431,6 +460,17 @@ def main(argv=None):
             return finish_run(manifest, exit_status(manifest), args.open)
         elif args.command == "prioritize":
             return prioritize_command(args)
+        elif args.command == "probes":
+            from .garak_probes import describe as describe_inventory, list_probes, unrunnable
+            from .probe_sets import PROBE_SETS, describe as describe_sets
+            inventory = list_probes(str(args.python) if args.python else None)
+            report = describe_inventory(inventory)
+            report["probe_sets"] = [dict(row, not_runnable=[{"probe": clause, "reason": reason} for clause, reason
+                                                           in unrunnable(row["probes"], inventory)])
+                                    for row in describe_sets()]
+            if args.family:
+                report["probes"] = [probe for probe in report["probes"] if probe["family"] == args.family]
+            print(json.dumps(report, indent=2))
         elif args.command == "mock-target":
             from .mock_target import serve_forever
             serve_forever(args.port)

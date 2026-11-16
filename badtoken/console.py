@@ -30,9 +30,12 @@ HINTS = [
     (re.compile(r"import failed|DLL load failed|Smart App Control|blocked by", re.I),
      "A framework is installed but cannot load (often an OS application-control block on a native library). "
      "`badtoken doctor` shows the exact failing import."),
-    (re.compile(r"Garak produced no report|did not produce a complete, evaluated report|Unknown probe|No probes", re.I),
-     "Garak selected nothing it could run. Check probe names with `python -m garak --list_probes` and pass them "
-     "as e.g. `--probes dan.AntiDAN,encoding` or a native `--spec`."),
+    (re.compile(r"Garak does not recognize|Unknown probe|No probes|probe family is inactive", re.I),
+     "A probe name is not runnable in the installed Garak. `badtoken probes` (or `python -m garak --list_probes`) lists every "
+     "installed probe and whether Garak runs it by default; pass names as e.g. `--probes dan.AntiDAN,encoding` or a native `--spec`."),
+    (re.compile(r"Garak produced no report|did not produce a complete, evaluated report", re.I),
+     "Garak stopped before finishing. garak/console.log shows where, and the Garak stage's `coverage` lists each "
+     "selected probe that was not evaluated and why."),
     (re.compile(r"exceeded its .*budget|timed out|TimeoutError|time budget exhausted", re.I),
      "A time budget ran out. Narrow the selection (`--probes`, fewer PyRIT cases) or raise garak.timeout / "
      "pyrit.timeout / pyrit.case_timeout. Unfinished work is reported as not evaluated, never as resisted."),
