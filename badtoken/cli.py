@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from .config import FRAMEWORKS, load_config
 from .pipeline import plan, run_pipeline, versions
+from .probe_sets import set_names
 from .reports import render_report, run_history, summarize_garak, write_json
 from .hitlogs import attach_hitlog, read_hitlog, recover_hits
 
@@ -35,6 +36,8 @@ def add_selection(parser):
     group.add_argument("--garak-only", action="store_const", dest="frameworks", const=["garak"])
     group.add_argument("--pyrit-only", action="store_const", dest="frameworks", const=["pyrit"])
     parser.add_argument("--probes", help="Override garak probes (e.g. 'dan,encoding' or 'all')")
+    parser.add_argument("--probe-set", metavar="NAME", help="Run a named group of garak probe families: "
+                        + ", ".join(set_names()) + " (comma list allowed; combines with --probes)")
     parser.add_argument("--spec", help="Override with a native Garak --spec (e.g. 'probes.dan,tag:owasp:llm01')")
     parser.add_argument("--output", type=Path, help="Override the runs output directory")
     parser.add_argument("--fail-fast", action="store_true", help="Skip remaining frameworks after the first failure")
@@ -60,7 +63,11 @@ def overrides(args):
     if args.frameworks:
         result.update({f"{name}.enabled": name in args.frameworks for name in FRAMEWORKS})
     if args.probes:
-        result.update({"garak.probes": args.probes, "garak.spec": None})
+        result.update({"garak.probes": args.probes, "garak.spec": None, "garak.probe_set": None})
+    if getattr(args, "probe_set", None):
+        result.update({"garak.probe_set": args.probe_set, "garak.spec": None})
+        # The set replaces the configured probes unless --probes adds to it.
+        result.setdefault("garak.probes", None)
     if args.spec:
         result["garak.spec"] = args.spec
     if args.output:
