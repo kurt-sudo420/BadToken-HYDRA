@@ -1,0 +1,42 @@
+name: Browser extension
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -e ".[browser,scan,redteam]" pytest httpx
+      - run: python -m pytest tests/test_browser_bridge.py tests/test_browser_frameworks.py -q
+      - run: npm ci
+        working-directory: browser-extension
+      - run: npm run build
+        working-directory: browser-extension
+      - run: npx playwright install --with-deps chromium
+        working-directory: browser-extension
+      - run: mkdir -p tmp
+      - run: npm run test:browser
+        working-directory: browser-extension
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-extension-validation
+          path: |
+            browser-extension/dist
+            browser-extension/test-results
+            tmp/browser-*.png
+            tmp/browser-e2e-runs

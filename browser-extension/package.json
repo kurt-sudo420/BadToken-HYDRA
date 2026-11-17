@@ -1,0 +1,27 @@
+{
+  "name": "badtoken-hydra-browser",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test tests/*.test.cjs",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/react": "18.3.23",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.6.0",
+    "typescript": "5.8.3",
+    "vite": "6.4.6",
+    "@playwright/test": "^1.56.1"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@4.52.5"
+  }
+}

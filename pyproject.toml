@@ -19,6 +19,7 @@ models = ["torch>=2.7,<3", "transformers>=4.56,<6", "accelerate>=1.7,<2", "safet
 images = ["Pillow>=12.2,<13"]
 # Local dashboard API with live scan monitoring; the offline report needs none of this.
 dashboard = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+browser = ["fastapi>=0.115,<1", "uvicorn[standard]>=0.30,<1"]
 all = ["badtoken[scan,redteam,models,images]"]
 
 [project.scripts]
