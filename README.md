@@ -6,13 +6,48 @@ Each run produces a **BadToken HYDRA** assessment report: one self-contained HTM
 
 > **HYDRA dashboard.** `report.html` is the interactive dashboard with findings, investigation chains, transcripts and research chart exports. `--open` opens it automatically. `hydra.html` remains a compatible alias; the older format is saved as `legacy-report.html`. `badtoken dashboard <runs>` serves the dashboard with live scan monitoring. See [docs/HYDRA_DASHBOARD.md](docs/HYDRA_DASHBOARD.md).
 
-## First run in three steps
+## One-command scan
 
 If you already have an OpenAI-compatible model endpoint (Ollama, LM Studio,
-vLLM, llama.cpp or another supported server):
+vLLM, llama.cpp or another supported server), one command runs the whole
+pipeline — preflight, Garak, PyRIT, verification and the report — with no
+config file:
 
 ```sh
 python -m pip install -e ".[scan,redteam]"
+python -m badtoken scan --model qwen2.5:1.5b --endpoint http://127.0.0.1:11434/v1
+```
+
+`scan` builds a bounded configuration from a **profile**, runs preflight
+(dependency, version and live-endpoint checks), shows you exactly what it will
+do and its request and time budgets, and then runs the pipeline. Add
+`--open` to open the dashboard when it finishes.
+
+| Profile | Garak | PyRIT | Adaptive | For |
+| --- | --- | --- | --- | --- |
+| `quick` | focused injection set | 2 turns, 60 req | off | a smoke test or first look |
+| `standard` (default) | every family with a follow-up | 3 turns, 150 req | on, with `--attacker-model` | a balanced assessment |
+| `deep` | all installed probes | 5 turns, 600 req | on, with `--attacker-model` | an overnight or cluster run |
+
+```sh
+python -m badtoken scan --model MODEL --endpoint URL --profile quick      # fast
+python -m badtoken scan --model MODEL --endpoint URL --dry-run            # preflight only
+python -m badtoken scan --model MODEL --endpoint URL \
+    --attacker-model MODEL2 --profile standard                           # enable adaptive follow-up
+python -m badtoken scan --list-profiles                                   # describe the profiles
+```
+
+Adaptive follow-up needs a separate attacker model (`--attacker-model`); without
+one the target would attack itself, which is weak evidence, so the profiles
+leave it off and say so in the plan. `request_budget` is a hard cap on PyRIT's
+outbound requests; Garak's volume is set by its probe selection and time budget.
+Set `BADTOKEN_API_KEY` if your endpoint needs a key.
+
+### Full control with a config file
+
+For repeatable experiments, pin every field in a config file instead:
+
+```sh
 python -m badtoken init
 python -m badtoken check badtoken.json
 python -m badtoken run badtoken.json

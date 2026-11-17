@@ -12,6 +12,7 @@ from pathlib import Path
 from .config import FRAMEWORKS, load_config
 from .pipeline import plan, run_pipeline, versions
 from .probe_sets import set_names
+from .scan_profiles import DEFAULT_PROFILE, profile_names
 from .reports import render_report, run_history, summarize_garak, write_json
 from .hitlogs import attach_hitlog, read_hitlog, recover_hits
 
@@ -261,6 +262,68 @@ def main(argv=None):
             signal.signal(signal.SIGTERM, previous)
 
 
+def scan_command(args):
+    """One-click scan: build a profile config, run preflight, then the pipeline."""
+    from .checks import run_checks
+    from .console import hints_for
+    from .scan_profiles import describe, estimate, profile_config
+
+    if args.list_profiles:
+        print(json.dumps(describe(), indent=2))
+        return 0
+    if not args.model:
+        raise ValueError("scan needs --model (the id the endpoint's /models route advertises). "
+                         "See --list-profiles for the profiles.")
+    config = profile_config(args.profile, runtime=args.runtime, model=args.model, endpoint=args.endpoint,
+                            attacker_model=args.attacker_model, attacker_endpoint=args.attacker_endpoint,
+                            output=args.output, cases=args.cases, api_key_env=args.api_key_env)
+    plan = estimate(config)
+    print(json.dumps({"profile": args.profile, "plan": plan}, indent=2))
+    print("\n" + scan_plan_text(config, plan), file=sys.stderr)
+
+    # Preflight: versions, imports, model discovery and one real chat request.
+    result = run_checks(config, network=True, imports=True)
+    result["hints"] = [hint for problem in result["problems"] for hint in hints_for(problem)]
+    print("\n" + check_summary_text(result), file=sys.stderr)
+    if not result["ok"]:
+        print("\nPreflight failed; nothing was scanned. Fix the items above and run again.", file=sys.stderr)
+        return 1
+    if args.dry_run:
+        print("\nPreflight passed. Re-run without --dry-run to scan.", file=sys.stderr)
+        return 0
+    if not args.yes and sys.stdin.isatty():
+        try:
+            if input("\nStart the scan now? [Y/n] ").strip().lower() in {"n", "no"}:
+                print("Not started.", file=sys.stderr)
+                return 0
+        except EOFError:
+            pass
+
+    manifest = run_pipeline(config)
+    print(json.dumps(run_summary(manifest), indent=2))
+    return finish_run(manifest, exit_status(manifest, args.fail_on_findings), args.open)
+
+
+def scan_plan_text(config, plan):
+    """Readable account of what the chosen profile will do, shown before preflight."""
+    from .scan_profiles import PROFILES
+    spec = PROFILES[config["scan_profile"]]
+    lines = [f"=== BadToken scan: {spec['label']} profile ===", spec["summary"], "",
+             f"Target:   {config['target']['model']} @ {config['target'].get('endpoint', 'managed local server')}"]
+    g = plan["garak"]
+    lines.append(f"Garak:    {g['probe_set'] or g['probes']} x{g['generations']} generations, "
+                 f"up to {g['time_budget_s'] // 60} min")
+    pr = plan["pyrit"]
+    lines.append(f"PyRIT:    up to {pr['max_turns']} turns, budget {pr['request_budget']} requests, "
+                 f"adaptive follow-up {'on' if pr['adaptive_follow_up'] else 'off'}")
+    if plan["adaptive_engine"]["enabled"]:
+        lines.append(f"Adaptive: {plan['adaptive_engine']['preset']} preset, "
+                     f"budget {plan['adaptive_engine']['request_budget']} requests")
+    for what, why in plan["not_run"].items():
+        lines.append(f"Skipped:  {what} ({why})")
+    return "\n".join(lines)
+
+
 def _main(argv=None):
     """Parse user arguments and return a conventional process exit status."""
     parser = argparse.ArgumentParser(prog="badtoken", description="Unified LLM security testing: Garak + PyRIT",
@@ -279,6 +342,23 @@ def _main(argv=None):
     init.add_argument("--cases", help="Optional fixed case JSON file relative to the new config")
     init.add_argument("--ack-authorized", action="store_true",
                       help="Explicitly acknowledge authorized testing (required for automation)")
+    scan = commands.add_parser("scan", help="One command: pick a profile and a target, run preflight, then the full "
+                                            "pipeline. No config file needed")
+    scan.add_argument("--model", help="Target model id, as the endpoint's /models route advertises it")
+    scan.add_argument("--endpoint", help="OpenAI-compatible base URL (default: the runtime's localhost port)")
+    scan.add_argument("--runtime", default="openai", help="Endpoint runtime (default openai)")
+    scan.add_argument("--profile", choices=profile_names(), default=DEFAULT_PROFILE,
+                      help=f"Scan profile (default {DEFAULT_PROFILE}). --list-profiles describes them")
+    scan.add_argument("--attacker-model", help="Enable adaptive follow-up using this model as the attacker")
+    scan.add_argument("--attacker-endpoint", help="Base URL for the attacker model (default: the target endpoint)")
+    scan.add_argument("--cases", help="PyRIT cases JSON (default: the built-in bounded cases)")
+    scan.add_argument("--output", default="runs", help="Runs directory (default runs/)")
+    scan.add_argument("--api-key-env", default="BADTOKEN_API_KEY", help="Env var holding the target API key, if any")
+    scan.add_argument("--dry-run", action="store_true", help="Run preflight only (dependencies, connectivity); do not scan")
+    scan.add_argument("--yes", "-y", action="store_true", help="Do not pause for confirmation after preflight")
+    scan.add_argument("--fail-on-findings", action="store_true", help="Exit 3 when any test has a vulnerable verdict")
+    scan.add_argument("--open", action="store_true", help="Open report.html when the run finishes")
+    scan.add_argument("--list-profiles", action="store_true", help="Describe the scan profiles and exit")
     run = commands.add_parser("run", help="Verify the target, run selected frameworks, normalize results")
     add_selection(run)
     run.add_argument("--dry-run", action="store_true", help="Validate config, dependencies and connectivity only (same as 'check')")
@@ -420,6 +500,8 @@ def _main(argv=None):
             # WebRedTeam is optional: absent is fine, installed-but-broken is not.
             required = [v for name, v in imports.items() if name not in OPTIONAL_FRAMEWORKS or v is not None]
             return 0 if all(v and v["ok"] for v in required) else 2
+        elif args.command == "scan":
+            return scan_command(args)
         elif args.command in {"run", "plan", "check"}:
             config = load_config(args.config, overrides(args))
             if args.command == "plan":

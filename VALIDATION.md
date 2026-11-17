@@ -2,6 +2,24 @@
 
 This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
 
+## One-command scan round (2026-11-17, Ubuntu, Python 3.13.18)
+
+`badtoken scan` and the scan profiles (guide, chapter 5, "One-command scans").
+
+**Executed and passed**
+
+- Offline suite: 380 tests, 24 integration tests skipped by design. With real Garak 0.16.0 and
+  PyRIT 0.13.0: 380 tests, none skipped.
+- `badtoken scan --model mock-victim --endpoint ... --profile quick --yes` against the mock: one
+  command ran preflight, Garak (36 probes, 52 tests) and PyRIT (budget 60, 6 sent), and wrote the
+  report. `config.scan_profile` is `quick` in the manifest and `run.scan_profile` in the view.
+- Preflight against an unreachable endpoint stopped with exit 1 and the connection hint; `--dry-run`
+  against the live mock passed preflight and did not scan.
+- The report renders for a profile run.
+
+**Not executed:** scan against a real model; the standard and deep profiles end to end (only their
+configs were validated); a dashboard "Start Scan" button (not built — see below).
+
 ## Resume round (2026-11-17, Ubuntu, Python 3.13.18)
 
 Garak 0.16.0 and PyRIT 0.13.0 against the mock target. `badtoken resume` is described in the
