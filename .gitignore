@@ -20,3 +20,8 @@ frontend/node_modules/
 # Local visual validation and rendered preview reports
 /tmp/
 /output/
+/.venv-browser/
+/browser-extension/node_modules/
+/browser-extension/dist/
+/browser-extension/test-results/
+/browser-extension/playwright-report/
