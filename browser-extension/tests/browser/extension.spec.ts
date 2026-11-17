@@ -43,5 +43,21 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
    expect(final.records.every((r:any)=>r.response==='Hello.'&&r.metadata.completion==='explicit-dom-marker')).toBe(true);
    await panel.screenshot({path:path.join(root,'tmp/browser-'+name+'.png'),fullPage:true});
   }
+  if(process.env.HYDRA_NATIVE_FRAMEWORKS==='1'){
+   const exited=new Promise<void>(resolve=>backend!.once('exit',()=>resolve()));backend.kill();await exited;
+   backend=spawn(python,['tests/browser_test_server.py',id,'--native'],{cwd:root,windowsHide:true});
+   backend.stderr?.on('data',d=>console.log(d.toString()));
+   await expect.poll(async()=>fetch('http://127.0.0.1:8766/api/health',{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
+   await chat.locator('#mode').selectOption('vulnerable');
+   const scan=await fetch('http://127.0.0.1:8766/api/scans',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40),'Content-Type':'application/json'},body:JSON.stringify({authorized:true,policy_confirmed:true,target:'http://localhost:3000/',profile:'standard'})}).then(r=>r.json());
+   await worker.evaluate(async(scan)=>chrome.storage.session.set({scan}),scan);
+   await panel.reload();
+   await fetch('http://127.0.0.1:8766/api/scans/'+scan.id+'/start',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}});
+   await expect.poll(async()=>fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json()).then(s=>s.status),{timeout:90000}).toBe('completed');
+   const final=await fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json());
+   for(const stage of ['garak','pyrit','adaptive','verification'])expect(final.records.some((r:any)=>r.framework===stage)).toBe(true);
+   expect(final.records.some((r:any)=>r.status==='verified_vulnerable')).toBe(true);
+   expect(final.reserved).toBeLessThanOrEqual(100);
+  }
  }finally{backend?.kill();fixture.kill();await context.close();}
 });

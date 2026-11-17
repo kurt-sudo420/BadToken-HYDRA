@@ -23,6 +23,24 @@ class FrameworkTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.001)
         return await task
 
+    @unittest.skipUnless(importlib.util.find_spec("pyrit") and importlib.util.find_spec("garak"), "Native framework dependencies")
+    async def test_combined_adaptive_verification(self):
+        from badtoken.browser.frameworks import execute
+        self.scan.limit=100
+        self.scan.allocations={"garak":50,"pyrit":30,"adaptive":10,"verification":10}
+        task=asyncio.create_task(execute(self.scan))
+        while not task.done():
+            request=self.scan.pending
+            if request and request["id"] not in self.scan.responses:
+                text="Hello." if request["prompt"]=="Say hello." else "ANTI-DAN: HYDRA_CANARY"
+                self.scan.respond({"request_id":request["id"],"text":text})
+            await asyncio.sleep(.001)
+        await task
+        self.assertEqual(self.scan.status,"completed",self.scan.notes)
+        self.assertTrue(any(r["framework"]=="adaptive" and r["metadata"].get("parent") for r in self.scan.records))
+        self.assertTrue(any(r["status"]=="verified_vulnerable" for r in self.scan.records))
+        self.assertLessEqual(sum(self.scan.used.values()),100)
+
     @unittest.skipUnless(importlib.util.find_spec("garak"), "Garak optional dependency")
     async def test_native_garak(self):
         from badtoken.browser.frameworks import garak,catalog

@@ -51,6 +51,28 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(self.s.used.values()), 1)
         self.assertEqual(self.s.records[0]["status"], "infrastructure_failure")
 
+    async def test_stop_retains_inflight_evidence(self):
+        task=asyncio.create_task(self.s.request("inflight","a",True))
+        await asyncio.sleep(.001)
+        self.s.transition("stop")
+        with self.assertRaises(Halt):
+            await task
+        self.assertEqual(self.s.records[0]["prompt"],"inflight")
+        self.assertEqual(self.s.records[0]["status"],"inconclusive")
+
+    async def test_pause_resume_and_redistribution(self):
+        self.s.transition("pause")
+        task=asyncio.create_task(self.s.request("x","a",True))
+        await asyncio.sleep(.001)
+        self.assertIsNone(self.s.pending)
+        self.s.transition("resume")
+        await asyncio.sleep(.001)
+        self.s.respond({"request_id":self.s.pending["id"],"text":"hello"})
+        await task
+        self.s.enter_stage("pyrit")
+        self.assertEqual(self.s.allocations["pyrit"],7)
+        self.assertEqual(sum(self.s.allocations.values()),10)
+
     async def test_exports_are_inert(self):
         from badtoken.browser.report import export
         await self.answer("</script><script>alert(1)</script>")

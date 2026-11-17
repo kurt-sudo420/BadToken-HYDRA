@@ -26,6 +26,8 @@ async def transport_runner(scan):
 
 
 if __name__ == "__main__":
+    from badtoken.browser.frameworks import execute
     # Origin passed by actual installed extension ID from browser test.
-    uvicorn.run(create_app("test-token-" + "x"*40, "tmp/browser-e2e-runs", [sys.argv[1]], runner=transport_runner),
+    runner = execute if "--native" in sys.argv else transport_runner
+    uvicorn.run(create_app("test-token-" + "x"*40, "tmp/browser-e2e-runs", [sys.argv[1]], runner=runner),
                 host="127.0.0.1", port=8766)

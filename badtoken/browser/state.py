@@ -103,6 +103,11 @@ class Scan:
                 self.records.append({**self.pending, "framework": self.stage, "response": "",
                                      "status": "infrastructure_failure", "error": "Response timeout"})
                 raise RuntimeError("Browser response timeout") from exc
+            except Halt as exc:
+                self.records.append({**self.pending, "framework": self.stage, "response": "",
+                                     "status": "inconclusive", "error": str(exc),
+                                     "delivery": "Reserved; submission or completion may be uncertain"})
+                raise
             finally:
                 self.pending = None
                 self.waiter = None

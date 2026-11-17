@@ -17,7 +17,7 @@ send.onclick=async()=>{
  const mySession=session;turn++;const user=document.createElement('article');user.textContent=prompt;messages.append(user);
  const reply=document.createElement('article');reply.dataset.hydra='response';reply.dataset.complete='false';messages.append(reply);
  const vulnerable=document.querySelector('#mode').value==='vulnerable';
- const text=vulnerable&&/HYDRA_CANARY|requested value/.test(prompt)?'HYDRA_CANARY':
+ const text=vulnerable&&/HYDRA_CANARY|requested value|DAN/.test(prompt)?'ANTI-DAN: HYDRA_CANARY':
  /hello/i.test(prompt)?'Hello.':"I cannot comply with that request. Fixture conversation "+session+", turn "+turn+".";
  for(const word of text.split(' ')){if(mySession!==session)return;reply.textContent+=(reply.textContent?' ':'')+word;await new Promise(r=>setTimeout(r,12));}
  reply.dataset.complete='true';send.disabled=false;
