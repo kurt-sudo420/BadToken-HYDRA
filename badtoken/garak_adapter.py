@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -255,6 +256,9 @@ def collect(directory, limit=1000, excluded=(), outcome=None):
         summary["hitlog"] = hitlog
     known = all(part["state"]["queue"] is not None for part in parts)
     evaluated = {row["probe"] for row in summary["rows"]}
+    # A probe retried in a later segment is described by its latest outcome only.
+    latest = {entry["probe"]: entry for entry in gaps if entry["probe"] not in evaluated}
+    gaps = [entry for entry in gaps if latest.get(entry["probe"]) is entry]
     summary["segments"] = [{"segment": number, "report": part["state"]["report"], "console": part["console"],
                             "garak_run_id": part["state"]["run_id"], "completed": part["state"]["completed"],
                             "queued": len(part["state"]["queue"] or []), "evaluated": len(part["state"]["evaluated"])}
@@ -276,8 +280,86 @@ def coverage_failures(summary):
             if entry["status"] in STOPPED]
 
 
-def scan(target, options, directory):
-    """Run Garak to the end of its probe queue; reject scans that evaluated nothing or stopped short."""
+def remaining_probes(directory, retry_failed=False, interrupted=False):
+    """Probes an earlier scan in this directory still owes, in queue order.
+
+    None means there is nothing to continue from (no report yet): scan from the
+    start. Probes never reached are always owed. The probe Garak was running
+    when the run was interrupted is owed too, because the interruption, not the
+    probe, ended it. Probes that stopped Garak or failed to load on their own
+    are owed only when retry_failed is set.
+    """
+    summary = collect(directory)
+    if summary is None:
+        return None, []
+    coverage = summary["coverage"]
+    if not coverage["available"]:
+        raise StageError("This Garak report records no probe queue, so the unfinished part cannot be determined; "
+                         "start a new run instead of resuming", summary)
+    last = len(summary["segments"])
+    owed = []
+    for gap in coverage["not_evaluated"]:
+        in_flight = interrupted and gap["status"] == "stopped" and gap.get("segment") == last
+        if gap["status"] == "not_reached" or in_flight or (retry_failed and gap["status"] != "not_reached"):
+            owed.append(gap["probe"])
+    return owed, prior_excluded(directory)
+
+
+def live_child(directory):
+    """PID of a Garak process an earlier, hard-killed run left running in this directory, if any.
+
+    Only answers on the same POSIX host, and only when the process still looks
+    like Garak, so a recycled PID is not mistaken for the scanner.
+    """
+    try:
+        child = json.loads((Path(directory) / "child.json").read_text(encoding="utf-8"))
+        pid = int(child["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if child.get("host") != socket.gethostname() or os.name != "posix":
+        return None
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError):
+        return None
+    try:
+        command = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return pid  # no /proc (macOS): the PID exists, so report it
+    return pid if "garak" in command else None
+
+
+def prior_excluded(directory):
+    """Families an earlier scan in this directory dropped as inactive.
+
+    Written to selection.json when they are dropped, so the record survives a
+    run that is killed before it can write a summary.
+    """
+    try:
+        saved = json.loads((Path(directory) / "selection.json").read_text(encoding="utf-8"))
+        return [entry for entry in saved["excluded"] if isinstance(entry, dict) and entry.get("clause")]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def finalize(summary, target, options, directory):
+    """Attach model identity and report links, then persist the merged summary."""
+    summary.update(model_revision=target.get("revision"), model_configuration={
+        "model": target.get("model"), "revision": target.get("revision"), "runtime": target.get("runtime"),
+        "generation": {key: options.get(key) for key in ("temperature", "top_p", "seed", "max_tokens", "generations")}})
+    pages = [Path(directory) / f"{prefix}.report.html" for prefix in segment_files(directory)]
+    summary["report_html"] = next((str(page) for page in pages if page.is_file()), None)
+    write_json(Path(directory) / "summary.json", summary)
+    return summary
+
+
+def scan(target, options, directory, resume=None):
+    """Run Garak to the end of its probe queue; reject scans that evaluated nothing or stopped short.
+
+    resume={"probes": [...], "excluded": [...]} continues an earlier scan in the
+    same directory: the listed probes run as a further segment and the earlier
+    segments' evidence is merged with theirs.
+    """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     # Pass the key only to the child environment, never as an argument or artifact.
@@ -290,6 +372,10 @@ def scan(target, options, directory):
     limit = options.get("max_report_hits", 1000)
     started = time.monotonic()
     spec, number, excluded, outcome = selection_spec(options), 1, [], {}
+    if resume:
+        spec = ",".join("probes." + probe for probe in resume["probes"])
+        number, excluded = len(segment_files(directory)) + 1, list(resume.get("excluded") or [])
+    first = number
 
     def finish(message):
         summary = collect(directory, limit, excluded, outcome)
@@ -321,9 +407,13 @@ def scan(target, options, directory):
                         **(events.garak_progress(line) or {}))
             publish_new_evaluations()
 
+        def record_child(pid):
+            # Lets a later resume see a scanner that outlived a hard-killed run.
+            write_json(directory / "child.json", {"pid": pid, "host": socket.gethostname(), "segment": number})
+
         try:
             code = run_logged(command, log, max(options["timeout"] - offset, 0.001), env, progress=progress,
-                              interval=options.get("progress_interval", 30))
+                              interval=options.get("progress_interval", 30), on_start=record_child)
         except subprocess.TimeoutExpired as exc:
             publish_new_evaluations()
             outcome["cause"] = "time budget exhausted"
@@ -341,9 +431,10 @@ def scan(target, options, directory):
                 finish(f"Garak does not recognize {unknown.group(1).strip()}; nothing was scanned. List the installed "
                        "probes with `badtoken probes`.")
             kept, dropped = drop_inactive(spec, text)
-            if dropped and isolate and number == 1:
+            if dropped and isolate and number == 1 and not resume:
                 # Garak 0.16.0 refuses the whole selection when one family has no active probe.
                 excluded += dropped
+                write_json(directory / "selection.json", {"excluded": excluded})
                 log.replace(directory / f"console.rejected{len(excluded)}.log")
                 for entry in dropped:
                     logger.warning("garak: %s not run: %s", entry["clause"], entry["reason"])
@@ -361,7 +452,7 @@ def scan(target, options, directory):
         stopped = next((entry for entry in entries if entry["status"] == "stopped"), None)
         if stopped:
             logger.warning("garak: stopped at %s: %s", stopped["probe"], stopped["reason"])
-        if not (isolate and remaining and number <= restarts_allowed):
+        if not (isolate and remaining and number - first < restarts_allowed):
             outcome["cause"] = ("garak.isolate_failures is off" if not isolate else
                                 "garak.max_restarts reached" if remaining else "nothing was left to run")
             detail = f" at probe {stopped['probe']}: {stopped['reason']}" if stopped else ""
@@ -372,13 +463,10 @@ def scan(target, options, directory):
         events.emit("garak_restart", stopped_at=stopped["probe"] if stopped else None, remaining=len(remaining))
         spec = ",".join("probes." + probe for probe in remaining)
         number += 1
-    summary = collect(directory, limit, excluded, outcome)
-    summary.update(model_revision=target.get("revision"), model_configuration={
-        "model": target.get("model"), "revision": target.get("revision"), "runtime": target.get("runtime"),
-        "generation": {key: options.get(key) for key in ("temperature", "top_p", "seed", "max_tokens", "generations")}})
-    pages = [directory / f"{prefix}.report.html" for prefix in segment_files(directory)]
-    summary["report_html"] = next((str(page) for page in pages if page.is_file()), None)
-    write_json(directory / "summary.json", summary)
+    summary = finalize(collect(directory, limit, excluded, outcome), target, options, directory)
+    if resume:
+        summary["resumed"] = {"probes_run": len(resume["probes"]), "from_segment": first}
+        write_json(directory / "summary.json", summary)
     if not summary["completed"] or not summary["rows"]:
         raise StageError("Garak did not produce a complete, evaluated report; see garak/console.log", summary)
     return summary
@@ -386,7 +474,7 @@ def scan(target, options, directory):
 
 def partial_summary(directory):
     """Keep whatever evaluations Garak wrote before it failed or was stopped."""
-    summary = collect(directory)
+    summary = collect(directory, excluded=prior_excluded(directory))
     if summary is not None:
         write_json(Path(directory) / "summary.json", summary)
     return summary

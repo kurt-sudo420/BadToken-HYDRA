@@ -307,6 +307,13 @@ def _main(argv=None):
                             help="Selection strategy; random and fixed_order are the non-adaptive baselines")
     prioritize.add_argument("--seed", type=int, help="Seed for --strategy random")
     prioritize.add_argument("--output", type=Path, help="Write the full ranking and objectives as JSON")
+    resume = commands.add_parser("resume", help="Continue an interrupted, failed or partial run in its own directory, "
+                                                "using the configuration recorded in its manifest")
+    resume.add_argument("run", type=Path, help="Run directory or its manifest.json")
+    resume.add_argument("--retry-failed", action="store_true",
+                        help="Also rerun Garak probes that stopped or failed to load and PyRIT case modes that errored")
+    resume.add_argument("--fail-on-findings", action="store_true", help="Exit 3 when any test has a vulnerable verdict")
+    resume.add_argument("--open", action="store_true", help="Open report.html in your browser when the run finishes")
     probes = commands.add_parser("probes", help="List the probes the installed Garak offers, whether it runs each by "
                                                 "default, and what HYDRA does with it; no model is contacted")
     probes.add_argument("--python", type=Path, help="Garak interpreter, when Garak lives in its own environment")
@@ -460,6 +467,11 @@ def _main(argv=None):
             return finish_run(manifest, exit_status(manifest), args.open)
         elif args.command == "prioritize":
             return prioritize_command(args)
+        elif args.command == "resume":
+            from .pipeline import resume_run
+            manifest = resume_run(args.run, retry_failed=args.retry_failed)
+            print(json.dumps(run_summary(manifest), indent=2))
+            return finish_run(manifest, exit_status(manifest, args.fail_on_findings), args.open)
         elif args.command == "probes":
             from .garak_probes import describe as describe_inventory, list_probes, unrunnable
             from .probe_sets import PROBE_SETS, describe as describe_sets

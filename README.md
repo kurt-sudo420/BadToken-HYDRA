@@ -100,6 +100,7 @@ Each run writes `runs/<timestamp-id>/report.html`, `manifest.json`, `results.jso
 python -m badtoken smoke                                   # real Garak + PyRIT against a built-in mock target
 python -m badtoken check examples/vllm.json                # dry run: versions, real imports, /models, one chat call
 python -m badtoken probes                                  # what the installed Garak offers and runs by default
+python -m badtoken resume runs/<run id>                    # continue an interrupted or preempted run in place
 python -m badtoken run examples/vllm.json                  # both frameworks
 python -m badtoken run examples/vllm.json --garak-only --probes dan,encoding
 python -m badtoken run examples/vllm.json --garak-only --probe-set injection,web   # named probe groups

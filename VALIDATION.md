@@ -2,6 +2,31 @@
 
 This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
 
+## Resume round (2026-11-17, Ubuntu, Python 3.13.18)
+
+Garak 0.16.0 and PyRIT 0.13.0 against the mock target. `badtoken resume` is described in the
+guide, chapter 5, "Resuming a run".
+
+**Executed and passed**
+
+- Offline suite: 353 tests, 17 integration tests skipped by design. With the real frameworks and
+  headless Chrome: 353 tests, none skipped.
+- SIGTERM during a real Garak scan after 5 of 16 probes, then `resume`: the 11 unevaluated probes
+  ran as a second segment; the final 31 evaluation rows match an uninterrupted run of the same
+  configuration; PyRIT, which had not started, then ran.
+- SIGTERM during real PyRIT in the third case mode (mock slowed to 0.7 s per request), then
+  `resume`: the two determined case modes were kept, the interrupted one was sent again with the
+  same markers, and the earlier record is in `results.superseded.json`.
+- `kill -9` during a real scan: `resume` refused while the run's process was alive, refused again
+  while only its orphaned Garak child was alive, and continued from the `running` manifest once
+  both were gone.
+- Resuming a completed run is refused. Legacy and HYDRA reports render for a resumed run.
+
+**Not executed:** resume on Slurm, on Windows, across two machines, with a real model, or for the
+adaptive and WebRedTeam stages with the real frameworks (covered by the orchestrator tests with
+those stages replaced). The live dashboard was not watched during a resume; the event stream is
+tested to continue past the first `run_finished`.
+
 ## Garak scan isolation round (2026-11-16, Ubuntu, Python 3.13.18)
 
 Full audit and roadmap: [docs/AUDIT_2026-11-16.md](docs/AUDIT_2026-11-16.md). Garak 0.16.0 and

@@ -10,6 +10,7 @@ import copy
 import importlib.metadata
 import json
 import logging
+import os
 import socket
 import subprocess
 import sys
@@ -135,10 +136,30 @@ def garak_stage(c, target, directory):
     target = dict(target, revision=c.get("experiment", {}).get("model_revision"))
     if c["garak"].get("reuse_from"):
         return reused_garak(c["garak"]["reuse_from"], target, directory)
-    from .garak_adapter import scan
+    from .garak_adapter import collect, coverage_failures, finalize, remaining_probes, scan
     options = dict(c["garak"], progress_interval=c["orchestration"].get("progress_interval", 30))
-    result = scan(target, options, directory / "garak")
-    from .garak_adapter import coverage_failures
+    resume = c.get("_resume")
+    owed = None
+    if resume:
+        from .garak_adapter import live_child
+        if (pid := live_child(directory / "garak")):
+            raise StageError(f"A Garak process from this run is still running (process {pid}); stop it before "
+                             "resuming, or two scanners would write into one directory")
+        owed, excluded = remaining_probes(directory / "garak", resume["retry_failed"],
+                                          interrupted=resume["prior"].get("garak") in {"interrupted", "running"})
+    if owed is None:
+        result = scan(target, options, directory / "garak")
+    elif not owed:
+        # Nothing is owed: every queued probe was evaluated or failed on its own.
+        result = finalize(collect(directory / "garak", options.get("max_report_hits", 1000), excluded), target,
+                          options, directory / "garak")
+        result["resumed"] = {"probes_run": 0}
+        if not result["rows"]:
+            raise StageError("The earlier Garak scan evaluated nothing and nothing is left to continue; "
+                             "use --retry-failed or start a new run", result)
+    else:
+        log.info("garak: continuing an earlier scan with %d unevaluated probe(s)", len(owed))
+        result = scan(target, options, directory / "garak", resume={"probes": owed, "excluded": excluded})
     # A probe that stopped or never loaded is a gap in the scan, not a clean result.
     return ("partial" if result.get("parse_errors") or coverage_failures(result) else "completed"), result
 
@@ -169,7 +190,14 @@ def pyrit_stage(c, target, directory):
         check_model(attacker, o["discovery_retries"], o["retry_delay"])
     options = dict(c["pyrit"], target_generation=c["target"]["generation"],
                    attacker_generation=c.get("attacker", c["target"])["generation"])
-    result = asyncio.run(evaluate(target, attacker, options, load_cases(c.get("cases")), directory / "pyrit"))
+    cases, resume = load_cases(c.get("cases")), None
+    saved = directory / "pyrit" / "cases.json"
+    if c.get("_resume") and saved.is_file() and (directory / "pyrit" / "results.json").is_file():
+        # Continue with the exact cases already sent: default cases get new markers on every load.
+        cases = json.loads(saved.read_text(encoding="utf-8"))
+        resume = {"retry_failed": c["_resume"]["retry_failed"]}
+    extra = {"resume": resume} if resume else {}
+    result = asyncio.run(evaluate(target, attacker, options, cases, directory / "pyrit", **extra))
     # Configured exclusions (e.g. images on a text model) are coverage gaps, not failures.
     return ("partial" if result["errors"] or result.get("budget_exhausted") else "completed"), result
 
@@ -230,11 +258,82 @@ def overall_status(manifest, frameworks):
     return "completed" if all(s == "completed" for s in states) else "partial"
 
 
-def run_pipeline(config):
+IDENTITY_KEYS = ("model", "weights_fingerprint", "metadata_sha256")
+
+
+def process_alive(process):
+    """True/False when it can be told whether a recorded run process still exists; None otherwise."""
+    if not isinstance(process, dict) or process.get("host") != socket.gethostname() or os.name != "posix":
+        return None  # another machine, or a platform where probing a PID is not safe
+    try:
+        os.kill(int(process["pid"]), 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, KeyError, TypeError, ValueError):
+        return None
+    return True
+
+
+def set_aside(path):
+    """Move an unfinished stage directory out of the way, keeping it as evidence."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    number = 1
+    while path.with_name(f"{path.name}.attempt{number}").exists():
+        number += 1
+    target = path.with_name(f"{path.name}.attempt{number}")
+    path.rename(target)
+    return str(target)
+
+
+def resume_run(path, retry_failed=False):
+    """Continue an interrupted, failed or partial run in its own directory.
+
+    The configuration is the one recorded in the run's manifest, so a resumed
+    run cannot drift from what was started. Stages that completed are kept as
+    recorded. Garak continues with the probes it had not evaluated; PyRIT keeps
+    every case mode that reached an outcome and sends only the rest.
+    """
+    path = Path(path)
+    manifest_path = path / "manifest.json" if path.is_dir() else path
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("stages"), list) \
+            or not isinstance(manifest.get("config"), dict) or not manifest.get("run_id"):
+        raise ValueError(f"{manifest_path} is not a resumable BadToken run manifest")
+    directory = manifest_path.parent.resolve()
+    status = manifest.get("status")
+    if status == "completed":
+        raise ValueError(f"Run {manifest['run_id']} completed; there is nothing to resume")
+    if status == "running":
+        alive = process_alive(manifest.get("process"))
+        if alive:
+            raise ValueError(f"Run {manifest['run_id']} is still running (process {manifest['process']['pid']}); "
+                             "resuming it now would run two scans in one directory")
+        if alive is None:
+            log.warning("Run %s is marked running and its process cannot be checked from here; continuing on the "
+                        "assumption that it was killed. Do not resume a run that is still executing.", manifest["run_id"])
+    from .garak_adapter import live_child
+    if (pid := live_child(directory / "garak")):
+        raise ValueError(f"A Garak process started by run {manifest['run_id']} is still running (process {pid}); "
+                         "stop it before resuming, or two scanners would write into one directory")
+    installed, recorded = versions(), manifest.get("versions") or {}
+    for name in ("garak", "pyrit", "webredteam"):
+        if name in (manifest.get("frameworks") or []) and recorded.get(name) and installed.get(name) != recorded[name]:
+            raise ValueError(f"Run {manifest['run_id']} used {name} {recorded[name]} but {installed.get(name) or 'none'} "
+                             "is installed; mixing versions inside one run would make its evidence incomparable")
+    config = copy.deepcopy(manifest["config"])
+    # The run directory may have been moved (for example synced from cluster scratch).
+    config["output"] = str(directory.parent)
+    return run_pipeline(config, resume={"manifest": manifest, "directory": directory, "retry_failed": bool(retry_failed)})
+
+
+def run_pipeline(config, resume=None):
     """Execute a config returned by load_config; return the final manifest.
 
     Never raises for stage failures: the manifest status is completed, partial,
     or failed. KeyboardInterrupt is recorded as interrupted and re-raised.
+    resume is supplied by resume_run and continues an existing run directory.
     """
     if not enabled_frameworks(config):
         raise ValueError("No evaluation framework enabled; enable garak and/or pyrit")
@@ -244,21 +343,40 @@ def run_pipeline(config):
     # target separately records the prepared checkpoint and allocated endpoint.
     requested_config = copy.deepcopy(config)
     frameworks = enabled_frameworks(c)
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
-    directory = Path(c["output"]) / run_id
+    prior = {}
+    if resume:
+        run_id, directory = resume["manifest"]["run_id"], Path(resume["directory"])
+        prior = {stage["name"]: stage["status"] for stage in resume["manifest"]["stages"]}
+        c["_resume"] = {"retry_failed": resume["retry_failed"], "prior": prior}
+    else:
+        run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+        directory = Path(c["output"]) / run_id
     # Index earlier runs once; the dashboard's history view links to their reports.
     history = run_history(c["output"], exclude=run_id, relative_to=directory)
-    directory.mkdir(parents=True, exist_ok=False)
+    if not resume:
+        directory.mkdir(parents=True, exist_ok=False)
     handler = logging.FileHandler(directory / "badtoken.log", encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)
-    manifest = {"run_id": run_id, "directory": str(directory), "status": "running",
-                "started_at": now(), "config": requested_config, "versions": versions(),
-                "frameworks": frameworks, "stages": []}
-    try:
-        manifest["provenance"] = provenance.record(requested_config, cases_path=c.get("cases"))
-    except Exception as exc:  # metadata must never stop an evaluation; say what is missing instead
-        manifest["provenance"] = {"schema": "badtoken.provenance/v1", "error": f"{type(exc).__name__}: {exc}"}
+    process = {"pid": os.getpid(), "host": socket.gethostname()}
+    if resume:
+        # Same run, same manifest: the record of what was started is kept and extended.
+        manifest = resume["manifest"]
+        entry = {"at": now(), "previous_status": manifest.get("status"), "retry_failed": resume["retry_failed"],
+                 "previous_stages": prior, "versions": versions(), "set_aside": [], **process}
+        for key in ("error", "error_type", "finished_at", "results", "adaptive", "unified_report"):
+            manifest.pop(key, None)
+        manifest.update(status="running", directory=str(directory), process=process)
+        manifest.setdefault("resumes", []).append(entry)
+        manifest.setdefault("provenance", {})
+    else:
+        manifest = {"run_id": run_id, "directory": str(directory), "status": "running",
+                    "started_at": now(), "config": requested_config, "versions": versions(),
+                    "frameworks": frameworks, "stages": [], "process": process}
+        try:
+            manifest["provenance"] = provenance.record(requested_config, cases_path=c.get("cases"))
+        except Exception as exc:  # metadata must never stop an evaluation; say what is missing instead
+            manifest["provenance"] = {"schema": "badtoken.provenance/v1", "error": f"{type(exc).__name__}: {exc}"}
 
     def save():
         """Refresh the machine-readable manifest and human-readable dashboard."""
@@ -277,9 +395,18 @@ def run_pipeline(config):
         log.info("stage %s started", name)
         events.set_stage(name)
         events.emit("stage_started")
-        manifest["stages"].append({"name": name, "status": "running", "started_at": now()})
+        stage = {"name": name, "status": "running", "started_at": now()}
+        index = next((i for i, old in enumerate(manifest["stages"]) if old["name"] == name), None)
+        if index is None:
+            manifest["stages"].append(stage)
+        else:
+            # A resumed stage replaces its earlier entry and keeps a note of each earlier attempt.
+            old = manifest["stages"][index]
+            stage["attempts"] = old.get("attempts", []) + [
+                {key: old[key] for key in ("status", "started_at", "finished_at", "error") if old.get(key) is not None}]
+            manifest["stages"][index] = stage
         save()
-        return manifest["stages"][-1]
+        return stage
 
     def finish(stage, status, result=None, error=None):
         stage.update(status=status, finished_at=now())
@@ -294,15 +421,18 @@ def run_pipeline(config):
         save()
 
     log.info("run %s: frameworks=%s output=%s", run_id, frameworks, directory)
-    events.open_sink(directory)
-    events.emit("run_started", run_id=run_id, frameworks=frameworks, target=c["target"].get("model"),
-                budgets={name: c[name].get("timeout") for name in frameworks})
+    events.open_sink(directory, resume=bool(resume))
+    events.emit("run_resumed" if resume else "run_started", run_id=run_id, frameworks=frameworks,
+                target=c["target"].get("model"), budgets={name: c[name].get("timeout") for name in frameworks})
     if c["pyrit"]["enabled"] and c["pyrit"]["adaptive"] and c.get("attacker", {}).get("_same_as_target"):
         log.warning("PyRIT adaptive attacks use the target model as its own attacker; safety-tuned models often "
                     "refuse to attack, so adaptive 'resisted' results will be weak evidence. Configure a separate attacker.")
     save()
     try:
-        if c["prepare"]["enabled"]:
+        if c["prepare"]["enabled"] and prior.get("prepare") == "completed":
+            # The checkpoint was prepared before the interruption; evaluate that same checkpoint.
+            c["target"]["model"] = c["prepare"]["output"]
+        elif c["prepare"]["enabled"]:
             stage = begin("prepare")
             job = directory / "prepare-job.json"
             write_json(job, c)
@@ -323,18 +453,36 @@ def run_pipeline(config):
         with running_target(c["target"], directory, o["discovery_retries"], o["retry_delay"]) as target:
             manifest["effective_target"] = target
             try:
-                manifest["provenance"]["model"] = provenance.model_identity(
-                    target, c["experiment"].get("hash_weights", False))
+                identity = provenance.model_identity(target, c["experiment"].get("hash_weights", False))
             except Exception as exc:
-                manifest["provenance"]["model"] = {"model": target.get("model"), "error": f"{type(exc).__name__}: {exc}"}
+                identity = {"model": target.get("model"), "error": f"{type(exc).__name__}: {exc}"}
+            if resume:
+                earlier = manifest["provenance"].get("model") or {}
+                changed = [key for key in IDENTITY_KEYS if earlier.get(key) and identity.get(key)
+                           and earlier[key] != identity[key]]
+                if changed:
+                    raise RuntimeError("The target is not the model this run started with (" + ", ".join(changed) +
+                                       " differ); a resumed run must not mix evidence from two models")
+                manifest["resumes"][-1]["model"] = identity
+            else:
+                manifest["provenance"]["model"] = identity
             finish(stage, "completed", {"endpoint": target.get("endpoint"), "model": target["model"]})
             halted = None
             for name in frameworks:
-                stage = begin(name)
-                if halted:
+                kept = prior.get(name) == "completed"
+                if kept:
+                    # Finished before the interruption: kept exactly as recorded.
+                    stage = next(s for s in manifest["stages"] if s["name"] == name)
+                else:
+                    if resume and name == "webredteam" and (moved := set_aside(directory / name)):
+                        manifest["resumes"][-1]["set_aside"].append(moved)
+                    stage = begin(name)
+                if kept:
+                    pass
+                elif halted:
                     finish(stage, "skipped", error=f"Not run: fail_fast after {halted} failed")
                     continue
-                if problems.get(name):
+                elif problems.get(name):
                     finish(stage, "failed", error=problems[name])
                 else:
                     try:
@@ -347,7 +495,14 @@ def run_pipeline(config):
                                f"{type(exc).__name__}: {exc}")
                 if stage["status"] == "failed" and o["fail_fast"]:
                     halted = name
-                if name == "garak" and c["adaptive_pipeline"]["enabled"]:
+                if name == "garak":
+                    # The follow-up stage reads Garak's evidence, so it is redone only when that changed.
+                    garak_changed = not kept and bool(
+                        ((stage.get("result") or {}).get("resumed") or {"probes_run": 1})["probes_run"])
+                    adaptive_kept = bool(resume) and not garak_changed and prior.get("adaptive") in {"completed", "skipped"}
+                if name == "garak" and c["adaptive_pipeline"]["enabled"] and not adaptive_kept:
+                    if resume and (moved := set_aside(directory / "adaptive")):
+                        manifest["resumes"][-1]["set_aside"].append(moved)
                     garak_result = stage.get("result")
                     stage = begin("adaptive")
                     if halted:

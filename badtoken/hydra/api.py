@@ -51,7 +51,8 @@ async def event_stream(directory, after=0, poll=POLL_SECONDS, heartbeat=HEARTBEA
         batch = await asyncio.to_thread(reader.poll, after)
         for event in batch:
             after = event["seq"]
-            finished = finished or event.get("type") == "run_finished"
+            # A resumed run appends after its earlier run_finished; keep streaming past it.
+            finished = event.get("type") != "run_resumed" and (finished or event.get("type") == "run_finished")
             yield sse(event)
         if batch:
             idle = 0.0

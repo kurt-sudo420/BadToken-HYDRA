@@ -21,9 +21,26 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def open_sink(directory):
+def last_seq(path):
+    """Highest sequence number already in an event log; 0 when there is none."""
+    highest = 0
+    try:
+        with Path(path).open(encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    highest = max(highest, int(json.loads(line).get("seq", 0)))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+    except OSError:
+        pass
+    return highest
+
+
+def open_sink(directory, resume=False):
+    """Start a run's event log. A resumed run appends, continuing the sequence."""
+    path = Path(directory) / FILENAME
     with _lock:
-        _sink.update(path=Path(directory) / FILENAME, seq=0, stage=None)
+        _sink.update(path=path, seq=last_seq(path) if resume else 0, stage=None)
 
 
 def close_sink():
