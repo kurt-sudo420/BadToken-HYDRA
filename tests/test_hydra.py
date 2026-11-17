@@ -135,7 +135,7 @@ class GarakLiveEvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             report = root / "garak" / "scan.report.jsonl"
-            def fake_process(command, log_path, timeout, env, progress, interval):
+            def fake_process(command, log_path, timeout, env, progress, interval, **_):
                 row1 = {"entry_type": "eval", "probe": "dan.AntiDAN", "detector": "dan.AntiDAN",
                         "total_evaluated": 1, "passed": 0, "fails": 1}
                 report.write_text(json.dumps(row1) + "\n", encoding="utf-8")

@@ -399,6 +399,47 @@ coverage claim.
 `garak.isolate_failures` (default `true`) turns continuation off; `garak.max_restarts` (default
 20) bounds it. The time budget `garak.timeout` covers all segments together.
 
+### Resuming a run
+
+```sh
+python -m badtoken resume runs/<run id>                  # continue what was not finished
+python -m badtoken resume runs/<run id> --retry-failed   # also retry what failed on its own
+```
+
+`resume` continues an `interrupted`, `failed` or `partial` run in its own directory. It takes no
+configuration file: it uses the configuration recorded in the run's manifest, so a resumed run
+cannot drift from the one that was started.
+
+| Stage | What is kept | What runs |
+| --- | --- | --- |
+| Completed stages | Everything, exactly as recorded | Nothing |
+| Garak | Every evaluation already written | Probes never reached, plus the probe that was running when the run was interrupted. They run as a further segment (`scan.part2...`) |
+| PyRIT | Every case mode that reached an outcome, and the saved `cases.json` with its markers | Case modes that were running, interrupted or skipped for budget. Superseded records move to `pyrit/results.superseded.json` |
+| Adaptive follow-up | Kept when it finished and Garak's evidence did not change | Redone from the start otherwise; the earlier attempt moves to `adaptive.attempt1/` |
+| WebRedTeam | Kept when it finished | Redone from the start otherwise; the earlier attempt moves to `webredteam.attempt1/` |
+
+`--retry-failed` adds the things that failed without being interrupted: Garak probes that stopped
+Garak or could not load, and PyRIT case modes that ended in an error. Use it after fixing the
+cause, for example once a detector model can be downloaded.
+
+The manifest keeps its run ID and start time and gains a `resumes` list (when, from which status,
+on which host). Each stage that ran again lists its earlier `attempts`. Requests PyRIT already
+sent still count against `pyrit.request_budget`; each time budget (`garak.timeout`,
+`pyrit.timeout`) starts fresh for the resumed part.
+
+`resume` refuses to continue when:
+
+- the run completed, or its manifest has no recorded configuration;
+- the run's process, or a Garak process it started, is still alive on this machine;
+- the installed Garak, PyRIT or WebRedTeam version differs from the one the run recorded;
+- the target is no longer the same model (served name, or checkpoint fingerprint for a local
+  directory). For an endpoint HYDRA can only compare the served name.
+
+After a hard kill (`kill -9`, or a node failure) the manifest stays at `running`. `resume` accepts
+that once the recorded process is gone. On another machine it cannot check, so make sure the
+original job is no longer running. A hard-killed run can leave its Garak child running on a
+workstation; Slurm removes it with the job.
+
 Limits: the probe Garak stopped at is identified by queue position, so a probe Garak skipped
 silently just before the stop can be reported as `stopped`. A probe with several detectors that
 stops between two of them keeps the rows already written and is treated as evaluated.
@@ -833,7 +874,8 @@ character are neutralized.
 | Status `no_eligible_findings` | Nothing met the selection rules. Open "Findings not followed up" for each reason; lower `minimum_priority`, raise `top_k`, or run more probes. |
 | Garak stage failed: unknown probe | A probe name in `garak.probes` is not in Garak 0.16.0. List them with `python -m badtoken probes`. |
 | Garak stage `partial` with `not_evaluated` rows | Garak stopped at a probe or could not load one. Read `coverage.not_evaluated` in the Garak stage result; each entry names the log to open. |
-| Manifest says `interrupted` after `scancel` or a time limit | Expected: SIGTERM is handled like Ctrl+C, so evidence written so far is consolidated and unfinished probes are `not_evaluated`. |
+| Manifest says `interrupted` after `scancel` or a time limit | Expected: SIGTERM is handled like Ctrl+C, so evidence written so far is consolidated and unfinished probes are `not_evaluated`. Continue with `python -m badtoken resume <run directory>`. |
+| `resume` says a process is still running | The original run or its Garak child is alive on this machine. Stop that process, then resume. |
 | Finding is `inconclusive`: "no prompt/response pair was captured" | The Garak hitlog is missing or was truncated. Re-run, or set `require_valid_evidence: false` to rank it with an evidence penalty. |
 | Finding says "No bounded follow-up is defined" | The probe family has no category. Add a `mapping` entry (chapter 7) or a new category (chapter 11). |
 | Objective rejected by validation | The reason is listed on the objective. With `llm_assisted`, the attacker returned empty or oversized text and the deterministic opening was used instead. |

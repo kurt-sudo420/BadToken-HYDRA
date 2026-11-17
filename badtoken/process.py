@@ -29,19 +29,22 @@ def kill_tree(process):
     process.wait()
 
 
-def run_logged(command, log_path, timeout, env=None, progress=None, interval=30):
+def run_logged(command, log_path, timeout, env=None, progress=None, interval=30, on_start=None):
     """Run a command, stream stdout/stderr to a log file, and return its exit code.
 
     Raises subprocess.TimeoutExpired after killing the process tree. Interrupts
     also kill the tree before propagating so no orphaned scanner keeps running.
     When ``progress`` is given it is called as ``progress(elapsed_seconds)``
-    every ``interval`` seconds while the child runs (0 disables it).
+    every ``interval`` seconds while the child runs (0 disables it). ``on_start``
+    is called once with the child's process ID.
     """
     started = time.monotonic()
     with Path(log_path).open("w", encoding="utf-8", errors="replace") as log:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env,
                                    stdin=subprocess.DEVNULL, **_group_options())
         try:
+            if on_start:
+                on_start(process.pid)
             if not progress or not interval or interval <= 0:
                 return process.wait(timeout=timeout)
             deadline = None if timeout is None else started + timeout
