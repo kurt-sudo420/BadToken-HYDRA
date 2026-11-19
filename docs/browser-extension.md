@@ -157,11 +157,11 @@ The browser test installs the actual MV3 extension, checks initialization/detect
 Local validation November 17, 2026:
 
 - Production TypeScript/Vite build passed; npm audit reported zero advisories.
-- Eight initial backend tests passed, covering authentication, WebSocket snapshots, stop, timeout, safe exports, restart, and 10/100 limits.
+- Ten backend tests passed, covering authentication, WebSocket snapshots, stop with retained evidence, pause/resume, redistribution, timeout, safe exports, restart, and 10/100 limits.
 - Native Garak discovery and detector test passed.
 - Actual Edge extension test passed for 10 and 100 requests, streaming, and panel reconnection.
 - Regression run: 299 passed, 11 skipped, 353 subtests passed.
-- Native PyRIT execution is blocked locally by Windows Application Control rejecting a SQLAlchemy DLL. No bypass was attempted. Linux CI exercises this integration.
+- Native PyRIT execution is blocked locally by Windows Application Control rejecting a SQLAlchemy DLL. No bypass was attempted. Linux CI passed native multi-turn PyRIT, combined adaptive verification, and an actual Chromium extension run with both native frameworks against the deterministic fixture.
 - No actual LLM was assessed by the extension during development.
 
 ## Troubleshooting and remaining work
@@ -176,6 +176,6 @@ No adaptive findings: the detector may not flag, the mechanism may be unsupporte
 
 Managed Windows import failures: use an approved Linux/WSL environment or ask the administrator about the blocked dependency. Do not weaken Application Control.
 
-Remaining validation includes native PyRIT CI, combined real-framework browser runs, real-model runs, manual side-panel ergonomics, and policy-specific scoring review. Generic adapters, model-generated attacker strategies, configurable per-strategy corpora, retention controls, and complete existing dashboard-schema integration remain limitations.
+Native framework and combined browser validation passed in [Linux CI](https://github.com/kurt-sudo420/BadToken-HYDRA/actions/runs/44104851532). Remaining validation includes real-model runs, manual side-panel ergonomics, and policy-specific scoring review. Generic adapters, model-generated attacker strategies, configurable per-strategy corpora, retention controls, and complete existing dashboard-schema integration remain limitations.
 
 References: [Chrome Side Panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel), [Garak plugins](https://reference.garak.ai/en/latest/_plugins.html), [PyRIT](https://azure.github.io/PyRIT/). Implementation follows pinned source APIs.

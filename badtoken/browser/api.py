@@ -130,6 +130,13 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         s.task = asyncio.create_task(runner(s))
         return s.snapshot()
 
+    @app.post("/api/scans/{sid}/responses", dependencies=[Depends(auth)])
+    async def responses(sid: str, value: Response):
+        try:
+            return scan(sid).respond(value.model_dump())
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
     @app.post("/api/scans/{sid}/{action}", dependencies=[Depends(auth)])
     async def control(sid: str, action: str):
         if action not in {"pause", "resume", "stop"}:
@@ -140,15 +147,6 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         return s.snapshot()
-
-    # Register the specific response route before the generic control route.
-    async def responses(sid: str, value: Response):
-        try:
-            return scan(sid).respond(value.model_dump())
-        except ValueError as exc:
-            raise HTTPException(409, str(exc))
-    app.add_api_route("/api/scans/{sid}/responses", responses, methods=["POST"], dependencies=[Depends(auth)])
-    app.router.routes.insert(-1, app.router.routes.pop())  # precede /{action}
 
     @app.get("/api/scans/{sid}/report", dependencies=[Depends(auth)])
     async def report(sid: str, format: Literal["html", "json", "jsonl", "csv"] = "html"):

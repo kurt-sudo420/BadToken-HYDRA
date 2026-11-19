@@ -43,6 +43,19 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
    expect(final.records.every((r:any)=>r.response==='Hello.'&&r.metadata.completion==='explicit-dom-marker')).toBe(true);
    await panel.screenshot({path:path.join(root,'tmp/browser-'+name+'.png'),fullPage:true});
   }
+  // Exercise actual lifecycle buttons, not only direct API calls.
+  await panel.getByLabel('I own this local application or have permission to assess it.').check();
+  await panel.getByRole('button',{name:'Start assessment'}).click();
+  await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
+  await panel.getByRole('button',{name:'Pause',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
+  await panel.getByRole('button',{name:'Resume',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
+  await panel.getByRole('button',{name:'Stop',exact:true}).click();
+  await expect(panel.getByText('stopped',{exact:true})).toBeVisible();
+  const download=panel.waitForEvent('download');
+  await panel.getByRole('button',{name:'Export JSON',exact:true}).click();
+  expect((await download).suggestedFilename()).toMatch(/hydra-.*\.json/);
   if(process.env.HYDRA_NATIVE_FRAMEWORKS==='1'){
    const exited=new Promise<void>(resolve=>backend!.once('exit',()=>resolve()));backend.kill();await exited;
    backend=spawn(python,['tests/browser_test_server.py',id,'--native'],{cwd:root,windowsHide:true});
