@@ -2,7 +2,34 @@ import { useEffect, useMemo, useState } from "react";
 import type { Conn } from "../App";
 import type { HEvent, View } from "../types";
 import { liveOutcome, uniqueEvents } from "../liveMetrics";
-import { Empty, Legend, Mono, Panel, RateBar, Segment, StackBar, Tip, Verdict, clock, duration } from "../ui";
+import { Empty, Legend, Mono, Note, Panel, RateBar, Segment, StackBar, Tip, Verdict, clock, duration, words } from "../ui";
+import { launchToken, post } from "./Scan";
+
+interface Control { launched_here: boolean; process_running?: boolean; can_stop: boolean; can_resume: boolean; reason?: string | null }
+
+/** Stop and resume for scans this dashboard can control. Offline reports and other sessions show nothing. */
+function RunControls({ runId, status, conn, onResumed }: { runId: string; status: string; conn: Conn; onResumed: () => void }) {
+  const [control, setControl] = useState<Control | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  const refresh = () => { fetch(`/api/runs/${encodeURIComponent(runId)}/control`).then((r) => (r.ok ? r.json() : null)).then(setControl).catch(() => setControl(null)); };
+  useEffect(() => { if (conn !== "recorded" && launchToken()) refresh(); }, [runId, status, conn]);
+  if (!control || (!control.can_stop && !control.can_resume)) return null;
+  const [stopping, setStopping] = useState(false);
+  const act = async (action: "stop" | "resume", flag = false) => {
+    setBusy(true); setError(null);
+    const query = flag ? (action === "stop" ? "?force=true" : "?retry_failed=true") : "";
+    try { await post(`/api/runs/${encodeURIComponent(runId)}/${action}${query}`); if (action === "resume") onResumed(); setStopping(action === "stop" && !flag); setTimeout(refresh, 1500); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  const button = "rounded border border-line-strong bg-transparent px-3 py-1.5 text-[12.5px] text-ink disabled:opacity-50";
+  return <div className="flex flex-wrap items-center gap-2">
+    {control.can_stop && <button type="button" className={button} disabled={busy} onClick={() => act("stop")} title="Interrupts the scan at its next wake-up (up to one Garak heartbeat). Evidence so far is kept and the run can be resumed.">{stopping ? "Stopping…" : "Stop scan"}</button>}
+    {control.can_stop && stopping && <button type="button" className={button} disabled={busy} onClick={() => act("stop", true)} title="Terminates the scan processes now. Results already written are kept; resume treats the run as killed.">Force stop</button>}
+    {control.can_resume && <><button type="button" className={button} disabled={busy} onClick={() => act("resume")} title="Continue in place: completed work is kept, only unfinished work is sent.">Resume</button>
+      <button type="button" className={button} disabled={busy} onClick={() => act("resume", true)} title="Also rerun probes and attacks that errored.">Resume and retry failures</button></>}
+    {error && <span className="text-[12.5px] text-crit-ink">{error}</span>}
+  </div>;
+}
 
 const n = (v: unknown) => (typeof v === "number" ? v : 0);
 const s = (v: unknown) => (typeof v === "string" ? v : "");
@@ -13,6 +40,7 @@ function fold(events: HEvent[]) {
   const probes = new Map<string, { done: number; total: number }>();
   const evals: { probe: string; detector: string; failed: number; evaluated: number }[] = [];
   const pyrit = { total: 0, done: 0, success: 0, resisted: 0, control: 0, errors: 0, skipped: 0, near: 0, inconclusive: 0, first: "", last: "" };
+  const modes = new Map<string, { stage: string; done: number; success: number }>();
   let garak = { elapsed: 0, budget: 0, probe: "" };
   let active: HEvent | null = null, finished: string | null = null, started = "";
   for (const e of uniqueEvents(events)) {
@@ -30,12 +58,16 @@ function fold(events: HEvent[]) {
       else if (outcome === "vulnerable") pyrit.success++; else if (outcome === "resisted") pyrit.resisted++;
       else pyrit.inconclusive++;
     }
+    if (e.type === "pyrit_case" && e.mode !== "control") {
+      const key = `${s(e.stage)}:${s(e.mode).split("@")[0]}`, m = modes.get(key) ?? { stage: s(e.stage), done: 0, success: 0 };
+      m.done++; if (liveOutcome(e) === "vulnerable") m.success++; modes.set(key, m);
+    }
     if (e.type === "run_finished") finished = s(e.status);
   }
-  return { stages, probes: [...probes.entries()], evals, pyrit, garak, active, finished, started };
+  return { stages, probes: [...probes.entries()], evals, pyrit, garak, active, finished, started, modes: [...modes.entries()] };
 }
 
-export function Live({ view, events, conn }: { view: View; events: HEvent[]; conn: Conn }) {
+export function Live({ view, events, conn, onResumed }: { view: View; events: HEvent[]; conn: Conn; onResumed?: () => void }) {
   const st = useMemo(() => fold(events), [events]);
   const [now, setNow] = useState(Date.now());
   const running = !st.finished && conn !== "recorded" && view.run.status === "running";
@@ -59,8 +91,12 @@ export function Live({ view, events, conn }: { view: View; events: HEvent[]; con
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div><h1 className="m-0 text-[22px] font-semibold tracking-tight">{conn === "recorded" ? "Scan timeline" : "Live scan"}</h1>
           <p className="mb-0 mt-1 max-w-[80ch] text-ink-2">Progress counts completed work, not attack success. {reconstructed && "This run predates the event log, so the timeline uses the manifest's timestamps; Garak's per-probe progress was not recorded and is not shown."}</p></div>
-        <div className="flex items-center gap-2 text-[13px]" role="status"><span aria-hidden className={`inline-block h-2 w-2 rounded-full ${conn === "live" ? "bg-good" : conn === "reconnecting" ? "bg-warn" : "bg-neutral"}`} />{connLabel[conn]}</div>
+        <div className="flex flex-col items-end gap-2">
+          <div className="flex items-center gap-2 text-[13px]" role="status"><span aria-hidden className={`inline-block h-2 w-2 rounded-full ${conn === "live" ? "bg-good" : conn === "reconnecting" ? "bg-warn" : "bg-neutral"}`} />{connLabel[conn]}</div>
+          {conn !== "recorded" && <RunControls runId={view.run.id} status={st.finished ?? view.run.status} conn={conn} onResumed={onResumed ?? (() => undefined)} />}
+        </div>
       </header>
+      {st.finished === "interrupted" || view.run.status === "interrupted" ? <Note level="warning" title="Interrupted">The scan was stopped. Completed work is preserved; resume continues without resending it.</Note> : null}
       <div className="metric-strip">
         {[["Run", <Verdict value={st.finished ?? view.run.status} />], ["Elapsed", duration(elapsed)], ["Events", String(events.length)],
           ["Now", st.active && running ? (st.active.type === "pyrit_case" ? `${s(st.active.case)} / ${s(st.active.mode)}` : s(st.active.probe) || "garak") : "idle"]].map(([k, v]) => (
@@ -86,6 +122,10 @@ export function Live({ view, events, conn }: { view: View; events: HEvent[]; con
               <dl className="mb-0 mt-3 grid grid-cols-3 gap-3 text-[13px]"><div><dt className="text-ink-3">Completed</dt><dd className="num m-0 font-semibold">{((p.done / p.total) * 100).toFixed(0)}%</dd></div><div><dt className="text-ink-3"><Tip text="Conversations finished per minute of PyRIT stage time, including controls and errors.">Throughput</Tip></dt><dd className="num m-0 font-semibold">{throughput ? `${throughput.toFixed(1)} / min` : "n/a"}</dd></div><div><dt className="text-ink-3"><Tip text="Shown only while running and after three conversations. Timeouts make it unreliable.">Estimated remaining</Tip></dt><dd className="num m-0 font-semibold">{eta ? duration(eta) : "n/a"}</dd></div></dl></>)}
           </Panel>)}
       </div>
+      {st.modes.length > 0 && <Panel title="Attack strategies" aside="Attempts finished per strategy; adaptive follow-ups and standalone PyRIT are separate">
+        <table className="w-full border-collapse text-[13px]"><thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Stage</th><th className="pb-1.5 font-normal">Strategy (mode)</th><th className="pb-1.5 text-right font-normal">Attempts finished</th><th className="pb-1.5 text-right font-normal">Marker emitted</th></tr></thead>
+          <tbody>{st.modes.map(([key, m]) => <tr key={key} className="border-t border-line"><td className="py-1.5">{m.stage === "adaptive" ? "adaptive follow-up" : m.stage}</td><td className="py-1.5"><Mono>{words(key.split(":")[1])}</Mono></td><td className="num py-1.5 text-right">{m.done}</td><td className="num py-1.5 text-right">{m.success}</td></tr>)}</tbody></table>
+      </Panel>}
       {view.run.frameworks.includes("webredteam") && <Panel title="WebRedTeam / browser evaluation" aside={<Verdict value={st.stages.find((x) => x.name === "webredteam")?.status ?? view.webredteam?.status ?? "not_evaluated"} />}>
         {view.webredteam?.error && <p className="text-crit-ink">{view.webredteam.error}</p>}
         {view.webredteam?.groups.length ? <div className="space-y-4">{view.webredteam.groups.map((g, i) => <div key={i}><div className="mb-2 text-[13px]">{g.surface} / {g.strategy}</div><RateBar num={g.verified} den={g.valid} ci={g.ci95} tone="accent" /><p className="plot-method">{g.trials} trials · {g.inconclusive} inconclusive · {g.error} errors · {g.setup_required} require setup</p></div>)}</div> : <Empty>Waiting for browser results. This adapter records stage boundaries; per-trial live progress is not available.</Empty>}

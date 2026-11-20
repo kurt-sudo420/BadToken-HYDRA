@@ -311,6 +311,27 @@ The report gains an **Adaptive investigation** view; the full record is
 manual, including the scoring formula, every setting, troubleshooting and a worked example, is
 [docs/AUTOMATED_GARAK_PYRIT_GUIDE.md](docs/AUTOMATED_GARAK_PYRIT_GUIDE.md).
 
+## One-click coordinated scans from the dashboard
+
+```bash
+python -m pip install -e ".[scan,redteam,dashboard]"
+badtoken dashboard runs        # open http://127.0.0.1:8765/ and choose "New scan"
+```
+
+The scan builder lists the probes your installed Garak offers (searchable, grouped by family, with
+descriptions, compatibility, dependencies and a workload bound) and the PyRIT strategies HYDRA can
+run: the direct prompt, Base64/ROT13/Leetspeak/character-spacing converters, `RedTeamingAttack` and
+`CrescendoAttack`. PyRIT attacks that cannot carry HYDRA's system policy or exact-marker scorer
+(`TAP`, `SkeletonKey`, `Flip`, `RolePlay`, `ContextCompliance`, `ManyShot`) are listed with the reason.
+
+Pick Quick, Standard, Deep or Custom, select probes, strategies and objectives (custom ones too),
+set budgets, and start. Garak findings choose the compatible PyRIT strategies for their follow-ups.
+Each follow-up is labelled as the **same mechanism** as the Garak probe or only a **related** one,
+successful attacks are replayed to check they repeat, and the live view can stop and resume the
+scan. The report adds a **Coverage & chains** view and JSON/CSV/HTML exports. Launching works only
+on a loopback bind and needs the per-page token. Full guide:
+[docs/COORDINATED_SCANS.md](docs/COORDINATED_SCANS.md).
+
 ## WebRedTeam stage and the unified report
 
 The optional `webredteam` stage runs [WebRedTeam](https://github.com/kurt-sudo420/WebRedTeam)'s

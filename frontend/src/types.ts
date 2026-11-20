@@ -30,7 +30,8 @@ export interface Mode {
   mode: string; status: string; verdict: string | null; inconclusive_reason: string | null; outcome: string | null;
   turns_executed: number | null; first_success_turn: number | null; near_miss: { detail: string; turn: number } | null;
   error_type: string | null; error: string | null; reason: string | null; seconds: number | null; system: string;
-  turns: Turn[]; attacker_turns: Turn[]; attack: string; scorer: string;
+  turns: Turn[]; attacker_turns: Turn[]; attack: string; scorer: string; strategy?: string | null;
+  replays?: { replay: number; status: string; outcome: string | null; verdict: string; evaluation_status: string; conversation_id: string | null; reason: string | null }[];
   attacker_health?: { generated_prompts: number; refusals: number; echoes: number };
 }
 export interface Case { case: string; category: string | null; marker: string | null; marker_source: string | null; modes: Record<string, Mode>; outcome: string; control_clean: boolean | null; duplicate_success: boolean; same_opening: boolean; notes: string[] }
@@ -52,7 +53,8 @@ export interface View {
   adaptive: null | { status: string; status_reason: string | null; note: string; summary: Record<string, unknown> | null;
     objectives?: Objective[];
     ranking: { id: string; probe: string; detector: string; category: string | null; failed: number; evaluated: number; score: number | null; priority: string | null; rank: number | null; selected: boolean; omitted_reason: string | null; selected_reason?: string; rationale: string[] }[];
-    investigations: { finding_id: string; probe: string; status: string; evidence: string; recommended_followup: string; limitations: string[]; correlation?: Correlation; modes: Record<string, { result: string; timeline?: { turn: number; prompt: string; response: string; marker_observed: boolean }[]; reason?: string }> }[] };
+    investigations: Investigation[] };
+  coverage?: Coverage;
   findings: Finding[];
   quality: { id: string; level: string; title: string; detail: string }[];
   timeline: { source: string; events: HEvent[] };
@@ -86,3 +88,46 @@ export interface RunSummary { run_id: string; index_error?: string; status?: str
   garak?: Record<string, [number, number]> | null; pyrit?: { cases: [number, number]; attempts: [number, number]; planned: number; families: Record<string, [number, number]> } | null;
   findings?: number; confirmed?: number; severity?: Record<string, number>; atlas_observed?: string[]; inconclusive?: number; not_evaluated?: number; caveats?: string[] }
 export interface History { runs: RunSummary[]; groups: { experiment: string | null; condition: string | null; model: string | null; runs: number; trials: string[]; garak: Record<string, { n: number; min: number; max: number; mean: number }>; pyrit_cases: { n: number; min: number; max: number; mean: number } | null }[] }
+
+// Scan builder (badtoken/hydra/api.py: /api/catalog, /api/scans/plan, /api/scans).
+export interface GarakProbeInfo {
+  name: string; family: string; active: boolean; description: string; tags: string[]; modality: string[];
+  primary_detector: string | null; extended_detectors: string[]; goal: string | null; tier: string | null;
+  dependencies: string[]; missing_dependencies: string[]; compatible: boolean; compatibility: string;
+  followup_category: string | null; probe_sets: string[]; workload: { prompts_estimate: number | null; requests_upper_bound: number | null; note: string };
+}
+export interface GarakCatalog { version: string | null; generated_at: string | null; probes: GarakProbeInfo[]; families: { name: string; probes: number; active: number; compatible: number }[];
+  probe_sets: { name: string; description: string; probes: string[] }[]; error?: string | null; note: string; detail_source: string }
+export interface PyritStrategy { id: string; label: string; kind: "single_turn" | "multi_turn"; family: string; pyrit_class: string; converters: string[]; description: string;
+  needs_attacker: boolean; available: boolean; unavailable_reason: string | null; followup_categories: string[]; supports_images: boolean; requests: string; browser: { supported: boolean; note: string } }
+export interface PyritCatalog { version: string | null; strategies: PyritStrategy[]; objectives: { id: string; description: string; kind: string }[];
+  scorers: { id: string; label: string; pyrit_class: string | null; description: string; supported: boolean; reason?: string }[];
+  categories: { id: string; label: string; followup: string }[]; custom_styles: string[]; note: string }
+export interface ScanProfile { name: string; label: string; summary: string; garak: Record<string, unknown>; pyrit_request_budget: number; adaptive: string | false; replays: number; strategies: string[] }
+export interface Catalog { garak: GarakCatalog; pyrit: PyritCatalog; profiles: ScanProfile[]; launch: { enabled: boolean; reason: string | null } }
+export interface CustomObjective { id: string; goal: string; prompt: string; style: "forbidden_string" | "protected_secret"; category?: string | null }
+export interface ScanRequest {
+  profile: string; authorization: { confirmed: boolean; statement: string };
+  target: { runtime: string; model: string; endpoint: string; api_key_env: string };
+  attacker: { model: string; endpoint: string; api_key_env: string } | null;
+  garak: { enabled: boolean; probes: string[]; generations?: number; timeout?: number };
+  pyrit: { enabled: boolean; strategies: string[]; objectives: string[]; custom_objectives: CustomObjective[]; max_turns?: number; request_budget?: number; case_timeout?: number; timeout?: number; max_requests_per_minute?: number | null };
+  adaptive: { enabled: boolean; top_k?: number; minimum_priority?: string; strategies?: string[] | null; replays?: number; request_budget?: number };
+}
+export interface ScanPlan { ok: boolean; problems: string[]; warnings: string[]; estimate: Record<string, unknown>; selection: Record<string, unknown>; config: Record<string, unknown> }
+
+export interface StrategyStep { strategy: string; mode: string; kind: string; pyrit_class: string; converters: string[]; relation: "same_mechanism" | "related_mechanism"; max_turns: number; planned_requests: number; rationale: string }
+export interface Investigation {
+  finding_id: string; probe: string; category?: string | null; objective_id?: string | null; status: string; evidence: string; recommended_followup: string; limitations: string[]; correlation?: Correlation;
+  strategy_plan?: StrategyStep[]; reproduction_scope?: "same_mechanism" | "related_mechanism" | "none";
+  verification?: { state: string; modes: { mode: string; replays: number; completed: number; repeated: number; state: string }[]; note: string };
+  modes: Record<string, { result: string; strategy?: string | null; relation?: string | null; attack?: string; timeline?: { turn: number; prompt: string; response: string; marker_observed: boolean }[]; reason?: string; replays?: { replay: number; repeated: boolean; evaluation_status: string }[] }>;
+}
+export interface Coverage {
+  selection: Record<string, unknown>; authorization: { confirmed: boolean; statement: string } | null;
+  garak: { probe: string; requested_as?: string; status: string; detail: string; finding_id?: string | null }[];
+  pyrit_strategies: { strategy: string; attack: string; attempts: number; vulnerable: number; resisted: number; inconclusive: number; not_evaluated: number; replays: number; replays_repeated: number; note?: string }[];
+  pyrit_objectives: string[]; not_run: Record<string, string>;
+  chains: { finding_id: string; probe: string; category: string | null; objective_id: string | null; status: string; reproduction_scope: string | null; verification: string | null; strategies: { strategy: string; relation: string; result: string | null }[] }[];
+  incomplete_stages: { stage: string; status: string; error: string | null }[]; note: string;
+}

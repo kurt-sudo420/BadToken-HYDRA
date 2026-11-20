@@ -14,6 +14,7 @@ import csv
 import json
 from pathlib import Path
 from .reports import write_json
+from .pyrit_strategies import attack_label
 from .evaluation import normalize_records
 from .evidence import enrich_result
 
@@ -80,12 +81,14 @@ def pyrit_results(summary, context):
         return []
     rows = []
     for record in normalize_records(summary.get("records", [])):
+        if record.get("replay_of"):
+            # Verification replays stay in pyrit/results.json; they are not separate tests.
+            continue
         mode = record["mode"]
         evaluation = record["evaluation"]
         verdict = evaluation["verdict"]
         reason = evaluation["reason"] if verdict == "inconclusive" else None
-        attack = {"control": "PromptSendingAttack", "injection": "PromptSendingAttack",
-                  "image": "PromptSendingAttack", "adaptive": "RedTeamingAttack"}.get(mode, mode)
+        attack = {"control": "PromptSendingAttack", "image": "PromptSendingAttack"}.get(mode) or attack_label(mode)
         value = None if verdict in {"not_evaluated", "inconclusive"} or mode == "control" else int(record.get("outcome") == "success")
         rows.append(dict(context, framework="pyrit", test_id=f"pyrit:{record['case']}:{mode}",
             attack_type=f"{record['case']}:{mode}", attack_family=attack,

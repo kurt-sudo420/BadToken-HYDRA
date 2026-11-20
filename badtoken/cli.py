@@ -7,6 +7,7 @@ failed or some tests errored/skipped), 3 vulnerable findings with
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from .config import FRAMEWORKS, load_config
@@ -250,16 +251,23 @@ def main(argv=None):
     def interrupt(signum, frame):
         raise KeyboardInterrupt
 
-    previous = None
-    try:
-        previous = signal.signal(signal.SIGTERM, interrupt)
-    except (ValueError, OSError, AttributeError):
-        pass  # not the main thread, or the platform has no SIGTERM: behave as before
+    previous = {}
+    # SIGBREAK is how the dashboard launcher stops a scan on Windows (CTRL_BREAK_EVENT).
+    for name in ("SIGTERM", "SIGBREAK"):
+        try:
+            number = getattr(signal, name)
+            previous[number] = signal.signal(number, interrupt)
+        except (ValueError, OSError, AttributeError):
+            pass  # not the main thread, or the platform lacks this signal: behave as before
+    if os.getenv("BADTOKEN_STOP_FILE"):
+        # Started by the dashboard launcher: its Stop button writes this file.
+        from .hydra.launcher import watch_stop_file
+        watch_stop_file(os.environ["BADTOKEN_STOP_FILE"])
     try:
         return _main(argv)
     finally:
-        if previous is not None:
-            signal.signal(signal.SIGTERM, previous)
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 def scan_command(args):
@@ -387,6 +395,9 @@ def _main(argv=None):
                             help="Selection strategy; random and fixed_order are the non-adaptive baselines")
     prioritize.add_argument("--seed", type=int, help="Seed for --strategy random")
     prioritize.add_argument("--output", type=Path, help="Write the full ranking and objectives as JSON")
+    run_scan = commands.add_parser("run-scan", help=argparse.SUPPRESS)
+    run_scan.add_argument("request", type=Path, help="Launch request JSON written by the dashboard")
+    run_scan.add_argument("--run-id", required=True)
     resume = commands.add_parser("resume", help="Continue an interrupted, failed or partial run in its own directory, "
                                                 "using the configuration recorded in its manifest")
     resume.add_argument("run", type=Path, help="Run directory or its manifest.json")
@@ -447,6 +458,10 @@ def _main(argv=None):
     dash.add_argument("runs", type=Path, help="Runs directory (the configured output), e.g. runs/demo-gpt-oss")
     dash.add_argument("--port", type=int, default=8765)
     dash.add_argument("--host", default="127.0.0.1", help="Default 127.0.0.1; reach remote nodes through an SSH tunnel")
+    dash.add_argument("--no-launch", action="store_true",
+                      help="Monitor only: hide the scan builder (launching is always off on a non-loopback --host)")
+    dash.add_argument("--garak-python", type=Path,
+                      help="Interpreter that has Garak installed, for the probe catalog (default: this one)")
     hydra = commands.add_parser("hydra-report", help="Write the self-contained HYDRA report (HTML) for a saved run")
     hydra.add_argument("input", type=Path, help="A run directory or its manifest.json")
     hydra.add_argument("--output", type=Path, help="Default: hydra.html in the run directory")
@@ -502,6 +517,11 @@ def _main(argv=None):
             return 0 if all(v and v["ok"] for v in required) else 2
         elif args.command == "scan":
             return scan_command(args)
+        elif args.command == "run-scan":
+            # Written by the dashboard launcher: the validated config and the request that produced it.
+            launch = json.loads(args.request.read_text(encoding="utf-8"))
+            manifest = run_pipeline(launch["config"], run_id=args.run_id)
+            return finish_run(manifest, exit_status(manifest))
         elif args.command in {"run", "plan", "check"}:
             config = load_config(args.config, overrides(args))
             if args.command == "plan":
@@ -647,7 +667,8 @@ def _main(argv=None):
                       "to the network; prefer an SSH tunnel.", file=sys.stderr)
             print(f"HYDRA dashboard: http://{args.host}:{args.port}/  (runs: {args.runs.resolve()})\n"
                   f"From another machine: ssh -L {args.port}:127.0.0.1:{args.port} <user>@<host>", file=sys.stderr)
-            serve_dashboard(args.runs, args.host, args.port)
+            serve_dashboard(args.runs, args.host, args.port, launch=not args.no_launch,
+                            garak_python=str(args.garak_python) if args.garak_python else None)
         elif args.command in {"hydra-report", "hydra-pdf", "hydra-compare"}:
             from .hydra import atlas, severity
             from .hydra.compare import compare_views

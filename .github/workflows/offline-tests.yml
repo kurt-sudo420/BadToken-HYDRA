@@ -88,8 +88,8 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install CPU-only PyTorch (avoids multi-GB CUDA wheels)
         run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - name: Install Garak + PyRIT extras
-        run: python -m pip install -e ".[scan,redteam,images]"
+      - name: Install Garak + PyRIT extras (+ dashboard, for the scan launcher tests)
+        run: python -m pip install -e ".[scan,redteam,images,dashboard]" httpx
       - name: Doctor
         run: python -m badtoken doctor
       - name: Integration tests (real Garak + PyRIT)

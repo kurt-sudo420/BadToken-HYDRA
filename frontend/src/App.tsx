@@ -10,6 +10,8 @@ import { Atlas } from "./views/Atlas";
 import { Compare, EvidenceExplorer, HistoryView, WebRedTeam } from "./views/Research";
 import { HydraMark } from "./components/Instrument";
 import { Analytics } from "./views/Analytics";
+import { Scan } from "./views/Scan";
+import { Coverage } from "./views/Coverage";
 
 type Embedded = { mode: "report"; view: View; comparison?: Comparison; history?: History } | null;
 function embedded(): Embedded {
@@ -36,6 +38,7 @@ export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => { setMenuOpen(false); mainRef.current?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, [hash]);
   const lastSeq = useRef(0);
+  const [streamKey, setStreamKey] = useState(0);  // bumped after a resume: the earlier stream has ended
   const [history, setHistory] = useState<History | null>(report?.history ?? null);
   useEffect(() => {
     if (report || section !== "history") return;
@@ -60,7 +63,7 @@ export default function App() {
         const r = await fetch("/api/runs"); const body = await r.json();
         if (stop) return;
         setRuns(body.runs); setRunId((current) => current ?? body.runs[0]?.run_id ?? null);
-        if (!body.runs.length) setError("No runs in this directory yet. Start one with: badtoken run <config>");
+        if (!body.runs.length) setError("No runs in this directory yet. Start one from New scan, or with: badtoken run <config>");
       } catch { if (!stop) setError("Cannot reach the dashboard server. Is `badtoken dashboard` still running?"); }
     };
     tick(); const timer = setInterval(tick, 10000);
@@ -84,11 +87,14 @@ export default function App() {
     });
     source.addEventListener("end", () => { setConn("ended"); source.close(); loadView(runId); });
     return () => source.close();
-  }, [report, runId, loadView]);
+  }, [report, runId, loadView, streamKey]);
 
   const timeline = events.length ? events : view?.timeline.events ?? [];
+  const started = useCallback((id: string) => { setRunId(id); location.hash = "#/live"; }, []);
   const nav: [string, string, number | null][] = [
+    ...(!report ? [["scan", "New scan", null] as [string, string, null]] : []),
     ["overview", "Assessment", null], ["live", report ? "Scan timeline" : "Live scan", null],
+    ...(view?.coverage ? [["coverage", "Coverage & chains", null] as [string, string, null]] : []),
     ["findings", "Findings", view?.findings.length ?? null],
     ...(view?.garak ? [["garak", "Garak analysis", null] as [string, string, null]] : []),
     ...(view?.pyrit ? [["pyrit", "PyRIT analysis", null] as [string, string, null]] : []),
@@ -116,8 +122,8 @@ export default function App() {
           </label>
         )}
         {[
-          { label: "01 / Assessment", keys: ["overview", "findings", "evidence"] },
-          { label: "02 / Evaluation", keys: ["live", "garak", "pyrit", "webredteam", "adaptive"] },
+          { label: "01 / Assessment", keys: ["overview", "coverage", "findings", "evidence"] },
+          { label: "02 / Evaluation", keys: ["scan", "live", "garak", "pyrit", "webredteam", "adaptive"] },
           { label: "03 / Research", keys: ["analytics", "atlas", "compare", "history", "methods"] },
         ].map((group) => <div className="nav-group" key={group.label}><div className="nav-group-label">{group.label}</div><ul>
           {group.keys.map((key) => nav.find((n) => n[0] === key)).filter((n): n is [string, string, number | null] => !!n).map(([key, label, count]) => <li key={key}>
@@ -135,10 +141,12 @@ export default function App() {
       </nav>
       <main id="main" ref={mainRef} tabIndex={-1} className="workspace">
         <div className="workspace-bar"><span>LLM SECURITY RESEARCH <span className="workspace-divider">/</span> {nav.find((n) => n[0] === section)?.[1] ?? "Assessment"}</span><span className="workspace-mode"><i />{report ? "OFFLINE REPORT" : conn.toUpperCase()}</span></div>
-        {error && !view && <p className="rounded-md border border-line bg-surface p-4 text-ink-2">{error}</p>}
-        {!view && !error && <div className="empty-state" role="status">Loading assessment…</div>}
+        {section === "scan" && !report && <Scan onStarted={started} />}
+        {section !== "scan" && error && !view && <p className="rounded-md border border-line bg-surface p-4 text-ink-2">{error}</p>}
+        {section !== "scan" && !view && !error && <div className="empty-state" role="status">Loading assessment…</div>}
         {view && section === "overview" && <Overview view={view} />}
-        {view && section === "live" && <Live view={view} events={timeline} conn={conn} />}
+        {view && section === "live" && <Live view={view} events={timeline} conn={conn} onResumed={() => setStreamKey((k) => k + 1)} />}
+        {view && section === "coverage" && <Coverage view={view} live={!report} />}
         {view && section === "findings" && <Findings view={view} selected={arg} />}
         {view?.garak && section === "garak" && <Garak view={view} focus={arg} />}
         {view?.pyrit && section === "pyrit" && <Pyrit view={view} focus={arg} />}
@@ -150,7 +158,7 @@ export default function App() {
         {view && section === "history" && <HistoryView history={history} current={view.run.id} />}
         {view && section === "methods" && <Methods view={view} />}
         {view && section === "analytics" && <Analytics view={view} />}
-        {view && !nav.some((n) => n[0] === section) && <div className="empty-state">This section is not available for this run. <a href="#/overview">Return to assessment</a></div>}
+        {view && section !== "scan" && !nav.some((n) => n[0] === section) && <div className="empty-state">This section is not available for this run. <a href="#/overview">Return to assessment</a></div>}
         <footer className="workspace-footer"><span>BADTOKEN / HYDRA</span><span>Evidence-led model evaluation</span></footer>
       </main>
     </div>

@@ -11,6 +11,7 @@ import importlib.metadata
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from .cases import load_cases
+from .cases import load_cases, select_cases
 from .checks import PINNED, check_model, version_problem
 from .config import enabled_frameworks
 from .errors import StageError
@@ -54,7 +55,10 @@ def preflight(config):
         installed = versions()
         if not installed["torch"] or not installed["transformers"]:
             raise RuntimeError("Install badtoken[models] to prepare or serve Hugging Face models")
-    load_cases(config.get("cases"))
+    if config["pyrit"]["enabled"]:
+        pyrit_cases(config)
+    else:
+        load_cases(config.get("cases"))
     # Reused Garak evidence needs no Garak installation.
     problems = {name: problem for name in enabled_frameworks(config)
                 if not (name == "garak" and config["garak"].get("reuse_from"))
@@ -180,6 +184,12 @@ def reused_garak(source, target, directory):
     return ("partial" if summary.get("parse_errors") else "completed"), summary
 
 
+def pyrit_cases(c):
+    """The cases the standalone PyRIT stage sends: the case file or built-ins, narrowed and extended by selection."""
+    p = c["pyrit"]
+    return select_cases(c.get("cases"), p.get("objectives"), p.get("custom_objectives"))
+
+
 def pyrit_stage(c, target, directory):
     from .pyrit_adapter import evaluate
     attacker = c.get("attacker", target)
@@ -190,7 +200,7 @@ def pyrit_stage(c, target, directory):
         check_model(attacker, o["discovery_retries"], o["retry_delay"])
     options = dict(c["pyrit"], target_generation=c["target"]["generation"],
                    attacker_generation=c.get("attacker", c["target"])["generation"])
-    cases, resume = load_cases(c.get("cases")), None
+    cases, resume = pyrit_cases(c), None
     saved = directory / "pyrit" / "cases.json"
     if c.get("_resume") and saved.is_file() and (directory / "pyrit" / "results.json").is_file():
         # Continue with the exact cases already sent: default cases get new markers on every load.
@@ -328,7 +338,10 @@ def resume_run(path, retry_failed=False):
     return run_pipeline(config, resume={"manifest": manifest, "directory": directory, "retry_failed": bool(retry_failed)})
 
 
-def run_pipeline(config, resume=None):
+RUN_ID = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{8}$")
+
+
+def run_pipeline(config, resume=None, run_id=None):
     """Execute a config returned by load_config; return the final manifest.
 
     Never raises for stage failures: the manifest status is completed, partial,
@@ -349,7 +362,10 @@ def run_pipeline(config, resume=None):
         prior = {stage["name"]: stage["status"] for stage in resume["manifest"]["stages"]}
         c["_resume"] = {"retry_failed": resume["retry_failed"], "prior": prior}
     else:
-        run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+        if run_id is not None and not RUN_ID.match(run_id):
+            # A caller-chosen id (the dashboard launcher) must keep the standard, path-safe form.
+            raise ValueError(f"Invalid run id {run_id!r}")
+        run_id = run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
         directory = Path(c["output"]) / run_id
     # Index earlier runs once; the dashboard's history view links to their reports.
     history = run_history(c["output"], exclude=run_id, relative_to=directory)

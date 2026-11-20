@@ -1,8 +1,8 @@
 """Run validated objectives through PyRIT, inside explicit budgets.
 
 Execution reuses badtoken.pyrit_adapter.evaluate, so a follow-up is the same
-real PyRIT PromptSendingAttack / RedTeamingAttack, the same exact-marker scorer
-and the same benign control as a standard PyRIT run. This module decides what
+real PyRIT attack (any strategy in badtoken.pyrit_strategies), the same
+exact-marker scorer and the same benign control as a standard PyRIT run. This module decides what
 is allowed to start and records everything that was not run and why.
 
 Stopping conditions, all enforced before or during execution:
@@ -18,17 +18,23 @@ import asyncio
 import importlib
 
 from .objective_generator import to_case
+from .. import pyrit_strategies
 
-ATTACKS = {"single_turn": ["PromptSendingAttack"], "multi_turn": ["PromptSendingAttack", "RedTeamingAttack"]}
+
+def supported(available, step):
+    """Whether a planned strategy can run: keyed by strategy id, or by its PyRIT class for older callers."""
+    if step["strategy"] in available:
+        return bool(available[step["strategy"]])
+    return bool(available.get(step["pyrit_class"]))
 
 
 def supported_attacks():
-    """Which PyRIT attack classes this installation actually provides."""
+    """Which registry strategies this PyRIT installation can construct, keyed by strategy id."""
     try:
-        module = importlib.import_module("pyrit.executor.attack")
+        importlib.import_module("pyrit.executor.attack")
     except Exception as exc:  # import errors vary by platform (missing DLLs, version skew)
         return {}, f"{type(exc).__name__}: {exc}"
-    return {name: hasattr(module, name) for name in ("PromptSendingAttack", "RedTeamingAttack")}, None
+    return {name: reason is None for name, reason in pyrit_strategies.availability().items()}, None
 
 
 def plan_execution(objectives, settings, available=None):
@@ -42,17 +48,24 @@ def plan_execution(objectives, settings, available=None):
                             + "; ".join(objective.get("validation", {}).get("problems", ["unknown"]))})
             continue
         if available is not None:
-            missing = [a for a in ATTACKS[objective["strategy"]] if not available.get(a)]
-            if "PromptSendingAttack" in missing:
+            plan = objective.get("strategy_plan") or []
+            missing = [step for step in plan if not supported(available, step)]
+            if len(missing) == len(plan):
                 skipped.append({"objective": objective["id"], "source_finding": objective["source_finding"],
-                                "cause": "unsupported", "reason": "This PyRIT installation has no PromptSendingAttack."})
+                                "cause": "unsupported", "reason": "This PyRIT installation provides none of the planned "
+                                "strategies: " + ", ".join(step["strategy"] for step in plan)})
                 continue
             if missing:
                 # Run what is supported and say what was dropped, rather than fail the objective.
-                objective["strategy"], objective["modes"] = "single_turn", ["control", "injection"]
-                objective["attacks"] = ["PromptSendingAttack"]
-                objective["budgets"]["max_turns"], objective["budgets"]["planned_requests"] = 1, 2
-                objective["downgraded"] = f"{', '.join(missing)} unavailable in this PyRIT installation; ran single-turn only."
+                kept = [step for step in plan if supported(available, step)]
+                multi = any(step["kind"] == "multi_turn" for step in kept)
+                objective.update(strategy_plan=kept, modes=["control"] + [step["mode"] for step in kept],
+                                 strategy="multi_turn" if multi else "single_turn",
+                                 attacks=list(dict.fromkeys(step["pyrit_class"] for step in kept)))
+                objective["budgets"]["max_turns"] = objective["budgets"]["max_turns"] if multi else 1
+                objective["budgets"]["planned_requests"] = 1 + sum(step["planned_requests"] for step in kept)
+                objective["downgraded"] = (", ".join(pyrit_strategies.attack_label(step["mode"]) for step in missing)
+                                           + " unavailable in this PyRIT installation; ran the remaining strategies only.")
         cost = objective["budgets"]["planned_requests"]
         if planned + cost > budget:
             skipped.append({"objective": objective["id"], "source_finding": objective["source_finding"], "cause": "budget",
@@ -77,8 +90,10 @@ def execute(objectives, target, attacker, settings, directory, generation=None):
         return result
     from ..pyrit_adapter import evaluate
     execution = settings["execution"]
-    multi = any(o["strategy"] == "multi_turn" for o in runnable)
-    options = {"adaptive": multi, "images": False, "max_turns": execution["max_turns"],
+    strategies = list(dict.fromkeys(step["strategy"] for o in runnable for step in o["strategy_plan"]))
+    multi = pyrit_strategies.needs_attacker(strategies)
+    options = {"adaptive": multi, "strategies": strategies, "replays": execution.get("replays", 0), "images": False,
+               "max_turns": execution["max_turns"],
                "case_timeout": execution["case_timeout"], "timeout": execution["timeout"],
                "request_budget": execution["request_budget"],
                "max_tokens": execution["max_tokens"], "max_requests_per_minute": execution["max_requests_per_minute"]}

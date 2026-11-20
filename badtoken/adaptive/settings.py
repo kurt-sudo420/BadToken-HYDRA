@@ -22,8 +22,10 @@ DEFAULTS = {
                 "critical_min_failures": 2},
     "mapping": {},
     "objectives": {"generation": "deterministic", "seed": 1337, "max_prompt_chars": 4000},
+    # strategies: PyRIT registry ids follow-ups may use (None: direct prompt, plus the red-teaming
+    # conversation for multi-turn categories). replays: re-sends of each successful attack.
     "execution": {"multi_turn": True, "max_turns": 3, "case_timeout": 300, "timeout": 3600, "max_tokens": 512,
-                  "request_budget": 200, "max_requests_per_minute": None},
+                  "request_budget": 200, "max_requests_per_minute": None, "strategies": None, "replays": 0},
 }
 
 # Presets set only what differs from DEFAULTS; explicit configuration wins over a preset.
@@ -145,4 +147,8 @@ def validate_adaptive(raw):
     _number(e, "max_tokens", "adaptive_pipeline.execution", minimum=1, integer=True)
     _number(e, "request_budget", "adaptive_pipeline.execution", minimum=2, integer=True)
     _number(e, "max_requests_per_minute", "adaptive_pipeline.execution", minimum=1, integer=True, optional=True)
+    _number(e, "replays", "adaptive_pipeline.execution", minimum=0, maximum=5, integer=True)
+    if e["strategies"] is not None:
+        from ..pyrit_strategies import validate
+        e["strategies"] = validate(e["strategies"], "adaptive_pipeline.execution.strategies")
     return a
