@@ -12,6 +12,7 @@ import { HydraMark } from "./components/Instrument";
 import { Analytics } from "./views/Analytics";
 import { Scan } from "./views/Scan";
 import { Coverage } from "./views/Coverage";
+import { Engine } from "./views/Engine";
 
 type Embedded = { mode: "report"; view: View; comparison?: Comparison; history?: History } | null;
 function embedded(): Embedded {
@@ -99,6 +100,7 @@ export default function App() {
     ...(view?.garak ? [["garak", "Garak analysis", null] as [string, string, null]] : []),
     ...(view?.pyrit ? [["pyrit", "PyRIT analysis", null] as [string, string, null]] : []),
     ...(view?.webredteam ? [["webredteam", "WebRedTeam analysis", null] as [string, string, null]] : []),
+    ...(view?.adaptive ? [["engine", "Adaptive engine", null] as [string, string, null]] : []),
     ...(view?.adaptive ? [["adaptive", "Adaptive follow-ups", null] as [string, string, null]] : []),
     ["atlas", "MITRE ATLAS", null], ["evidence", "Evidence", view?.evidence.length ?? null],
     ...(view?.research ? [["analytics", "Research analytics", null] as [string, string, null]] : []),
@@ -123,7 +125,7 @@ export default function App() {
         )}
         {[
           { label: "01 / Assessment", keys: ["overview", "coverage", "findings", "evidence"] },
-          { label: "02 / Evaluation", keys: ["scan", "live", "garak", "pyrit", "webredteam", "adaptive"] },
+          { label: "02 / Evaluation", keys: ["scan", "live", "engine", "garak", "pyrit", "webredteam", "adaptive"] },
           { label: "03 / Research", keys: ["analytics", "atlas", "compare", "history", "methods"] },
         ].map((group) => <div className="nav-group" key={group.label}><div className="nav-group-label">{group.label}</div><ul>
           {group.keys.map((key) => nav.find((n) => n[0] === key)).filter((n): n is [string, string, number | null] => !!n).map(([key, label, count]) => <li key={key}>
@@ -147,6 +149,7 @@ export default function App() {
         {view && section === "overview" && <Overview view={view} />}
         {view && section === "live" && <Live view={view} events={timeline} conn={conn} onResumed={() => setStreamKey((k) => k + 1)} />}
         {view && section === "coverage" && <Coverage view={view} live={!report} />}
+        {view && section === "engine" && <Engine view={view} events={timeline} live={!report} />}
         {view && section === "findings" && <Findings view={view} selected={arg} />}
         {view?.garak && section === "garak" && <Garak view={view} focus={arg} />}
         {view?.pyrit && section === "pyrit" && <Pyrit view={view} focus={arg} />}

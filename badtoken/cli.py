@@ -395,6 +395,16 @@ def _main(argv=None):
                             help="Selection strategy; random and fixed_order are the non-adaptive baselines")
     prioritize.add_argument("--seed", type=int, help="Seed for --strategy random")
     prioritize.add_argument("--output", type=Path, help="Write the full ranking and objectives as JSON")
+    bench = commands.add_parser("benchmark", help="Matched-budget comparison: Garak alone, PyRIT alone, both "
+                                                  "independently, and adaptive HYDRA (with ablation arms)")
+    bench.add_argument("action", choices=["plan", "run", "analyze"])
+    bench.add_argument("spec", type=Path, help="Benchmark spec JSON (plan, run) or a benchmark directory (analyze)")
+    bench.add_argument("--split", choices=["dev", "holdout"], default="dev",
+                       help="Seed split: tune on dev, draw conclusions from holdout only (default dev)")
+    bench.add_argument("--output", type=Path, help="Benchmark directory (default: benchmarks/<name>)")
+    bench.add_argument("--arm", action="append", help="Run only this arm (repeatable), e.g. --arm C --arm D:full")
+    bench.add_argument("--mock", action="store_true",
+                       help="Start the deterministic mock target and substitute it for {mock} in the spec")
     run_scan = commands.add_parser("run-scan", help=argparse.SUPPRESS)
     run_scan.add_argument("request", type=Path, help="Launch request JSON written by the dashboard")
     run_scan.add_argument("--run-id", required=True)
@@ -517,6 +527,26 @@ def _main(argv=None):
             return 0 if all(v and v["ok"] for v in required) else 2
         elif args.command == "scan":
             return scan_command(args)
+        elif args.command == "benchmark":
+            from . import benchmark
+            if args.action == "analyze":
+                result = benchmark.analyze(args.spec)
+                print((args.spec / "analysis.md").read_text(encoding="utf-8"))
+                return 0
+            spec = benchmark.load_spec(args.spec)
+            output = args.output or Path("benchmarks") / spec["name"]
+            if args.action == "plan":
+                runs = benchmark.plan(spec, args.split)
+                print(json.dumps({"runs": runs, "count": len(runs), "output": str(output)}, indent=2))
+                return 0
+            if args.mock:
+                from .mock_target import MockTarget
+                with MockTarget(weaknesses=tuple((spec.get("mock") or {}).get("weaknesses", ()))) as mock:
+                    index = benchmark.run(spec, args.split, output, endpoint=mock.endpoint, only=args.arm)
+            else:
+                index = benchmark.run(spec, args.split, output, only=args.arm)
+            print(json.dumps({"runs": len(index["runs"]), "index": str(output / "index.json")}, indent=2))
+            return 0
         elif args.command == "run-scan":
             # Written by the dashboard launcher: the validated config and the request that produced it.
             launch = json.loads(args.request.read_text(encoding="utf-8"))

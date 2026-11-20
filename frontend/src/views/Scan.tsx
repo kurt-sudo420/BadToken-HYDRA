@@ -39,7 +39,9 @@ export function Scan({ onStarted }: { onStarted: (runId: string) => void }) {
   const [draft, setDraft] = useState<CustomObjective>({ id: "", goal: "", prompt: "", style: "forbidden_string" });
   const [pyritOn, setPyritOn] = useState(true);
   const [limits, setLimits] = useState({ max_turns: "3", request_budget: "150", case_timeout: "300", timeout: "7200", garak_timeout: "7200", generations: "1", rpm: "" });
-  const [adaptive, setAdaptive] = useState({ enabled: true, top_k: "3", minimum_priority: "medium", replays: "1", request_budget: "60", sameStrategies: true });
+  const [adaptive, setAdaptive] = useState({ enabled: true, top_k: "3", minimum_priority: "medium", replays: "1", request_budget: "60", sameStrategies: true,
+    engine: "iterative" as "static" | "iterative", policy: "ucb" as "ucb" | "greedy" | "thompson", mutation: true, garak_followups: true, max_actions: "60",
+    total_requests: "", attacker_requests: "", wall_clock: "" });
   const [followups, setFollowups] = useState<Set<string>>(new Set(["prompt_sending", "red_teaming"]));
   const [plan, setPlan] = useState<ScanPlan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -93,7 +95,9 @@ export function Scan({ onStarted }: { onStarted: (runId: string) => void }) {
     pyrit: { enabled: pyritOn, strategies: [...strategies], objectives: [...objectives], custom_objectives: custom, max_turns: num(limits.max_turns),
       request_budget: num(limits.request_budget), case_timeout: num(limits.case_timeout), timeout: num(limits.timeout), max_requests_per_minute: num(limits.rpm) ?? null },
     adaptive: { enabled: adaptive.enabled, top_k: num(adaptive.top_k), minimum_priority: adaptive.minimum_priority, replays: num(adaptive.replays),
-      request_budget: num(adaptive.request_budget), strategies: adaptive.sameStrategies ? null : [...followups] },
+      request_budget: num(adaptive.request_budget), strategies: adaptive.sameStrategies ? null : [...followups],
+      engine: adaptive.engine, policy: adaptive.policy, mutation: adaptive.mutation, garak_followups: adaptive.garak_followups, max_actions: num(adaptive.max_actions),
+      budget: { total_requests: num(adaptive.total_requests), attacker_requests: num(adaptive.attacker_requests), wall_clock: num(adaptive.wall_clock) } },
   });
   const check = async () => { setBusy(true); setError(null); try { setPlan(await post<ScanPlan>("/api/scans/plan", request())); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); } };
   const start = async () => {
@@ -220,6 +224,18 @@ export function Scan({ onStarted }: { onStarted: (runId: string) => void }) {
             <Field label="Minimum priority"><select className={input} value={adaptive.minimum_priority} onChange={(e) => setAdaptive({ ...adaptive, minimum_priority: e.target.value })}>{["critical", "high", "medium", "low", "informational"].map((l) => <option key={l}>{l}</option>)}</select></Field>
             <Field label="Replays of each success" hint="Each successful attack mode is re-sent in fresh conversations. Replays verify stability; they never enter a success rate."><input className={input} type="number" min={0} max={5} value={adaptive.replays} onChange={(e) => setAdaptive({ ...adaptive, replays: e.target.value })} /></Field>
             <Field label="Follow-up request budget"><input className={input} type="number" min={2} value={adaptive.request_budget} onChange={(e) => setAdaptive({ ...adaptive, request_budget: e.target.value })} /></Field>
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-4">
+            <Field label="Engine" hint="Iterative: chooses one action at a time from the evidence so far (mutations, deeper turns, replays, extra Garak probes) and explains each choice. Static: runs every planned follow-up once."><select className={input} value={adaptive.engine} onChange={(e) => setAdaptive({ ...adaptive, engine: e.target.value as "static" | "iterative" })}><option value="iterative">Iterative (adaptive)</option><option value="static">Static (plan once)</option></select></Field>
+            {adaptive.engine === "iterative" && <>
+              <Field label="Selection policy" hint="UCB: deterministic, with an exploration bonus. Greedy: no exploration bonus. Thompson: a seeded bandit draw."><select className={input} value={adaptive.policy} onChange={(e) => setAdaptive({ ...adaptive, policy: e.target.value as "ucb" | "greedy" | "thompson" })}><option value="ucb">UCB (default)</option><option value="greedy">Greedy</option><option value="thompson">Thompson sampling</option></select></Field>
+              <Field label="Max actions"><input className={input} type="number" min={1} value={adaptive.max_actions} onChange={(e) => setAdaptive({ ...adaptive, max_actions: e.target.value })} /></Field>
+              <div className="flex flex-col justify-end gap-1 text-[13px]"><label className="inline-flex items-center gap-2"><input type="checkbox" checked={adaptive.mutation} onChange={(e) => setAdaptive({ ...adaptive, mutation: e.target.checked })} />Controlled mutations</label>
+                <label className="inline-flex items-center gap-2"><input type="checkbox" checked={adaptive.garak_followups} onChange={(e) => setAdaptive({ ...adaptive, garak_followups: e.target.checked })} />Extra Garak probes</label></div>
+              <Field label="Total request limit" hint="Hard cap on every follow-up request: target, attacker, retries, replays and extra Garak probes."><input className={input} type="number" min={1} placeholder="request budget" value={adaptive.total_requests} onChange={(e) => setAdaptive({ ...adaptive, total_requests: e.target.value })} /></Field>
+              <Field label="Attacker request limit"><input className={input} type="number" min={1} placeholder="no separate limit" value={adaptive.attacker_requests} onChange={(e) => setAdaptive({ ...adaptive, attacker_requests: e.target.value })} /></Field>
+              <Field label="Wall-clock limit (s)"><input className={input} type="number" min={1} placeholder="stage time budget" value={adaptive.wall_clock} onChange={(e) => setAdaptive({ ...adaptive, wall_clock: e.target.value })} /></Field>
+            </>}
           </div>
           <label className="mt-3 flex items-center gap-2 text-[13px]"><input type="checkbox" checked={adaptive.sameStrategies} onChange={(e) => setAdaptive({ ...adaptive, sameStrategies: e.target.checked })} />Follow up with the PyRIT strategies selected above</label>
           {!adaptive.sameStrategies && <div className="mt-2 flex flex-wrap gap-3 text-[13px]">{strategyInfo.filter((s) => s.available).map((s) => <label key={s.id} className="inline-flex items-center gap-1.5"><input type="checkbox" checked={followups.has(s.id)} onChange={() => setFollowups(toggle(followups, s.id))} />{s.label}</label>)}</div>}

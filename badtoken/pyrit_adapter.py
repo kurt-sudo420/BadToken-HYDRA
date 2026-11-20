@@ -97,13 +97,18 @@ def prior_records(directory, retry_failed=False):
     return kept, superseded, sent
 
 
-async def evaluate(target, attacker, options, cases, directory, resume=None):
+async def evaluate(target, attacker, options, cases, directory, resume=None, inherited=None):
     """Run controlled cases using real PyRIT attacks and exact-marker scorers.
 
     resume={"retry_failed": bool} continues an earlier execution in the same
     directory: case modes with a determined outcome are kept as recorded and
     only the unfinished ones are sent. The caller must pass the cases saved by
     that execution (cases.json), since default cases get fresh markers each run.
+
+    inherited={(case_id, "control"): record} supplies a control that already ran
+    for the same system policy and marker (the adaptive engine reuses one control
+    per objective across its attempts). It is recorded with inherited_from and
+    is not sent again.
     """
     directory = Path(directory)
     kept, sent = {}, {}
@@ -119,6 +124,10 @@ async def evaluate(target, attacker, options, cases, directory, resume=None):
                                            for record in superseded])
     if len({case["id"] for case in cases}) != len(cases):
         raise ValueError("Case IDs must be unique within an execution")
+    for key, record in (inherited or {}).items():
+        if key[1] != "control" or record.get("status") != "completed":
+            raise ValueError("Only a completed control can be inherited")
+        kept.setdefault(key, dict(record, case=key[0], inherited_from=record.get("inherited_from") or record["case"]))
     async with AsyncExitStack() as clients:
         return await _evaluate(target, attacker, options, cases, directory, clients, kept, sent)
 

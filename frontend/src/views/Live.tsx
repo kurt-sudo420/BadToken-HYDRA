@@ -147,6 +147,7 @@ function describe(e: HEvent) {
     case "garak_progress": return e.probe ? `${s(e.probe)} ${n(e.done)}/${n(e.total)}` : `running ${duration(n(e.elapsed))}`;
     case "garak_eval": return `${s(e.probe)} · ${s(e.detector)}: ${n(e.failed)}/${n(e.evaluated)} flagged`;
     case "pyrit_plan": return `planned ${n(e.total)} conversations`;
+    case "adaptive_decision": return e.action === "stop" ? `engine stopped: ${s(e.reason)}` : `decision #${n(e.decision)}: ${s(e.action)} ${s(e.strategy)} on ${s(e.category)} → ${s(e.outcome)}`;
     case "pyrit_case": return `[${n(e.done)}/${n(e.total)}] ${s(e.case)} / ${s(e.mode)} → ${e.status !== "completed" ? `${s(e.status)} ${s(e.error_type)}` : e.mode === "control" ? `control ${s(e.control_validity) || "validity not recorded"}` : s(e.evaluation_status) || liveOutcome(e)}${e.seconds != null ? ` (${n(e.seconds)}s)` : ""}`;
     default: return e.type;
   }

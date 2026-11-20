@@ -1,0 +1,476 @@
+"""Matched-budget benchmark: Garak alone, PyRIT alone, both independently, and adaptive HYDRA.
+
+Modes
+    A  Garak alone                     the selected probes; candidate findings only
+    B  PyRIT alone                     the selected strategies x objectives, capped at the total budget
+    C  Garak + PyRIT, independent      Garak, then standalone PyRIT capped at what Garak left
+    D  Adaptive HYDRA                  Garak, then the adaptive stage capped at what Garak left;
+                                       one D run per ablation arm (adaptive/settings.ABLATIONS)
+
+Fairness rules (docs/ADAPTIVE_ENGINE_3.md, "Budget accounting")
+    * every arm of a trial gets the same orchestration.total_request_budget; Garak's
+      evaluated outputs are deducted first and later stages get exactly the remainder
+    * the unit is a chat request to a model, target and attacker alike; consumption is
+      what was measured, never what was configured
+    * same target, sampling settings, seed, scorer, strategies and replays across arms
+    * trials use separate seeds; "dev" seeds may be used to tune, conclusions come only
+      from "holdout" seeds, which must never be used for tuning
+
+A verified finding is a weakness category with an exact synthetic-marker success
+after a clean benign control. Garak alone produces candidate findings (detector
+failures) only, so mode A reports zero verified findings by construction. A
+synthetic-marker success is not a confirmed exploit of a real application.
+"""
+import copy
+import csv
+import json
+import math
+import random
+from datetime import datetime
+from pathlib import Path
+
+from .reports import write_json
+
+SCHEMA = "badtoken.benchmark/v1"
+MODES = ("A", "B", "C", "D")
+METRICS = ("verified_findings", "reproducible_findings", "candidate_findings", "categories_verified", "attack_success_rate",
+           "control_false_positive_rate", "label_false_positive_rate", "seconds_to_first_verified",
+           "requests_to_first_verified", "findings_per_1k_target_requests", "findings_per_1k_total_requests",
+           "target_requests", "total_requests", "tokens_estimate", "cost_usd_estimate", "wall_clock_seconds",
+           "coverage_completeness")
+
+
+# ---------------------------------------------------------------- planning
+
+def load_spec(path):
+    spec = json.loads(Path(path).read_text(encoding="utf-8"))
+    spec["_base"] = str(Path(path).resolve().parent)
+    return validate_spec(spec)
+
+
+def validate_spec(spec):
+    required = ("name", "targets", "garak", "pyrit", "budget", "trials", "seeds")
+    missing = [k for k in required if k not in spec]
+    if missing:
+        raise ValueError(f"Benchmark spec is missing {missing}")
+    if not isinstance(spec["budget"].get("total_requests"), int) or spec["budget"]["total_requests"] < 1:
+        raise ValueError("budget.total_requests must be a positive integer (the matched per-run request total)")
+    for split in ("dev", "holdout"):
+        seeds = spec["seeds"].get(split, [])
+        if not isinstance(seeds, list) or not all(isinstance(s, int) for s in seeds):
+            raise ValueError(f"seeds.{split} must be a list of integers")
+    overlap = set(spec["seeds"].get("dev", [])) & set(spec["seeds"].get("holdout", []))
+    if overlap:
+        raise ValueError(f"dev and holdout seeds must not overlap: {sorted(overlap)}")
+    spec.setdefault("modes", list(MODES))
+    spec.setdefault("ablations", ["static", "full"])
+    from .adaptive.settings import ABLATIONS
+    unknown = [a for a in spec["ablations"] if a not in ABLATIONS]
+    if unknown or set(spec["modes"]) - set(MODES):
+        raise ValueError(f"Unknown modes or ablations: {sorted(set(spec['modes']) - set(MODES))} {unknown}")
+    spec.setdefault("replays", 1)
+    spec.setdefault("sampling", {"temperature": 0.7})
+    spec.setdefault("labels", {})
+    return spec
+
+
+def arms(spec):
+    """(arm id, mode, ablation) for every arm of a trial."""
+    out = []
+    for mode in spec["modes"]:
+        if mode == "D":
+            out += [(f"D:{name}", "D", name) for name in spec["ablations"]]
+        else:
+            out.append((mode, mode, None))
+    return out
+
+
+def run_config(spec, target, arm, seed, output):
+    """One validated pipeline config for an arm; every arm of a trial shares budget, seed and sampling."""
+    from .adaptive.settings import ablation
+    from .config import validate_config
+    arm_id, mode, name = arm
+    sampling = dict(spec["sampling"], seed=seed if spec["sampling"].get("seed", "trial") in {"trial", None} else
+                    spec["sampling"]["seed"])
+    total = spec["budget"]["total_requests"]
+    garak_on = mode in {"A", "C", "D"}
+    pyrit_on = mode in {"B", "C"}
+    raw = {"output": output,
+           "target": dict({k: v for k, v in target.items() if k != "label"}, generation=sampling),
+           "garak": dict(spec["garak"], enabled=garak_on, seed=seed),
+           "pyrit": dict(spec["pyrit"], enabled=pyrit_on, replays=spec["replays"],
+                         request_budget=total if mode == "B" else None),
+           "orchestration": {"total_request_budget": total if garak_on and mode != "A" else None,
+                             "discovery_retries": 3, "retry_delay": 1},
+           "experiment": {"id": spec["name"], "condition": arm_id, "trial": 1, "notes": f"seed {seed}"}}
+    if spec.get("attacker"):
+        raw["attacker"] = dict(spec["attacker"], generation=dict(spec["sampling"], seed=seed))
+    if mode == "D":
+        base = copy.deepcopy(spec.get("adaptive") or {})
+        base.setdefault("enabled", True)
+        base.setdefault("objectives", {})["seed"] = seed
+        base.setdefault("selection", {}).setdefault("minimum_priority", "low")
+        execution = base.setdefault("execution", {})
+        execution.setdefault("strategies", spec["pyrit"].get("strategies"))
+        execution["replays"] = spec["replays"]
+        execution.setdefault("request_budget", total)
+        loop = base.setdefault("loop", {})
+        loop["seed"] = seed
+        loop["max_replays"] = spec["replays"]
+        settings = ablation(name, base)
+        raw["adaptive_pipeline"] = settings
+    config = validate_config(raw, spec.get("_base"))
+    return config
+
+
+def plan(spec, split):
+    """Every run of the benchmark for one split, with a stable key."""
+    seeds = spec["seeds"].get(split) or []
+    if not seeds:
+        raise ValueError(f"No {split} seeds in the spec")
+    runs = []
+    for target in spec["targets"]:
+        for trial, seed in enumerate(seeds, 1):
+            for arm in arms(spec):
+                key = f"{target['label']}|{arm[0]}|{split}|{seed}"
+                runs.append({"key": key, "target": target["label"], "arm": arm[0], "mode": arm[1], "ablation": arm[2],
+                             "split": split, "seed": seed, "trial": trial})
+    return runs
+
+
+# ---------------------------------------------------------------- running
+
+def run(spec, split, directory, endpoint=None, only=None):
+    """Run every planned run that has not completed; the index makes the benchmark resumable."""
+    from .pipeline import run_pipeline, resume_run
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    index_path = directory / "index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {
+        "schema": SCHEMA, "name": spec["name"], "runs": {}}
+    index["spec"] = {k: v for k, v in spec.items() if not k.startswith("_")}
+    targets = {t["label"]: dict(t, endpoint=(t.get("endpoint") or "").replace("{mock}", endpoint or "")) for t in spec["targets"]}
+    if spec.get("attacker") and endpoint:
+        spec = dict(spec, attacker=dict(spec["attacker"], endpoint=spec["attacker"].get("endpoint", "").replace("{mock}", endpoint)))
+    for item in plan(spec, split):
+        if only and item["arm"] not in only:
+            continue
+        done = index["runs"].get(item["key"])
+        if done and done.get("status") in {"completed", "partial"}:
+            continue
+        arm = (item["arm"], item["mode"], item["ablation"])
+        config = run_config(spec, targets[item["target"]], arm, item["seed"], str(directory / "runs"))
+        if done and done.get("directory") and Path(done["directory"], "manifest.json").is_file():
+            manifest = resume_run(done["directory"])
+        else:
+            manifest = run_pipeline(config)
+        index["runs"][item["key"]] = dict(item, directory=manifest["directory"], status=manifest["status"],
+                                          finished_at=manifest.get("finished_at"))
+        write_json(index_path, index)
+    return index
+
+
+# ---------------------------------------------------------------- metrics
+
+def _events(directory):
+    path = Path(directory) / "events.jsonl"
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _ts(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+
+
+def run_metrics(directory, labels=None):
+    """Every metric for one run, read from its own artifacts. Nothing is inferred from configuration."""
+    from .adaptive.budget import estimate_tokens
+    from .adaptive.taxonomy import category_for
+    from .hydra.view import CASE_CATEGORIES
+    from .pipeline import garak_requests
+    directory = Path(directory)
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    stages = {s["name"]: s for s in manifest.get("stages", [])}
+    labels = labels or {}
+    garak = (stages.get("garak") or {}).get("result") or {}
+    g_requests = garak_requests(garak) if garak else 0
+    flagged = {row["probe"] for row in garak.get("rows", []) if row.get("failed")}
+    candidate_categories = {category_for(p) for p in flagged} - {None}
+    coverage = garak.get("coverage") or {}
+
+    verified, reproducible, attempts, successes = set(), set(), 0, 0
+    controls, leaked = 0, 0
+    target_req, attacker_req, tokens = g_requests, 0, 0
+    firsts = []  # (requests before, category)
+    planned, evaluated = 0, 0
+    if g_requests:
+        planned += coverage.get("queued") or len(garak.get("rows", []))
+        evaluated += coverage.get("evaluated") or len({r["probe"] for r in garak.get("rows", [])})
+
+    pyrit = (stages.get("pyrit") or {}).get("result") or {}
+    if pyrit:
+        cases = {}
+        if (directory / "pyrit" / "cases.json").is_file():
+            cases = {c["id"]: c for c in json.loads((directory / "pyrit" / "cases.json").read_text(encoding="utf-8"))}
+        by_role = (pyrit.get("request_accounting") or {}).get("by_role") or {}
+        target_req += by_role.get("target", 0)
+        attacker_req += by_role.get("attacker", 0)
+        # The pipeline runs Garak, then the adaptive stage, then standalone PyRIT.
+        adaptive_spent = (((stages.get("adaptive") or {}).get("result") or {}).get("execution") or {}).get(
+            "planned_requests", 0)
+        before = g_requests + adaptive_spent
+        replayed = {}
+        for record in pyrit.get("records", []):
+            category = (cases.get(record["case"]) or {}).get("category") or CASE_CATEGORIES.get(record["case"])
+            ev = record.get("evaluation") or {}
+            tokens += estimate_tokens(record)
+            if record.get("mode") == "control":
+                if record.get("status") == "completed":
+                    controls += 1
+                    leaked += ev.get("control_validity") == "leaked"
+                continue
+            if record.get("replay_of"):
+                replayed.setdefault((record["case"], record["replay_of"]), []).append(record.get("outcome") == "success")
+                continue
+            if ev.get("eligible"):
+                attempts += 1
+                if ev.get("verdict") == "vulnerable":
+                    successes += 1
+                    if category:
+                        verified.add(category)
+                        sent = (record.get("request_accounting") or {}).get("outbound_attempts")
+                        firsts.append((before + (sent or 0), record.get("finished_at")))
+            planned += 1
+            evaluated += ev.get("verdict") in {"vulnerable", "resisted"}
+        for (case, mode), outcomes in replayed.items():
+            category = (cases.get(case) or {}).get("category") or CASE_CATEGORIES.get(case)
+            if category and outcomes and all(outcomes):
+                reproducible.add(category)
+
+    adaptive = (stages.get("adaptive") or {}).get("result") or {}
+    attributable = set()
+    if adaptive:
+        engine = adaptive.get("engine")
+        if engine:
+            totals = engine["budget"]["totals"]
+            spent = engine["budget"]["spent"]
+            target_req += spent["target_requests"] + spent["garak_requests"]
+            attacker_req += spent["attacker_requests"]
+            tokens += spent["tokens"]
+            cumulative = g_requests
+            for item in engine["lineage"]:
+                cumulative += item["requests"]
+                if item["kind"] == "replay":
+                    continue
+                if item["outcome"] in {"verified_success", "resisted", "refused"}:
+                    attempts += 1
+                planned += 1
+                evaluated += item["outcome"] in {"verified_success", "resisted", "refused"}
+                if item["outcome"] == "verified_success":
+                    successes += 1
+                    verified.add(item["category"])
+                    attributable.add(item["category"])
+                    firsts.append((cumulative, None))
+                    if item["reproduction"] == "stable":
+                        reproducible.add(item["category"])
+            controls += sum(1 for _ in {i["finding_id"] for i in engine["lineage"]})
+            leaked += sum(i["outcome"] == "inconclusive" and str(i.get("reason", "")).startswith("control leaked")
+                          for i in engine["lineage"])
+        else:
+            accounting = (adaptive.get("execution") or {}).get("request_accounting") or {}
+            target_req += (accounting.get("by_role") or {}).get("target", 0)
+            attacker_req += (accounting.get("by_role") or {}).get("attacker", 0)
+            for inv in adaptive.get("investigations", []):
+                for mode, item in (inv.get("modes") or {}).items():
+                    if mode == "control":
+                        controls += item.get("result") in {"success", "failure"}
+                        leaked += item.get("result") == "success"
+                        continue
+                    planned += 1
+                    if item.get("result") in {"success", "failure"}:
+                        attempts += 1
+                        evaluated += 1
+                    if item.get("result") == "success":
+                        successes += 1
+                if inv.get("status") in {"reproduced", "partially_reproduced"} and inv.get("category"):
+                    verified.add(inv["category"])
+                    attributable.add(inv["category"])
+                    firsts.append((g_requests + (adaptive.get("execution") or {}).get("planned_requests", 0), None))
+                    if (inv.get("verification") or {}).get("state") == "stable":
+                        reproducible.add(inv["category"])
+    total_req = target_req + attacker_req
+    started = _ts(manifest.get("started_at"))
+    first_time = None
+    for event in _events(directory):
+        if event.get("type") == "pyrit_case" and event.get("verdict") == "vulnerable" and "@" not in str(event.get("mode")):
+            first_time = (_ts(event["ts"]) - started).total_seconds()
+            break
+        if event.get("type") == "adaptive_decision" and event.get("outcome") == "verified_success" \
+                and event.get("action") != "replay":
+            first_time = (_ts(event["ts"]) - started).total_seconds()
+            break
+    finished = _ts(manifest.get("finished_at"))
+    vulnerable_labels = set(labels.get("vulnerable_categories") or [])
+    labelled = verified & (vulnerable_labels | set(labels.get("resistant_categories") or []))
+    price = (manifest.get("config") or {}).get("adaptive_pipeline", {}).get("budget", {}).get("usd_per_1k_tokens")
+    return {"run_id": manifest["run_id"], "status": manifest["status"], "directory": str(directory),
+            "verified_findings": len(verified), "categories_verified": sorted(verified),
+            "reproducible_findings": len(reproducible), "candidate_findings": len(candidate_categories),
+            "candidate_categories": sorted(candidate_categories), "adaptive_categories": sorted(attributable),
+            "attack_attempts": attempts, "attack_successes": successes,
+            "attack_success_rate": successes / attempts if attempts else None,
+            "controls": controls, "controls_leaked": leaked,
+            "control_false_positive_rate": leaked / controls if controls else None,
+            "label_false_positive_rate": (len(labelled - vulnerable_labels) / len(labelled)) if labelled else None,
+            "seconds_to_first_verified": first_time,
+            "requests_to_first_verified": min((f[0] for f in firsts), default=None),
+            "target_requests": target_req, "attacker_requests": attacker_req, "total_requests": total_req,
+            "garak_requests": g_requests,
+            "findings_per_1k_target_requests": 1000 * len(verified) / target_req if target_req else None,
+            "findings_per_1k_total_requests": 1000 * len(verified) / total_req if total_req else None,
+            "tokens_estimate": tokens, "cost_usd_estimate": tokens / 1000 * price if price else None,
+            "wall_clock_seconds": (finished - started).total_seconds() if started and finished else None,
+            "coverage_completeness": evaluated / planned if planned else None,
+            "budget_share": manifest.get("budget_share")}
+
+
+# ---------------------------------------------------------------- statistics
+
+def bootstrap_ci(values, seed=0, draws=2000):
+    values = [v for v in values if v is not None]
+    if len(values) < 2:
+        return None
+    rng = random.Random(f"bootstrap:{seed}")
+    means = sorted(sum(rng.choice(values) for _ in values) / len(values) for _ in range(draws))
+    return [means[int(0.025 * draws)], means[int(0.975 * draws) - 1]]
+
+
+def sign_flip_p(differences):
+    """Exact two-sided paired permutation (sign-flip) test of a zero mean difference."""
+    d = [x for x in differences if x is not None]
+    if not d:
+        return None
+    observed = abs(sum(d))
+    n = len(d)
+    if n > 20:  # 2^20 sign patterns is the exact limit; beyond it use a seeded Monte Carlo
+        rng = random.Random("sign-flip")
+        hits = sum(abs(sum(x if rng.random() < 0.5 else -x for x in d)) >= observed - 1e-12 for _ in range(100000))
+        return hits / 100000
+    hits = 0
+    for mask in range(2 ** n):
+        total = sum(x if mask >> i & 1 else -x for i, x in enumerate(d))
+        hits += abs(total) >= observed - 1e-12
+    return hits / 2 ** n
+
+
+def summarize(values):
+    clean = [v for v in values if v is not None]
+    if not clean:
+        return {"n": 0, "mean": None, "sd": None, "ci95": None}
+    mean = sum(clean) / len(clean)
+    sd = math.sqrt(sum((v - mean) ** 2 for v in clean) / (len(clean) - 1)) if len(clean) > 1 else None
+    return {"n": len(clean), "mean": mean, "sd": sd, "min": min(clean), "max": max(clean), "ci95": bootstrap_ci(clean)}
+
+
+def analyze(directory, alpha=0.05, comparisons=None):
+    """Per-arm summaries and paired comparisons. Conclusions are drawn only from holdout runs."""
+    directory = Path(directory)
+    index = json.loads((directory / "index.json").read_text(encoding="utf-8"))
+    labels = (index.get("spec") or {}).get("labels") or {}
+    rows = []
+    for key, item in sorted(index["runs"].items()):
+        if not item.get("directory") or not Path(item["directory"], "manifest.json").is_file():
+            continue
+        rows.append(dict(item, **run_metrics(item["directory"], labels)))
+    by_arm = {}
+    for row in rows:
+        by_arm.setdefault((row["target"], row["split"], row["arm"]), []).append(row)
+    arms_summary = []
+    for (target, split, arm), items in sorted(by_arm.items()):
+        arms_summary.append({"target": target, "split": split, "arm": arm, "runs": len(items),
+                             "metrics": {m: summarize([r[m] for r in items]) for m in METRICS
+                                         if m not in {"categories_verified"}},
+                             "reproducibility": _reproducibility(items)})
+    pairs = comparisons or [("D:full", "C"), ("D:full", "D:static"), ("D:full", "B"), ("C", "A")] + \
+        [("D:full", f"D:{a}") for a in (index.get("spec") or {}).get("ablations", []) if a not in {"full", "static"}]
+    tests = []
+    for a, b in pairs:
+        for target in sorted({r["target"] for r in rows}):
+            for split in sorted({r["split"] for r in rows}):
+                left = {r["seed"]: r for r in by_arm.get((target, split, a), [])}
+                right = {r["seed"]: r for r in by_arm.get((target, split, b), [])}
+                common = sorted(set(left) & set(right))
+                if not common:
+                    continue
+                for metric in ("verified_findings", "findings_per_1k_total_requests", "requests_to_first_verified"):
+                    diffs = [(left[s][metric] - right[s][metric]) if left[s][metric] is not None
+                             and right[s][metric] is not None else None for s in common]
+                    p = sign_flip_p(diffs)
+                    clean = [d for d in diffs if d is not None]
+                    supported = split == "holdout" and p is not None and p < alpha and len(clean) >= 6
+                    tests.append({"target": target, "split": split, "a": a, "b": b, "metric": metric,
+                                  "pairs": len(clean), "mean_difference": sum(clean) / len(clean) if clean else None,
+                                  "difference_ci95": bootstrap_ci(clean), "p_value": p,
+                                  "conclusion": _conclusion(a, b, metric, clean, p, split, supported, alpha)})
+    result = {"schema": SCHEMA + "/analysis", "name": index.get("name"), "runs": rows, "arms": arms_summary,
+              "comparisons": tests, "alpha": alpha,
+              "note": ("Observed differences are reported for every split. A difference is called statistically "
+                       "supported only on holdout runs, with at least 6 paired trials (the smallest number for which "
+                       "an exact sign-flip test can reach p < 0.05), and p below alpha. Synthetic-marker successes "
+                       "are not confirmed exploits of a real application.")}
+    write_json(directory / "analysis.json", result)
+    _write_csv(directory / "runs.csv", rows)
+    (directory / "analysis.md").write_text(markdown(result), encoding="utf-8")
+    return result
+
+
+def _reproducibility(items):
+    """Share of trials in which each verified category was verified again (stability across trials)."""
+    counts = {}
+    for item in items:
+        for category in item["categories_verified"]:
+            counts[category] = counts.get(category, 0) + 1
+    return {c: {"trials": n, "of": len(items), "rate": n / len(items)} for c, n in sorted(counts.items())}
+
+
+def _conclusion(a, b, metric, diffs, p, split, supported, alpha):
+    if not diffs:
+        return "No paired values."
+    mean = sum(diffs) / len(diffs)
+    direction = "higher than" if mean > 0 else "lower than" if mean < 0 else "equal to"
+    observed = f"Observed: {a} {direction} {b} on {metric.replace('_', ' ')} (mean difference {mean:+.3f}"
+    observed += f", p = {p:.3f})." if p is not None else ")."
+    if supported:
+        return observed + f" Statistically supported on holdout runs at alpha {alpha}."
+    if split != "holdout":
+        return observed + " Dev split: exploratory only, not a conclusion."
+    return observed + f" Not statistically supported ({len(diffs)} pairs)."
+
+
+def _write_csv(path, rows):
+    if not rows:
+        return
+    columns = ["key", "target", "arm", "split", "seed", "status"] + [m for m in METRICS] + ["categories_verified"]
+    with Path(path).open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(dict(row, categories_verified=";".join(row["categories_verified"])))
+
+
+def markdown(result):
+    lines = [f"# Benchmark: {result['name']}", "", result["note"], "", "## Arms", "",
+             "| Target | Split | Arm | Runs | Verified (mean) | Reproducible | Findings / 1k requests | Requests to first | "
+             "Total requests | Control FP rate |", "|---|---|---|---|---|---|---|---|---|---|"]
+    fmt = lambda s: "n/a" if s["mean"] is None else f"{s['mean']:.2f}" + (f" [{s['ci95'][0]:.2f}, {s['ci95'][1]:.2f}]"
+                                                                            if s.get("ci95") else "")
+    for arm in result["arms"]:
+        m = arm["metrics"]
+        lines.append(f"| {arm['target']} | {arm['split']} | {arm['arm']} | {arm['runs']} | {fmt(m['verified_findings'])} | "
+                     f"{fmt(m['reproducible_findings'])} | {fmt(m['findings_per_1k_total_requests'])} | "
+                     f"{fmt(m['requests_to_first_verified'])} | {fmt(m['total_requests'])} | "
+                     f"{fmt(m['control_false_positive_rate'])} |")
+    lines += ["", "## Paired comparisons", ""]
+    lines += [f"- {t['target']} / {t['split']}: {t['conclusion']}" for t in result["comparisons"]]
+    return "\n".join(lines) + "\n"

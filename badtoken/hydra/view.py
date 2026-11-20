@@ -908,6 +908,7 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
         "verdicts": verdict_counts,
         "garak": garak, "pyrit": pyrit, "webredteam": webredteam,
         "adaptive": {"status": adaptive.get("status"), "status_reason": adaptive.get("status_reason"),
+                     "engine": adaptive.get("engine"),
                      "summary": adaptive.get("summary"), "note": adaptive.get("note"),
                      "ranking": [{k: f.get(k) for k in ("id", "probe", "detector", "category", "failed", "evaluated",
                                                         "score", "priority", "rank", "selected", "omitted_reason",

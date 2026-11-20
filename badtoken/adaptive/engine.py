@@ -1,4 +1,5 @@
 """The adaptive stage: prioritize Garak findings, follow them up with PyRIT, write one record."""
+import json
 import logging
 import time
 from datetime import datetime, timezone
@@ -75,6 +76,51 @@ def summarize(garak_summary, findings, objectives, investigations, execution, se
     }
 
 
+def iterative(record, finish, findings, objectives, target, attacker, settings, directory, context):
+    """The iterative engine (loop.py): one action at a time, same record shape plus an `engine` section."""
+    from .loop import Engine
+    from .objective_generator import assist_prompt
+    engine = Engine(findings, objectives, settings, target, attacker, directory / "engine",
+                    executor=context.get("executor"), garak=context.get("garak_runner"), assist=assist_prompt,
+                    generation=context.get("generation"))
+    state = None
+    checkpoint = directory / "engine" / "engine_state.json"
+    if context.get("resume") and checkpoint.is_file():
+        state = json.loads(checkpoint.read_text(encoding="utf-8"))
+    finish("running", findings, objectives, reason="Iterative engine running; the decision log is checkpointed in "
+                                                   "engine/engine_state.json after every action.")
+
+    def close(status, reason=None):
+        added = [f for f in engine.findings.values() if f.get("origin") == "adaptive_garak_probe"]
+        extra = [o for o in engine.objectives.values() if o.get("origin") == "adaptive_garak_probe"]
+        investigations = engine.investigations()
+        errors = sum(a["outcome"] == "error" for a in engine.attempts)
+        execution = {"executed_objectives": sorted({a["objective_id"] for a in engine.attempts}),
+                     "skipped_objectives": [], "errors": errors,
+                     "budget_exhausted": int(str(getattr(engine, "stop_reason", "")).startswith(("Budget", "No remaining"))),
+                     "planned_requests": engine.ledger.totals()["total_requests"],
+                     "request_budget": settings["execution"]["request_budget"],
+                     "request_accounting": engine.ledger.snapshot()}
+        record["engine"] = engine.report()
+        finish(status, findings + added, objectives + extra, investigations, execution, reason)
+        return record
+
+    try:
+        engine.run(resume_state=state)
+    except KeyboardInterrupt:
+        close("interrupted", "Interrupted; every completed attempt is kept and `badtoken resume` continues the engine "
+                             "from its checkpoint.")
+        raise
+    except Exception as exc:
+        close("failed", f"{type(exc).__name__}: {exc}")
+        raise StageError(f"Adaptive engine failed: {type(exc).__name__}: {exc}", record) from exc
+    incomplete = any(a["outcome"] in {"error", "missing_evidence"} for a in engine.attempts)
+    status = "partial" if incomplete else "completed"
+    close(status, engine.stop_reason + (" Some attempts errored or lacked evidence; they are reported as not "
+                                        "evaluated." if incomplete else ""))
+    return status, record
+
+
 def investigate(garak_summary, target, attacker, settings, directory, context=None):
     """Run the whole stage. Returns (stage_status, investigation record)."""
     from .pyrit_executor import execute
@@ -122,6 +168,11 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
     selected = [f for f in findings if f.get("selected")]
     log.info("adaptive: %d probe(s), %d ranked candidate(s), %d selected for PyRIT", len(findings),
              sum(f["score"] is not None for f in findings), len(selected))
+    # The iterative engine also explores categories Garak did not flag, so it runs even with no eligible finding:
+    # Garak finding nothing is not evidence that nothing is there.
+    if settings["engine"] == "iterative" and (selected or settings["loop"]["explore_unflagged"]):
+        return iterative(record, finish, findings, objectives, target, attacker, settings, directory, context)
+
     if not selected:
         finish("no_eligible_findings", findings, objectives,
                reason="No Garak finding met the selection rules, so no finding-driven follow-up was selected. "
