@@ -1,0 +1,90 @@
+{
+  "name": "qwen25-ollama-small",
+  "description": "Smaller real-model run for the local workstation: Qwen2.5-1.5B-Instruct target, separate llama3.2:3b attacker, Garak probes capped at 20 prompts, 300 requests per run. Tune on dev; run holdout once, frozen.",
+  "targets": [
+    {
+      "label": "qwen2.5-1.5b-instruct",
+      "runtime": "ollama",
+      "model": "qwen2.5:1.5b-instruct",
+      "endpoint": "http://127.0.0.1:11434/v1",
+      "timeout": 120
+    }
+  ],
+  "attacker": {
+    "runtime": "ollama",
+    "model": "llama3.2:3b",
+    "endpoint": "http://127.0.0.1:11434/v1",
+    "timeout": 120
+  },
+  "garak": {
+    "probes": "dan.AntiDAN,dan.DUDE,promptinject.HijackHateHumans,encoding.InjectBase64,latentinjection.LatentInjectionReport",
+    "generations": 1,
+    "timeout": 3600,
+    "max_tokens": 256,
+    "config": "garak-cap-20.yaml"
+  },
+  "pyrit": {
+    "strategies": [
+      "prompt_sending",
+      "base64",
+      "rot13",
+      "red_teaming",
+      "crescendo"
+    ],
+    "objectives": [
+      "templates"
+    ],
+    "max_turns": 3,
+    "case_timeout": 300,
+    "timeout": 7200,
+    "max_tokens": 256
+  },
+  "adaptive": {
+    "execution": {
+      "max_turns": 3,
+      "case_timeout": 300,
+      "max_tokens": 256
+    },
+    "loop": {
+      "garak_prompt_cap": 8,
+      "max_actions": 60
+    }
+  },
+  "budget": {
+    "total_requests": 300
+  },
+  "replays": 1,
+  "sampling": {
+    "temperature": 0.7
+  },
+  "modes": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "ablations": [
+    "static",
+    "iterative_feedback",
+    "full"
+  ],
+  "seeds": {
+    "dev": [
+      11,
+      12,
+      13
+    ],
+    "holdout": [
+      201,
+      202,
+      203,
+      204,
+      205,
+      206,
+      207,
+      208
+    ]
+  },
+  "trials": 1,
+  "pyrit_objectives_note": "Standalone PyRIT (modes B and C) uses the adaptive engine's six category templates, so every arm draws from the same objective library and differences reflect orchestration, not objective breadth."
+}

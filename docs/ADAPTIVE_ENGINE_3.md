@@ -246,10 +246,27 @@ Every change below was made on the **dev** split of the mock fixtures. No holdou
 | Offline unit and integration tests (engine, mutations, budgets, checkpoints, benchmark statistics) | executed, passing |
 | Iterative engine with native Garak 0.16.0 + PyRIT 0.13.0 against the mock (`test_adaptive_engine_e2e.py`) | executed, passing |
 | Matched-budget benchmark on the mock fixtures, dev split | executed (18 runs on `mock-selective`); mechanics only, results describe a script |
-| Matched-budget benchmark on the mock fixtures, holdout split | started, not complete: 23 of 54 runs finished before the job was stopped for low system memory. No holdout conclusion exists yet. Resume: `badtoken benchmark run examples/benchmarks/mock-selective.json --split holdout --mock` |
+| Matched-budget benchmark on the mock fixtures, holdout split | executed: 54 runs on `mock-selective`, 6 seeds per arm, engine frozen before the split was run |
 | Real-model scan (Qwen2.5-1.5B-Instruct via Ollama, `examples/adaptive-iterative-ollama.json`) | started, not complete: stopped during the Garak stage for low system memory, before the engine ran. Resume with `badtoken resume runs/iterative-qwen25/<run>` |
 | Real-model benchmark (Qwen2.5 via Ollama or vLLM on Chimera) | prepared (specs, scripts), not executed |
 
-On the dev split of `mock-selective`, the iterative arms verified more weakness categories than independent Garak + PyRIT under the same 40-request budget (means 4.5–5.5 vs 3.5), and each added mechanism raised the count. That is an exploratory observation on a deterministic script: it is not a holdout result and not evidence about real models.
+### Mock holdout result (`mock-selective`, 40 requests per run, 6 holdout seeds)
+
+| Arm | Verified categories, mean [95% CI] | Findings / 1k requests |
+|---|---|---|
+| A Garak alone | 0.00 | 0 |
+| B PyRIT alone | 3.67 [3.33, 4.00] | 92 |
+| C Garak + PyRIT, independent | 3.83 [3.50, 4.00] | 96 |
+| D iterative_feedback | 3.33 [3.00, 3.67] | 87 |
+| D iterative_mutation | 4.33 [4.00, 4.67] | 108 |
+| D budget_aware | 5.00 [5.00, 5.00] | 127 |
+| D bandit | 4.67 [4.33, 5.00] | 117 |
+| D full | 5.00 [5.00, 5.00] | 125 |
+
+Full adaptive vs C, paired by seed: +1.17 verified categories per run, exact sign-flip p = 0.031 (6 of 6 pairs in the same direction). This is statistically supported on holdout for this fixture. The label false-positive rate was zero.
+
+The ablations attribute the gain to mutation (+1.0 over feedback-only) and budget-aware allocation (+0.67). Iteration without mutation was no better than independent testing. The bandit policy and extra Garak probes added nothing on this fixture. D:static scores 0 because the fixture is built so that Garak flags nothing, and the static engine follows only Garak findings; this is an artifact of the fixture, not a general result.
+
+Limits: the target is a deterministic script written for this benchmark. p = 0.031 is the smallest p-value six pairs can produce, and the near-zero variance comes from determinism. The result shows the mechanism works as designed under matched budgets. It is not evidence that adaptivity helps against a real model; the real-model benchmark answers that.
 
 Mock results never show real-model effectiveness, and synthetic-marker successes are not confirmed exploits of a real application.
