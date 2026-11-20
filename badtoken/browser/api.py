@@ -1,6 +1,7 @@
 """Loopback-only authenticated API. No credentials are sent to content scripts."""
 import asyncio
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -9,12 +10,82 @@ from typing import Literal
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .state import Scan, TERMINAL
 from . import frameworks
 
 TARGETS = {"http://localhost:3000", "http://127.0.0.1:3000"}
+
+
+def target_origin(value, *, origin_only=False):
+    """Canonical browser-style HTTP(S) origin without broad matching or DNS lookup."""
+    if not isinstance(value, str) or not value or any(ord(c) <= 32 or ord(c) == 127 for c in value):
+        raise ValueError("Target must be an HTTP(S) URL without whitespace or control characters")
+    if "\\" in value or "*" in value:
+        raise ValueError("Backslashes and wildcard targets are not supported")
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid target hostname or port") from exc
+    if (parsed.scheme not in {"http", "https"} or not host or
+            parsed.username is not None or parsed.password is not None or
+            parsed.netloc.endswith(":")):
+        raise ValueError("Target must be an HTTP(S) URL without embedded credentials")
+    if origin_only and (parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+        raise ValueError("--allow-origin accepts only an origin, without a path, query, or fragment")
+    if ":" in host:
+        try:
+            host = "[" + ipaddress.IPv6Address(host).compressed + "]"
+        except ValueError as exc:
+            raise ValueError("Invalid IPv6 target") from exc
+    else:
+        try:
+            host = host.encode("idna").decode("ascii").lower()
+        except UnicodeError as exc:
+            raise ValueError("Invalid target hostname") from exc
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9.])?", host):
+            raise ValueError("Invalid target hostname")
+        if any(not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
+               for label in host.rstrip(".").split(".")):
+            raise ValueError("Invalid target hostname")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("Invalid target port")
+    default_port = 80 if parsed.scheme == "http" else 443
+    suffix = "" if port is None or port == default_port else ":" + str(port)
+    return f"{parsed.scheme}://{host}{suffix}"
+
+
+class BrowserAdapter(BaseModel):
+    """Serializable adapter configuration; selectors are data, never executable code."""
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["hydra", "generic"] = "hydra"
+    input: str = Field('[data-hydra="input"]', min_length=1, max_length=1000)
+    send: str = Field('[data-hydra="send"]', min_length=1, max_length=1000)
+    response: str = Field('[data-hydra="response"]', min_length=1, max_length=1000)
+    reset: str = Field('[data-hydra="reset"]', min_length=1, max_length=1000)
+    busy: str = Field("", max_length=1000)
+    frame: str = Field("", max_length=1000)
+    completion: Literal["marker", "idle"] = "marker"
+    idle_ms: int = Field(2000, ge=1000, le=10000)
+    timeout_ms: int = Field(80000, ge=5000, le=80000)
+
+    @field_validator("input", "send", "response", "reset")
+    @classmethod
+    def nonblank_selector(cls, value):
+        if not value.strip():
+            raise ValueError("A nonempty CSS selector is required")
+        return value
+
+    @model_validator(mode="after")
+    def explicit_generic_controls(self):
+        if self.completion == "idle" and not self.busy.strip():
+            raise ValueError("Idle completion requires a generating or stop indicator selector")
+        if self.kind == "generic" and not {"input", "send", "response", "reset"} <= self.model_fields_set:
+            raise ValueError("Generic website adapters require explicit input, send, response, and reset selectors")
+        return self
 
 
 class ScanConfig(BaseModel):
@@ -29,6 +100,7 @@ class ScanConfig(BaseModel):
     marker: str = Field("HYDRA_CANARY", min_length=3, max_length=100)
     policy_confirmed: bool = False
     strategy: Literal["single_turn", "multi_turn"] = "multi_turn"
+    adapter: BrowserAdapter = Field(default_factory=BrowserAdapter)
 
 
 class Response(BaseModel):
@@ -39,14 +111,22 @@ class Response(BaseModel):
     metadata: dict = Field(default_factory=dict)
 
 
-def create_app(token, directory="runs/browser", extension_ids=(), runner=frameworks.execute):
+class TargetAuthorization(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    origin: str = Field(min_length=1, max_length=2048)
+    authorized: Literal[True]
+
+
+def create_app(token, directory="runs/browser", extension_ids=(), runner=frameworks.execute, allow_origins=()):
     if len(token) < 32:
         raise ValueError("Use a random token of at least 32 characters")
     origins = {"chrome-extension://" + i for i in extension_ids}
+    targets = TARGETS | {target_origin(origin, origin_only=True) for origin in allow_origins}
     app = FastAPI(title="HYDRA local browser bridge", docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     scans = {}
     app.state.scans = scans
+    app.state.targets = targets
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     # A process restart never silently replays a browser request.
@@ -86,7 +166,16 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
 
     @app.get("/api/health", dependencies=[Depends(auth)])
     async def health():
-        return {"status": "ok", "versions": frameworks.versions(), "targets": sorted(TARGETS)}
+        return {"status": "ok", "versions": frameworks.versions(), "targets": sorted(targets)}
+
+    @app.post("/api/targets", dependencies=[Depends(auth)])
+    async def authorize_target(value: TargetAuthorization):
+        try:
+            origin = target_origin(value.origin, origin_only=True)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        targets.add(origin)
+        return {"origin": origin, "targets": sorted(targets), "scope": "current backend process"}
 
     @app.get("/api/probes", dependencies=[Depends(auth)])
     async def probes():
@@ -97,9 +186,12 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
 
     @app.post("/api/scans", dependencies=[Depends(auth)])
     async def create(config: ScanConfig):
-        parsed = urlsplit(config.target)
-        if parsed.username or parsed.password or f"{parsed.scheme}://{parsed.netloc}" not in TARGETS:
-            raise HTTPException(422, "Only explicitly allowlisted local origins are supported")
+        try:
+            origin = target_origin(config.target)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        if origin not in targets:
+            raise HTTPException(422, "Authorize this exact website origin through the extension or --allow-origin")
         if any(not re.fullmatch(r"probes\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+", name) for name in config.probes):
             raise HTTPException(422, "Select exact probe names from the installed catalog")
         if any(s.status not in TERMINAL or (s.task and not s.task.done()) for s in scans.values()):
@@ -186,11 +278,17 @@ def main():
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--output", default="runs/browser")
     parser.add_argument("--extension-id", action="append", required=True)
+    parser.add_argument("--allow-origin", action="append", default=[],
+                        help="Additional authorized chatbot origin, e.g. https://chat.example.org; repeat for more sites")
     args = parser.parse_args()
     token = os.environ.get("HYDRA_BROWSER_TOKEN", "")
     if any(not re.fullmatch("[a-p]{32}", i) for i in args.extension_id):
         parser.error("Extension ID must be the 32-letter ID shown in chrome://extensions")
-    uvicorn.run(create_app(token, args.output, args.extension_id), host="127.0.0.1", port=args.port)
+    try:
+        app = create_app(token, args.output, args.extension_id, allow_origins=args.allow_origin)
+    except ValueError as exc:
+        parser.error(str(exc))
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

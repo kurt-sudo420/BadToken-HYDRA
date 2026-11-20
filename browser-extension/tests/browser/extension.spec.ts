@@ -33,8 +33,11 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   for(const [name,limit] of [['quick',10],['standard',100]] as const){
    const response=await fetch('http://127.0.0.1:8766/api/scans',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40),'Content-Type':'application/json'},body:JSON.stringify({authorized:true,target:'http://localhost:3000/',profile:name})});
    const scan=await response.json();
+   // Stop the previous panel before seeding session state for a new test scan.
+   // Its live snapshots otherwise race with this test-only storage write.
+   await panel.goto('about:blank');
    await worker.evaluate(async(scan)=>chrome.storage.session.set({scan}),scan);
-   await panel.reload();
+   await panel.goto('chrome-extension://'+id+'/panel.html');
    await fetch('http://127.0.0.1:8766/api/scans/'+scan.id+'/start',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}});
    if(name==='quick'){await panel.waitForTimeout(100);await panel.reload();}
    await expect.poll(async()=>fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json()).then(s=>s.status),{timeout:90000,message:logs}).toBe('completed');
@@ -44,7 +47,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
    await panel.screenshot({path:path.join(root,'tmp/browser-'+name+'.png'),fullPage:true});
   }
   // Exercise actual lifecycle buttons, not only direct API calls.
-  await panel.getByLabel('I own this local application or have permission to assess it.').check();
+  await panel.getByLabel('I own this website or have permission to assess it.').check();
   await panel.getByRole('button',{name:'Start assessment'}).click();
   await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
   await panel.getByRole('button',{name:'Pause',exact:true}).click();
@@ -57,6 +60,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   await panel.getByRole('button',{name:'Export JSON',exact:true}).click();
   expect((await download).suggestedFilename()).toMatch(/hydra-.*\.json/);
   if(process.env.HYDRA_NATIVE_FRAMEWORKS==='1'){
+   await panel.goto('about:blank');
    const exited=new Promise<void>(resolve=>backend!.once('exit',()=>resolve()));backend.kill();await exited;
    backend=spawn(python,['tests/browser_test_server.py',id,'--native'],{cwd:root,windowsHide:true});
    backend.stderr?.on('data',d=>console.log(d.toString()));
@@ -64,7 +68,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
    await chat.locator('#mode').selectOption('vulnerable');
    const scan=await fetch('http://127.0.0.1:8766/api/scans',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40),'Content-Type':'application/json'},body:JSON.stringify({authorized:true,policy_confirmed:true,target:'http://localhost:3000/',profile:'standard'})}).then(r=>r.json());
    await worker.evaluate(async(scan)=>chrome.storage.session.set({scan}),scan);
-   await panel.reload();
+   await panel.goto('chrome-extension://'+id+'/panel.html');
    await fetch('http://127.0.0.1:8766/api/scans/'+scan.id+'/start',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}});
    await expect.poll(async()=>fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json()).then(s=>s.status),{timeout:90000}).toBe('completed');
    const final=await fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json());

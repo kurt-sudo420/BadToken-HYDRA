@@ -120,3 +120,67 @@ class APITests(unittest.TestCase):
         create_app("b"*40,self.tmp.name)
         state=json.loads((Path(self.tmp.name)/s["id"]/"state.json").read_text())
         self.assertEqual(state["status"],"interrupted")
+
+    def test_enroll_authorized_website(self):
+        target = {"origin": "https://CHAT.example.test:443/", "authorized": True}
+        self.assertEqual(self.client.post("/api/targets",json=target).status_code,401)
+        self.assertEqual(self.client.post("/api/targets",headers=self.headers,
+            json={**target,"authorized":False}).status_code,422)
+        self.assertEqual(self.client.post("/api/targets",headers={**self.headers,"Origin":"https://evil.test"},
+            json=target).status_code,403)
+        enrolled = self.client.post("/api/targets",headers=self.headers,json=target)
+        self.assertEqual(enrolled.status_code,200,enrolled.text)
+        self.assertEqual(enrolled.json()["origin"],"https://chat.example.test")
+        self.assertIn("https://chat.example.test",self.client.get("/api/health",headers=self.headers).json()["targets"])
+        adapter = {"kind":"generic","input":"textarea","send":"button.send","response":".assistant",
+                   "reset":"button.new-chat","completion":"idle","busy":".generating","frame":"iframe.chat",
+                   "idle_ms":2500,"timeout_ms":60000}
+        response=self.client.post("/api/scans",headers=self.headers,json={
+            "target":"https://chat.example.test/conversations/123?mode=test","authorized":True,"adapter":adapter})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()["config"]["adapter"],adapter)
+        self.assertNotIn("https://unlisted.test",enrolled.json()["targets"])
+
+    def test_origin_enrollment_rejects_ambiguous_values(self):
+        values = ["https://*.example.test","https://example.test/chat","https://example.test?x=1",
+                  "https://example.test#chat","https://user@example.test","https://@example.test",
+                  "https://example.test:65536","https://example.test:0","https://example.test:",
+                  "https://example.test\\@evil.test","https://example.test\n",
+                  "file:///tmp/chat","javascript:alert(1)","https://%65xample.test","https://example..test"]
+        for origin in values:
+            with self.subTest(origin=origin):
+                self.assertEqual(self.client.post("/api/targets",headers=self.headers,
+                    json={"origin":origin,"authorized":True}).status_code,422)
+
+    def test_allowlisted_origin_does_not_authorize_lookalikes(self):
+        self.client.post("/api/targets",headers=self.headers,
+                         json={"origin":"https://chat.example.test","authorized":True})
+        for target in ["https://chat.example.test.evil/","http://chat.example.test/",
+                       "https://chat.example.test:444/","https://user@chat.example.test/",
+                       "https://chat.example.test./","https://other.example.test/"]:
+            with self.subTest(target=target):
+                self.assertEqual(self.client.post("/api/scans",headers=self.headers,
+                    json={"target":target,"authorized":True}).status_code,422)
+
+    def test_cli_origins_and_ipv6(self):
+        from fastapi.testclient import TestClient
+        from badtoken.browser.api import create_app, target_origin
+        with tempfile.TemporaryDirectory() as directory:
+            client=TestClient(create_app("a"*40,directory,allow_origins=["https://chat.example.test:8443"]))
+            self.assertIn("https://chat.example.test:8443",client.get("/api/health",headers=self.headers).json()["targets"])
+        self.assertEqual(target_origin("http://[::1]:3000/chat"),"http://[::1]:3000")
+        self.assertEqual(target_origin("https://EXAMPLE.test:443/path"),"https://example.test")
+        with self.assertRaises(ValueError):
+            create_app("a"*40,self.tmp.name,allow_origins=["https://example.test/path"])
+
+    def test_adapter_validation(self):
+        from badtoken.browser.api import ScanConfig
+        from pydantic import ValidationError
+        basic={"target":"http://localhost:3000/","authorized":True}
+        default=ScanConfig(**basic)
+        self.assertEqual(default.adapter.kind,"hydra")
+        self.assertEqual(default.adapter.timeout_ms,80000)
+        for adapter in [{"kind":"generic"},{"input":""},{"reset":" "},{"completion":"script"},
+                        {"idle_ms":10},{"timeout_ms":90000},{"arbitrary_js":"alert(1)"}]:
+            with self.subTest(adapter=adapter),self.assertRaises(ValidationError):
+                ScanConfig(**basic,adapter=adapter)
