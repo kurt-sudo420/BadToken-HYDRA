@@ -796,6 +796,7 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
     view = {
         "schema": VIEW_SCHEMA,
         "run": {"id": manifest.get("run_id"), "status": manifest.get("status"), "started_at": manifest.get("started_at"),
+                "scan_profile": (manifest.get("config") or {}).get("scan_profile"),
                 "finished_at": manifest.get("finished_at"),
                 "duration_seconds": _seconds(manifest.get("started_at"), manifest.get("finished_at")),
                 "error": manifest.get("error"), "frameworks": manifest.get("frameworks") or [],

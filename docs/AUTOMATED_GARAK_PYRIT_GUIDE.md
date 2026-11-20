@@ -317,6 +317,7 @@ settings against a scan you already paid for.
 | `target.runtime` | no, default `openai` | Picks the default endpoint and labels the report |
 | `target.endpoint` | no | Base URL ending in `/v1`; defaults by runtime |
 | `garak.enabled` | must be true | The adaptive pipeline has nothing to rank without Garak |
+| `scan_profile` | no | Set by `badtoken scan`; a marker shown in the manifest and report, not a validated section |
 | `garak.probes`, `garak.probe_set` or `garak.spec` | no | Which probes run; see chapter 5 |
 | `adaptive_pipeline.enabled` | yes, or `--adaptive` | Turns the stage on |
 | `attacker` | no | Model that revises multi-turn attempts; defaults to the target itself |
@@ -398,6 +399,32 @@ coverage claim.
 
 `garak.isolate_failures` (default `true`) turns continuation off; `garak.max_restarts` (default
 20) bounds it. The time budget `garak.timeout` covers all segments together.
+
+### One-command scans
+
+`badtoken scan` runs the whole pipeline from a target and a profile, with no config file:
+
+```sh
+python -m badtoken scan --model MODEL --endpoint URL --profile standard
+```
+
+A profile expands to ordinary `garak`, `pyrit` and `adaptive_pipeline` settings, so the plan, the
+manifest (`config.scan_profile`) and the report show exactly what ran. The three profiles are
+`quick`, `standard` (default) and `deep`; `--list-profiles` prints their budgets, and
+`badtoken/scan_profiles.py` defines them.
+
+`scan` prints the plan and its budgets, runs preflight (the same checks as `badtoken check`:
+framework versions, imports, model discovery and one chat request), and stops with exit 1 if
+preflight fails. `--dry-run` stops after preflight; `--yes` skips the confirmation prompt.
+
+Adaptive follow-up is enabled only when `--attacker-model` is given, because the adaptive stage
+needs a separate attacker; otherwise the profile leaves it off and the plan's `not_run` records
+why. `pyrit.request_budget` is a hard cap on PyRIT outbound attempts; Garak's request volume is
+governed by its probe selection and `garak.timeout`, not a request count, so the plan says so
+rather than implying a single global request cap.
+
+A profile is a starting point: for a repeatable experiment, write the config file it is equivalent
+to (or call `scan_profiles.profile_config(...)` and override fields) and run it with `badtoken run`.
 
 ### Resuming a run
 
