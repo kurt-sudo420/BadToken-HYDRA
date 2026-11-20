@@ -85,7 +85,8 @@ class Scan:
             self.used[self.stage] += 1
             rid = uuid.uuid4().hex
             self.pending = {"id": rid, "prompt": prompt, "conversation": conversation,
-                            "reset": reset, "target": self.config["target"], "metadata": metadata or {}}
+                            "reset": reset, "target": self.config["target"],
+                            "adapter": self.config.get("adapter"), "metadata": metadata or {}}
             self.waiter = asyncio.get_running_loop().create_future()
             self.emit("request", request=self.pending)
             try:

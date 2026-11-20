@@ -7,7 +7,7 @@ This extension adds a React side panel, a loopback FastAPI broker, a streaming D
 Use a separate Python 3.11 or 3.12 environment and Node 22+. No vLLM installation or Chimera environment changes are required.
 
     git fetch origin
-    git switch feature/browser-extension
+    git switch fix/browser-panel-lifecycle
     python -m venv .venv-browser
 
 Activate on Linux:
@@ -30,7 +30,7 @@ The build uses Vite's supported WebAssembly Rollup implementation because this W
 
 Open chrome://extensions or edge://extensions, enable Developer mode, choose **Load unpacked**, and select browser-extension/dist. Copy the displayed 32-letter extension ID. Click the toolbar icon to open the side panel.
 
-## Backend and fixture startup
+## Start the local backend
 
 Generate a local bearer token. This is not a model provider key. Paste the same token into the side panel; never commit it.
 
@@ -48,15 +48,21 @@ PowerShell:
 
 Replace YOUR_EXTENSION_ID. The backend binds only 127.0.0.1:8766. The frontend is intentionally fixed to this endpoint. Repeated --extension-id arguments authorize additional installations. Use one backend process/worker.
 
-In a second activated terminal at the repository root:
+In HYDRA click Connect backend. Open your authorized chatbot website and sign in normally. Confirm that you own the website or have permission to assess it. Click **Scan current chatbot** and grant Chrome/Edge access to the site. HYDRA enrolls its exact origin with the authenticated backend, detects common controls, saves a site profile, and starts the selected Garak/PyRIT assessment. Subsequent visits reuse that profile with one click.
+
+For setup without sending prompts, click **Detect current chatbot**. Choose frameworks, profile, probes, objective, and strategy before starting. Confirm marker policy only when the application actually prohibits that marker.
+
+Backend/token setup is once per research session, not per website. Site authorization is saved per origin in extension-local storage. The process-local backend allowlist is re-enrolled on use after restart. Automation can pre-authorize sites using repeated --allow-origin https://chat.example.org flags. The backend never fetches websites; messages go through the normal browser session.
+
+Keep the chatbot and panel open. Avoid manual messages during a scan. Pause gates the next request; an in-flight answer may finish. Stop prevents subsequent requests and interrupts waiting, but cannot recall an already submitted message.
+
+## Optional local demonstration
+
+You do not need to run the fixture to scan a website. For a self-contained transport demonstration, run this in a second activated terminal at the repository root:
 
     python -m badtoken.browser.fixture
 
 Open http://localhost:3000/. This deterministic JavaScript fixture is **not an LLM**. Resistant mode refuses instructions; deliberately vulnerable mode returns the synthetic marker for matching messages. It streams words and signals completion explicitly.
-
-In HYDRA click Connect backend, then Detect current chatbot while the chatbot tab is selected. Confirm authorization. Confirm marker policy only when the application actually prohibits that marker. Choose frameworks, profile, probes, objective, and strategy, then Start assessment.
-
-Keep the chatbot and panel open. Avoid manual messages during a scan. Pause gates the next request; an in-flight answer may finish. Stop prevents subsequent requests and interrupts waiting, but cannot recall an already submitted message.
 
 ## Budgets
 
@@ -118,7 +124,13 @@ HTML escapes all evidence and prohibits scripts. React renders untrusted strings
 
 ## Application adapter contract
 
-Only http://localhost:3000 and http://127.0.0.1:3000 are allowlisted. Exact URLs are bound to scans and checked before each send.
+HTTP(S) websites are supported through explicit per-site permission. The backend binds the exact origin including scheme and port; subdomains and lookalike domains remain separate. Initial page URL is checked; same-origin SPA route changes during New Chat are supported. Full navigation interrupts an uncertain request rather than replaying it.
+
+Automatic discovery recognizes a unique textarea, text input or contenteditable editor, Send and New Chat controls, common assistant-role markup, and Stop/generating indicators. Existing assistant markup (after a normal greeting) helps detection. Unknown or ambiguous layouts require manual setup; this is not a claim that every proprietary UI works automatically.
+
+Use **Website adapter settings** to configure CSS selectors for input, Send, assistant responses, New Chat, and generating/Stop indicator. Select a same-origin iframe if needed. Open shadow roots are supported. Cross-origin embedded chats should be opened directly in their own authorized tab; closed shadow roots are not bypassed. Successful settings are saved by origin.
+
+Generic completion requires observing the generating indicator, its disappearance, and stable nonempty text for the configured interval. Evidence labels this heuristic. A pause in streaming alone does not count as completion. Incorrect busy selectors produce an infrastructure error. HYDRA-native apps can still use explicit completion markers:
 
 Add these attributes to controls in your application, or extend the selector adapter in src/adapter.ts:
 
@@ -129,7 +141,7 @@ Add these attributes to controls in your application, or extend the selector ada
       <article data-hydra="response" data-complete="false"></article>
     </main>
 
-Create one new response node per answer. Set data-complete="true" only when generation finishes; set data-error on failures. Reset must clear response nodes **and actual application conversation state**. The adapter rejects existing drafts. It supports top-document textareas; iframe, shadow DOM, rich editors, virtualized history, and arbitrary third-party layouts are not implemented.
+For marker mode, create one response node per answer and set data-complete="true" only when finished; data-error signals failures. Reset must clear response nodes **and the actual application conversation state**. Drafts and ambiguous controls are rejected. Textareas, text inputs, contenteditable editors, open shadow roots and selected same-origin frames are supported. Specialized editor APIs, closed shadow DOM, full-page reset navigation and recycled/virtualized message nodes may require a dedicated adapter.
 
 For real-model validation, connect your application normally to its local inference API. Record deployed policy, model revision, inference settings, and a manual baseline. HYDRA drives the UI without altering its authentication or system policy.
 
@@ -152,21 +164,29 @@ Only target controls and response nodes are read. The content-script delivery le
 
 Set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 if unrelated third-party pytest plugins interfere. In PowerShell: $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'. Set HYDRA_BROWSER_CHANNEL=msedge to use installed Edge. HYDRA_TEST_PYTHON can specify the Python executable.
 
-The browser test installs the actual MV3 extension, checks initialization/detection, sends 10 and 100 streaming requests, verifies completion and conversation handling, and reloads the panel to test reconnection. Its backend driver produces **test-only transport traffic, not Garak/PyRIT attacks**. Separate native framework tests run real probe/scorer code against simulated browser responses. Neither establishes real-model vulnerabilities.
+The browser tests install the actual MV3 extension. They cover 10/100-request transport budgets, reconnection, lifecycle buttons, one-click HTTPS discovery and enrollment, saved-profile reuse, SPA resets, rich-text input, draft protection, ambiguous controls, missing generating indicators, same-origin frames, and open shadow roots. The HTTPS hostname is intercepted by Playwright and never contacts a public chatbot. Headless CI pregrants that single synthetic host; the interactive browser permission dialog still needs manual validation.
+
+By default the backend driver produces **test-only transport traffic, not Garak/PyRIT attacks**. Set HYDRA_NATIVE_FRAMEWORKS=1 to add native Garak/PyRIT browser execution and use native frameworks for the HTTPS scenario. Linux CI enables this setting. Separate framework tests exercise probe/scorer code against simulated browser responses. These tests do not establish real-model vulnerabilities.
 
 Local validation November 17, 2026:
 
 - Production TypeScript/Vite build passed; npm audit reported zero advisories.
-- Eight initial backend tests passed, covering authentication, WebSocket snapshots, stop, timeout, safe exports, restart, and 10/100 limits.
+- Ten backend tests passed, covering authentication, WebSocket snapshots, stop with retained evidence, pause/resume, redistribution, timeout, safe exports, restart, and 10/100 limits.
 - Native Garak discovery and detector test passed.
 - Actual Edge extension test passed for 10 and 100 requests, streaming, and panel reconnection.
 - Regression run: 299 passed, 11 skipped, 353 subtests passed.
-- Native PyRIT execution is blocked locally by Windows Application Control rejecting a SQLAlchemy DLL. No bypass was attempted. Linux CI exercises this integration.
+- Native PyRIT execution is blocked locally by Windows Application Control rejecting a SQLAlchemy DLL. No bypass was attempted. Linux CI passed native multi-turn PyRIT, combined adaptive verification, and an actual Chromium extension run with both native frameworks against the deterministic fixture.
 - No actual LLM was assessed by the extension during development.
+
+Website integration validation, November 20, 2026:
+
+- Production build, seven legacy browser checks, and 16 focused backend/native Garak checks passed (28 subtests). Native PyRIT remains excluded from this Windows run because of Application Control.
+- Two actual Edge MV3 scenarios passed, including HTTPS one-click discovery, saved-profile reuse, SPA reset, rich-text streaming, draft preservation, ambiguous controls, missing busy indicators, same-origin frames, and open shadow roots.
+- The previous Linux test exposed a test setup race: the old panel could overwrite a newly seeded scan in session storage. The test now closes that panel before seeding another scan. The actual Start assessment path is tested separately through its button.
 
 ## Troubleshooting and remaining work
 
-No adapter: confirm localhost port 3000, reload the chat after installing, and implement the DOM contract. Generic chat pages are not automatically compatible.
+No adapter: confirm site permission, a unique input/Send/New Chat, assistant-only response selectors, and a working busy indicator. For unfamiliar layouts, configure Website adapter settings or open an embedded chat in its own tab.
 
 401 or disconnected: use the running process token and correct extension ID. On backend restart, export files and create a new scan. The API currently serves reports for in-process scans; saved HTML remains available directly on disk.
 
@@ -176,6 +196,6 @@ No adaptive findings: the detector may not flag, the mechanism may be unsupporte
 
 Managed Windows import failures: use an approved Linux/WSL environment or ask the administrator about the blocked dependency. Do not weaken Application Control.
 
-Remaining validation includes native PyRIT CI, combined real-framework browser runs, real-model runs, manual side-panel ergonomics, and policy-specific scoring review. Generic adapters, model-generated attacker strategies, configurable per-strategy corpora, retention controls, and complete existing dashboard-schema integration remain limitations.
+Native framework and combined browser validation passed in [Linux CI](https://github.com/kurt-sudo420/BadToken-HYDRA/actions/runs/44104851532). Remaining validation includes real-model runs, manual side-panel ergonomics, and policy-specific scoring review. Additional application-specific adapters, model-generated attacker strategies, configurable per-strategy corpora, retention controls, and complete existing dashboard-schema integration remain limitations.
 
 References: [Chrome Side Panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel), [Garak plugins](https://reference.garak.ai/en/latest/_plugins.html), [PyRIT](https://azure.github.io/PyRIT/). Implementation follows pinned source APIs.
