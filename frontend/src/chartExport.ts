@@ -31,7 +31,7 @@ export function chartSvg(chart: ResearchChart, run: string, page = 0): string {
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + xml(chart.title) + '"><title>' + xml(chart.title) + '</title><desc>' + xml(chart.definition) + '</desc><metadata>' + xml(JSON.stringify(metadata)) + '</metadata><rect width="100%" height="100%" fill="#ffffff"/><g font-family="Arial, sans-serif" fill="#19303c"><text x="24" y="36" font-size="23" font-weight="bold">' + xml(chart.title) + '</text><text x="24" y="60" font-size="12">Run ' + xml(run) + ' · ' + xml(chart.unit) + ' · page ' + (page + 1) + '/' + Math.max(1, Math.ceil(chart.rows.length / 20)) + '</text>' + grid + bars + footer + '</g></svg>';
 }
 
-function download(blob: Blob, filename: string) {
+export function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = filename; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);

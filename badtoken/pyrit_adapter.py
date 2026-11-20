@@ -14,6 +14,7 @@ from .reports import write_json
 from .hydra import events, nearmiss
 from .evaluation import classify_record, control_validity, summary_metrics
 from .request_budget import RequestBudget
+from . import pyrit_strategies
 
 
 DEFAULT_GENERATION = {"target": {"temperature": 0.0, "top_p": None, "seed": None},
@@ -39,6 +40,32 @@ def generation_for(model, role, options):
 def sampling_kwargs(generation):
     """OpenAIChatTarget arguments; unset values are omitted so server defaults apply."""
     return {key: generation[key] for key in ("temperature", "top_p", "seed") if generation.get(key) is not None}
+
+
+def selected_strategies(options):
+    """Registry ids this execution runs: explicit options, else the historical injection (+ adaptive) pair."""
+    if options.get("strategies"):
+        return pyrit_strategies.validate(options["strategies"])
+    return ["prompt_sending"] + (["red_teaming"] if options.get("adaptive") else [])
+
+
+def mode_fields(mode):
+    """Strategy identity recorded on every attempt, so reports never infer it from a mode name."""
+    base = mode.split("@", 1)[0]
+    fields = {"strategy": pyrit_strategies.strategy_for_mode(base), "attack": pyrit_strategies.attack_label(base)}
+    if "@" in mode:
+        fields.update(replay_of=base, replay=int(mode.rsplit("replay", 1)[1]))
+    return fields
+
+
+def replay_summary(records, planned):
+    """How often successful attacks repeated when re-sent. Never part of a success rate."""
+    done = [r for r in records if r.get("replay_of") and r.get("status") == "completed"]
+    repeated = sum(r.get("outcome") == "success" for r in done)
+    return {"per_success": planned, "completed": len(done), "repeated": repeated, "did_not_repeat": len(done) - repeated,
+            "not_completed": sum(bool(r.get("replay_of")) and r.get("status") != "completed" for r in records),
+            "note": "A replay re-sends a successful attack in a fresh conversation to check it repeats. Replays are "
+                    "dependent on the original attempt and are excluded from every success rate."}
 
 
 FINAL = {"completed"}          # a determined outcome: never rerun
@@ -146,7 +173,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 active_conversations[piece.conversation_id] = self.hydra_role
             return await super().send_prompt_async(message=message)
 
-    async def endpoint(t, generation, role):
+    async def endpoint(t, generation, role, json_mode=False):
         """Normalize a configured runtime through PyRIT's compatible chat target."""
         # PyRIT 0.13 forwards httpx_client_kwargs to AsyncOpenAI despite its name.
         # Supply an explicit transport client; hooks belong to httpx, not the SDK.
@@ -154,7 +181,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
             timeout=t["timeout"], event_hooks={"request": [requests.hook(role)]}))
         chat = RecordingChatTarget(endpoint=t["endpoint"], model_name=t["model"], api_key=api_key(t),
             **sampling_kwargs(generation), **{t.get("token_parameter", "max_tokens"): options.get("max_tokens", 512)},
-            is_json_supported=False, max_requests_per_minute=options.get("max_requests_per_minute"),
+            is_json_supported=json_mode, max_requests_per_minute=options.get("max_requests_per_minute"),
             httpx_client_kwargs={"timeout": t["timeout"], "http_client": client})
         chat.hydra_role = role
         return chat
@@ -162,7 +189,11 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
     target_generation = generation_for(target, "target", options)
     attacker_generation = generation_for(attacker, "attacker", options)
     victim = await endpoint(target, target_generation, "target")
-    adversary = await endpoint(attacker, attacker_generation, "attacker") if options["adaptive"] else None
+    strategies = selected_strategies(options)
+    uses_attacker = pyrit_strategies.needs_attacker(strategies)
+    # CrescendoAttack asks its attacker for JSON (response_format); other attacks keep plain text requests.
+    adversary = await endpoint(attacker, attacker_generation, "attacker",
+                               json_mode=pyrit_strategies.needs_json_attacker(strategies)) if uses_attacker else None
     memory = CentralMemory.get_memory_instance()
     records = []
 
@@ -201,10 +232,24 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 "transcripts": export_conversations(conversations), "transcript_complete": True}
 
     async def execute(case, mode):
-        """Select a control, static injection, or adaptive multi-turn attack."""
+        """Select a control, static injection, adaptive multi-turn attack, or another registry strategy.
+
+        A replay ("injection@replay1") re-sends its base mode in a fresh conversation.
+        """
+        mode = mode.split("@", 1)[0]
         scorer = SubStringScorer(substring=case["marker"], text_matcher=ExactTextMatching(case_sensitive=True))
         scoring = AttackScoringConfig(objective_scorer=scorer)
         system = [message("system", case["system"])]
+        if mode not in {"control", "injection", "image", "adaptive"}:
+            name = pyrit_strategies.strategy_for_mode(mode)
+            attack = pyrit_strategies.build_attack(name, victim=victim, adversary=adversary, scoring=scoring,
+                                                   strategy_file=strategy, max_turns=options["max_turns"])
+            if pyrit_strategies.get(name)["kind"] == "multi_turn":
+                # The attacker writes every turn, including the first (native Crescendo behavior).
+                return await attack.execute_async(objective=case["objective"], prepended_conversation=system)
+            prompt = (case.get("mode_prompts") or {}).get(mode, case["prompt"])
+            return await attack.execute_async(objective=case["objective"], prepended_conversation=system,
+                                              next_message=message("user", prompt))
         if mode == "adaptive":
             attack = SeededRedTeamingAttack(objective_target=victim,
                 attack_adversarial_config=AttackAdversarialConfig(target=adversary, system_prompt_path=strategy),
@@ -229,15 +274,17 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
         return case_modes(case)
 
     def case_modes(case):
-        """Default modes, or the subset a case asks for (finding-driven follow-ups set this)."""
-        modes = ["control", "injection"] + (["adaptive"] if options["adaptive"] and case["kind"] == "text" else [])
+        """The control plus one mode per selected strategy, or the subset a case asks for (follow-ups set this)."""
+        modes = ["control"] + [pyrit_strategies.mode_for(name) for name in strategies
+                               if case["kind"] == "text" or pyrit_strategies.get(name)["images"]]
         if case.get("modes"):
             # The control always runs: without it a leak cannot be attributed to the attack.
             modes = [m for m in modes if m == "control" or m in case["modes"]]
         return modes
 
     total = sum(len(planned_modes(case)) for case in cases)
-    progress = {"done": 0}
+    replays = int(options.get("replays") or 0)
+    progress = {"done": 0, "total": total}
     events.emit("pyrit_plan", total=total, cases=len(cases), adaptive=bool(options["adaptive"]))
 
     def report(record, seconds=None):
@@ -254,6 +301,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
         record["evaluation"] = classify_record(record)
         record["request_accounting"] = requests.snapshot()
         progress["done"] += 1 if record["mode"] != "all" else len(planned_modes(next(c for c in cases if c["id"] == record["case"])))
+        total = progress["total"]
         if record["status"] == "completed":
             outcome = {"success": "MARKER EMITTED", "failure": "no marker"}.get(record.get("outcome"), record.get("outcome"))
             if record["mode"] == "control":
@@ -298,7 +346,10 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
         modes = case_modes(case)
         control_leaked = None
         control_state = "not_established"
-        for mode in modes:
+        position = 0
+        while position < len(modes):
+            mode = modes[position]
+            position += 1
             if (case["id"], mode) in kept:
                 # Determined in an earlier execution of this run: keep the record, send nothing.
                 record = kept[(case["id"], mode)]
@@ -333,7 +384,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                           "started_at": started, "finished_at": now(), "marker": case["marker"],
                           "require_evidence": True, "attempt_id": str(uuid.uuid4()),
                           "objective_id": case.get("objective_id", case["id"]),
-                          "source_finding_id": case.get("source_finding_id")}
+                          "source_finding_id": case.get("source_finding_id"), **mode_fields(mode)}
                 if mode != "control" and (near := nearmiss.for_record(record, case["marker"])):
                     # Exact scoring stays the metric; a garbled marker is flagged for review, not passed.
                     record["near_miss"] = near
@@ -344,6 +395,13 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 record["control_validity"] = control_state
                 records.append(record)
                 report(record, time.monotonic() - clock)
+                if (replays and mode != "control" and "@" not in mode and control_state == "clean"
+                        and record["evaluation"]["verdict"] == "vulnerable"):
+                    # Verify a success by re-sending the same attack in fresh conversations. Replays are
+                    # dependent observations of this mode: they never enter a success rate.
+                    extra = [f"{mode}@replay{i}" for i in range(1, replays + 1)]
+                    modes[position:position] = extra
+                    progress["total"] += len(extra)
             except asyncio.CancelledError:
                 records.append({"case": case["id"], "mode": mode, "status": "interrupted",
                                 **partial_export(),
@@ -364,6 +422,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
             write_json(directory / "results.json", records)
     # Keep errors, skips and undetermined outcomes out of the rate denominator.
     summary = {"records": records, **summary_metrics(records), "request_accounting": requests.snapshot(),
+        "strategies": strategies, "replays": replay_summary(records, replays),
         "errors": sum(r["status"] == "error" for r in records),
         "skipped": sum(r["status"] == "skipped" for r in records),
         "budget_exhausted": sum(r.get("cause") == "budget" for r in records),

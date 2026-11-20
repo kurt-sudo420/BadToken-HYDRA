@@ -237,6 +237,7 @@ def validate_config(raw, base=None):
     number(p, "max_tokens", "pyrit", minimum=1, integer=True)
     number(p, "max_requests_per_minute", "pyrit", minimum=1, integer=True, optional=True)
     number(p, "request_budget", "pyrit", minimum=1, integer=True, optional=True)
+    validate_pyrit_selection(p)
     w = c.setdefault("webredteam", {})
     # Off by default: WebRedTeam is installed separately and needs a local browser.
     w.setdefault("enabled", False)
@@ -269,7 +270,11 @@ def validate_config(raw, base=None):
     a = c["adaptive_pipeline"] = validate_adaptive(c.get("adaptive_pipeline"))
     if a["enabled"] and not g["enabled"]:
         raise ValueError("adaptive_pipeline needs Garak findings to follow up; enable garak (or drop --adaptive)")
-    needs_attacker = a["enabled"] and (a["execution"]["multi_turn"] or a["objectives"]["generation"] == "llm_assisted")
+    from .pyrit_strategies import needs_attacker as strategies_need_attacker
+    followups = a["execution"]["strategies"]
+    needs_attacker = a["enabled"] and ((a["execution"]["multi_turn"]
+                                        and (followups is None or strategies_need_attacker(followups)))
+                                       or a["objectives"]["generation"] == "llm_assisted")
     if ((p["enabled"] and p["adaptive"]) or needs_attacker) and "attacker" not in c:
         # Resolve this sentinel after preparation replaces the target model path.
         c["attacker"] = copy.deepcopy(c["target"])
@@ -277,6 +282,39 @@ def validate_config(raw, base=None):
         # Same server and model, but the attacker keeps its own sampling defaults.
         c["attacker"]["generation"] = validate_generation(None, "attacker")
     return c
+
+
+MAX_REPLAYS = 5
+
+
+def validate_pyrit_selection(p):
+    """Which PyRIT strategies, objectives and scorer a run uses.
+
+    Unset strategies keep the historical behavior (direct prompt, plus the
+    red-teaming conversation when pyrit.adaptive is true). Explicit strategies
+    decide pyrit.adaptive themselves: it is true exactly when one needs an attacker.
+    """
+    from . import pyrit_strategies
+    from .cases import validate_custom_objectives
+    p.setdefault("strategies", None)
+    if p["strategies"] is not None:
+        p["strategies"] = pyrit_strategies.validate(p["strategies"])
+        p["adaptive"] = pyrit_strategies.needs_attacker(p["strategies"])
+    p.setdefault("objectives", None)
+    if p["objectives"] is not None and (not isinstance(p["objectives"], list)
+                                        or not all(isinstance(x, str) and x.strip() for x in p["objectives"])):
+        raise ValueError("pyrit.objectives must be null (every case) or a list of case ids")
+    p["custom_objectives"] = validate_custom_objectives(p.get("custom_objectives"))
+    if p["objectives"] == [] and not p["custom_objectives"] and p["enabled"]:
+        raise ValueError("pyrit.objectives selects no case; choose at least one case or custom objective")
+    p.setdefault("scorer", "exact_marker")
+    if p["scorer"] not in {k for k, v in pyrit_strategies.SCORERS.items() if v["supported"]}:
+        raise ValueError("pyrit.scorer must be 'exact_marker': "
+                         + pyrit_strategies.SCORERS.get(p["scorer"], {}).get("reason", "unknown scorer"))
+    p.setdefault("replays", 0)
+    number(p, "replays", "pyrit", minimum=0, integer=True)
+    if p["replays"] > MAX_REPLAYS:
+        raise ValueError(f"pyrit.replays must be at most {MAX_REPLAYS}")
 
 
 GENERATION_DEFAULTS = {"target": {"temperature": 0.0, "top_p": None, "seed": None},

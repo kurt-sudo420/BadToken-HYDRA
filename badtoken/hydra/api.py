@@ -4,10 +4,18 @@ Serves the prebuilt dashboard, run views and a Server-Sent Events stream that
 tails a run's events.jsonl. Binds to 127.0.0.1 by default: evidence contains
 adversarial text and synthetic secrets, and HPC compute nodes should be reached
 through an SSH tunnel rather than an open port.
+
+The scan builder (catalog, plan, start, stop, resume) is enabled on a loopback
+bind only. Every state-changing request must carry the per-server token the
+dashboard page was served with and come from the dashboard's own origin, so a
+web page open in the same browser cannot launch a scan (CSRF, DNS rebinding).
 """
 import asyncio
+import hmac
 import json
 import re
+import secrets
+import threading
 from pathlib import Path
 
 from . import events
@@ -76,15 +84,85 @@ def _manifest_done(directory):
     return status != "running"
 
 
-def create_app(runs_directory):
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+class Catalog:
+    """The installed Garak probes and PyRIT strategies, computed once and refreshed on request."""
+
+    def __init__(self, garak_python=None):
+        self.garak_python, self.value, self.lock = garak_python, None, threading.Lock()
+
+    def get(self, refresh=False):
+        with self.lock:
+            if self.value is None or refresh:
+                from ..garak_probes import catalog, probe_details
+                from ..pyrit_strategies import describe as pyrit_catalog
+                try:
+                    garak = catalog(probe_details(self.garak_python))
+                    garak["error"] = None
+                except RuntimeError as exc:
+                    garak = {"version": None, "probes": [], "families": [], "probe_sets": [], "error": str(exc),
+                             "note": "", "detail_source": None, "generated_at": None}
+                self.value = {"garak": garak, "pyrit": pyrit_catalog()}
+            return self.value
+
+
+def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1"):
     from fastapi import FastAPI, HTTPException, Request
-    from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
     root = Path(runs_directory).resolve()
     app = FastAPI(title="BadToken HYDRA", docs_url=None, redoc_url=None, openapi_url=None)
     page, csp = render_html(None, connect="'self'")
+    token = secrets.token_urlsafe(32)
+    launch_reason = None
+    if not launch:
+        launch_reason = "This dashboard was started with --no-launch; it monitors runs but cannot start them."
+    elif host not in LOOPBACK:
+        launch_reason = ("Launching scans is available only when the dashboard binds to a loopback address. Reach a "
+                         "remote node through an SSH tunnel and bind to 127.0.0.1.")
+    launcher = None
+    if launch_reason is None:
+        from .launcher import Launcher
+        launcher = Launcher(root)
+        page = page.replace("<head>", f'<head><meta name="hydra-launch-token" content="{token}">', 1)
+    catalog = Catalog(garak_python)
     headers = {"Content-Security-Policy": csp + "; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff",
                "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
+
+    def same_site(request):
+        """The request names this server on a loopback host, and any Origin is that same server."""
+        hostname = (request.url.hostname or "").strip("[]")
+        if hostname not in LOOPBACK:
+            return False
+        origin = request.headers.get("origin")
+        return origin is None or origin == f"{request.url.scheme}://{request.headers.get('host')}"
+
+    def require_launch(request, mutating=True):
+        if launcher is None:
+            raise HTTPException(status_code=403, detail=launch_reason)
+        if not same_site(request):
+            raise HTTPException(status_code=403, detail="Requests must come from the dashboard page itself")
+        if mutating and not hmac.compare_digest(request.headers.get("x-hydra-token", ""), token):
+            raise HTTPException(status_code=403, detail="Missing or invalid dashboard token; reload the page")
+
+    async def body(request):
+        try:
+            value = await request.json()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Request body must be JSON") from exc
+        if not isinstance(value, dict):
+            raise HTTPException(status_code=400, detail="Request body must be a JSON object")
+        return value
+
+    def build(request_body):
+        from ..scan_profiles import build_scan
+        garak = catalog.get()["garak"]
+        try:
+            return build_scan(request_body, garak if not garak.get("error") else None, output=str(root))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     def locate(run_id):
         directory = run_directory(root, run_id)
@@ -123,6 +201,92 @@ def create_app(runs_directory):
             views.append(build_view(manifest, directory))
         return JSONResponse(compare_views(views[0], views[1], include_adaptive=adaptive), headers=headers)
 
+    @app.get("/api/catalog")
+    async def get_catalog(request: Request):
+        from ..scan_profiles import describe as profiles
+        info = {"enabled": launcher is not None, "reason": launch_reason}
+        if launcher is None:
+            return JSONResponse({"garak": None, "pyrit": None, "profiles": [], "launch": info}, headers=headers)
+        require_launch(request, mutating=False)
+        value = await asyncio.to_thread(catalog.get)
+        return JSONResponse(dict(value, profiles=profiles(include_custom=True), launch=info), headers=headers)
+
+    @app.post("/api/catalog/refresh")
+    async def refresh_catalog(request: Request):
+        require_launch(request)
+        await asyncio.to_thread(catalog.get, True)
+        return JSONResponse({"refreshed": True}, headers=headers)
+
+    @app.post("/api/scans/plan")
+    async def plan_scan(request: Request):
+        require_launch(request)
+        payload = await body(request)
+        _, plan = await asyncio.to_thread(build, payload)
+        return JSONResponse(plan, headers=headers)
+
+    @app.post("/api/scans")
+    async def start_scan(request: Request):
+        require_launch(request)
+        payload = await body(request)
+        config, plan = await asyncio.to_thread(build, payload)
+        if not plan["ok"]:
+            raise HTTPException(status_code=422, detail="; ".join(plan["problems"]) or "The scan plan is not valid")
+        # Recorded in the manifest's config next to the selection, so the report states who authorized what.
+        config["scan_authorization"] = plan["authorization"]
+        try:
+            started = launcher.start(payload, config)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return JSONResponse(dict(started, plan=plan), headers=headers)
+
+    @app.get("/api/runs/{run_id}/control")
+    def control(run_id: str, request: Request):
+        if launcher is None:
+            return JSONResponse({"run_id": run_id, "launched_here": False, "can_stop": False, "can_resume": False,
+                                 "reason": launch_reason}, headers=headers)
+        require_launch(request, mutating=False)
+        if not RUN_ID.match(run_id or ""):
+            raise HTTPException(status_code=404, detail="Unknown run")
+        return JSONResponse(launcher.status(run_id), headers=headers)
+
+    @app.post("/api/runs/{run_id}/stop")
+    def stop(run_id: str, request: Request, force: bool = False):
+        require_launch(request)
+        locate(run_id)
+        try:
+            return JSONResponse(launcher.stop(run_id, force), headers=headers)
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/runs/{run_id}/resume")
+    def resume(run_id: str, request: Request, retry_failed: bool = False):
+        require_launch(request)
+        locate(run_id)
+        try:
+            return JSONResponse(launcher.resume(run_id, retry_failed), headers=headers)
+        except (LookupError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/runs/{run_id}/export/{fmt}")
+    def export(run_id: str, fmt: str):
+        from .export import findings_csv, findings_export
+        directory = locate(run_id)
+        if fmt == "html":
+            report = directory / "report.html"
+            if not report.is_file():
+                raise HTTPException(status_code=404, detail="This run has no report yet")
+            return FileResponse(report, media_type="text/html", filename=f"hydra-{run_id}.html",
+                                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+        if fmt not in {"json", "csv"}:
+            raise HTTPException(status_code=404, detail="Export formats: json, csv, html")
+        manifest, _ = load_run(directory)
+        view = build_view(manifest, directory)
+        disposition = {"Content-Disposition": f'attachment; filename="hydra-findings-{run_id}.{fmt}"'}
+        if fmt == "json":
+            return JSONResponse(findings_export(view), headers=dict(headers, **disposition))
+        return PlainTextResponse(findings_csv(view), media_type="text/csv; charset=utf-8",
+                                 headers=dict(headers, **disposition))
+
     @app.get("/api/runs/{run_id}/events")
     async def stream(run_id: str, request: Request, after: int = 0):
         directory = locate(run_id)
@@ -137,6 +301,7 @@ def create_app(runs_directory):
     return app
 
 
-def serve(runs_directory, host="127.0.0.1", port=8765):
+def serve(runs_directory, host="127.0.0.1", port=8765, launch=True, garak_python=None):
     import uvicorn
-    uvicorn.run(create_app(runs_directory), host=host, port=port, log_level="warning")
+    uvicorn.run(create_app(runs_directory, launch=launch, garak_python=garak_python, host=host), host=host, port=port,
+                log_level="warning")

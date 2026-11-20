@@ -13,6 +13,7 @@ cost more than the chosen profile allows.
 from __future__ import annotations
 
 import copy
+import re
 
 from .config import validate_config
 
@@ -28,6 +29,7 @@ PROFILES = {
         "garak": {"probe_set": "injection", "generations": 1, "timeout": 1800},
         "pyrit": {"enabled": True, "max_turns": 2, "case_timeout": 180, "timeout": 1800, "request_budget": 60},
         "adaptive": False,
+        "replays": 0,
     },
     "standard": {
         "label": "Standard",
@@ -36,6 +38,7 @@ PROFILES = {
         "garak": {"probe_set": "followup", "generations": 1, "timeout": 7200},
         "pyrit": {"enabled": True, "max_turns": 3, "case_timeout": 300, "timeout": 7200, "request_budget": 150},
         "adaptive": "quick",
+        "replays": 1,
     },
     "deep": {
         "label": "Deep",
@@ -44,23 +47,45 @@ PROFILES = {
         "garak": {"probes": "all", "generations": 2, "timeout": 172800},
         "pyrit": {"enabled": True, "max_turns": 5, "case_timeout": 900, "timeout": 86400, "request_budget": 600},
         "adaptive": "research",
+        "replays": 2,
     },
+    "custom": {
+        "label": "Custom",
+        "summary": "Exactly the Garak probes, PyRIT strategies and objectives you select, with Standard budgets "
+                   "unless you set your own.",
+        "garak": {"generations": 1, "timeout": 7200},
+        "pyrit": {"enabled": True, "max_turns": 3, "case_timeout": 300, "timeout": 7200, "request_budget": 150},
+        "adaptive": "quick",
+        "replays": 1,
+    },
+}
+
+# PyRIT strategies each profile selects when the request names none (ids from pyrit_strategies).
+PROFILE_STRATEGIES = {
+    "quick": ("prompt_sending",),
+    "standard": ("prompt_sending", "red_teaming"),
+    "deep": ("prompt_sending", "red_teaming", "crescendo", "base64", "rot13"),
+    "custom": ("prompt_sending", "red_teaming"),
 }
 
 DEFAULT_PROFILE = "standard"
 
 
 def profile_names():
-    return tuple(PROFILES)
+    """Profiles the command line offers; Custom needs an explicit selection, so it is dashboard/request only."""
+    return tuple(name for name in PROFILES if name != "custom")
 
 
-def describe():
-    """[{name, label, summary, ...}] for help text and the preflight report."""
+def describe(include_custom=False):
+    """[{name, label, summary, ...}] for help text, the preflight report and the scan builder."""
     rows = []
     for name, spec in PROFILES.items():
+        if name == "custom" and not include_custom:
+            continue
         rows.append({"name": name, "label": spec["label"], "summary": spec["summary"],
                      "garak": dict(spec["garak"]), "pyrit_request_budget": spec["pyrit"]["request_budget"],
-                     "adaptive": spec["adaptive"] or False})
+                     "adaptive": spec["adaptive"] or False, "replays": spec["replays"],
+                     "strategies": list(PROFILE_STRATEGIES[name])})
     return rows
 
 
@@ -143,6 +168,183 @@ def estimate(config):
         "not_run": ({"adaptive_follow_up": config["adaptive_not_run_reason"]}
                     if config.get("adaptive_not_run_reason") else {}),
     }
+
+
+REQUEST_FIELDS = {"profile", "authorization", "target", "attacker", "garak", "pyrit", "adaptive", "output"}
+SECTION_FIELDS = {
+    "target": {"runtime", "model", "endpoint", "api_key_env"},
+    "attacker": {"model", "endpoint", "api_key_env", "runtime"},
+    "garak": {"enabled", "probes", "generations", "timeout"},
+    "pyrit": {"enabled", "strategies", "objectives", "custom_objectives", "max_turns", "request_budget",
+              "case_timeout", "timeout", "max_requests_per_minute"},
+    "adaptive": {"enabled", "top_k", "minimum_priority", "strategies", "replays", "request_budget"},
+    "authorization": {"confirmed", "statement"},
+}
+
+
+def build_scan(request, catalog=None, output="runs"):
+    """Turn a scan-builder request into (config, plan) without contacting any target.
+
+    `catalog` is the Garak probe catalog (garak_probes.catalog); when given, the
+    selection is checked against the installed probes. The plan lists problems
+    that block a launch, warnings, the exact selection, and everything that
+    will not run with the reason. Raises ValueError only for a malformed request.
+    """
+    from . import pyrit_strategies
+    if not isinstance(request, dict) or set(request) - REQUEST_FIELDS:
+        raise ValueError(f"A scan request is an object with fields {sorted(REQUEST_FIELDS)}")
+    for key, allowed in SECTION_FIELDS.items():
+        section = request.get(key)
+        if section is not None and (not isinstance(section, dict) or set(section) - allowed):
+            raise ValueError(f"scan request '{key}' must be an object with fields {sorted(allowed)}")
+    problems, warnings, not_run = [], [], {}
+    profile = request.get("profile") or "custom"
+    if profile not in PROFILES:
+        raise ValueError(f"Unknown scan profile {profile!r}; choose from {list(PROFILES)}")
+    spec = PROFILES[profile]
+    authorization = request.get("authorization") or {}
+    if authorization.get("confirmed") is not True:
+        problems.append("Confirm that you are authorized to test this target.")
+    target = request.get("target") or {}
+    attacker = request.get("attacker") or {}
+    attacker_model = (attacker.get("model") or "").strip() or None
+    garak, pyrit, adaptive = request.get("garak") or {}, request.get("pyrit") or {}, request.get("adaptive") or {}
+    garak_on, pyrit_on = garak.get("enabled", True) is not False, pyrit.get("enabled", True) is not False
+    if not garak_on and not pyrit_on:
+        problems.append("Enable Garak, PyRIT or both.")
+
+    # Garak: run exactly the named probes; a named probe runs even when Garak marks it inactive.
+    probes = list(dict.fromkeys(garak.get("probes") or []))
+    if garak_on and not probes:
+        problems.append("Select at least one Garak probe, or disable Garak.")
+    if not all(isinstance(p, str) and re.match(r"^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$", p) for p in probes):
+        raise ValueError("garak.probes must be full probe names such as 'dan.AntiDAN'")
+    if catalog and probes:
+        known = {row["name"]: row for row in catalog.get("probes", [])}
+        unknown = [p for p in probes if p not in known]
+        incompatible = [f"{p} ({known[p]['compatibility']})" for p in probes if p in known and not known[p]["compatible"]]
+        if unknown:
+            problems.append("Not installed in this Garak: " + ", ".join(unknown))
+        if incompatible:
+            problems.append("Not compatible with a text chat target: " + ", ".join(incompatible))
+        inactive = [p for p in probes if p in known and not known[p]["active"]]
+        if inactive:
+            warnings.append("Garak marks these inactive by default; they run because they are named: " + ", ".join(inactive))
+
+    # PyRIT: strategies that need an attacker are not run without one. The target never attacks itself here.
+    strategies = pyrit_strategies.validate(pyrit.get("strategies") or list(PROFILE_STRATEGIES[profile]))
+    def runnable(names, field):
+        kept = [n for n in names if attacker_model or not pyrit_strategies.get(n)["needs_attacker"]]
+        dropped = [n for n in names if n not in kept]
+        if dropped:
+            not_run[field] = ("needs an attacker model, and none was given: " + ", ".join(dropped))
+        return kept
+    strategies = runnable(strategies, "pyrit_strategies")
+    if pyrit_on and not strategies:
+        problems.append("No selected PyRIT strategy can run without an attacker model; add one or choose a "
+                        "single-turn strategy.")
+    objectives = pyrit.get("objectives")
+    custom = pyrit.get("custom_objectives") or []
+    if pyrit_on and objectives is not None and not objectives and not custom:
+        problems.append("Select at least one PyRIT objective.")
+
+    adaptive_on = adaptive.get("enabled", bool(spec["adaptive"])) is True and garak_on
+    if adaptive.get("enabled") and not garak_on:
+        not_run["adaptive_follow_up"] = "Garak is disabled, so there are no findings to follow up."
+    followups = pyrit_strategies.validate(adaptive["strategies"], "adaptive.strategies") \
+        if adaptive.get("strategies") else list(strategies or PROFILE_STRATEGIES[profile])
+    followups = runnable(followups, "follow_up_strategies") if adaptive_on else followups
+    if adaptive_on and not followups:
+        problems.append("No follow-up strategy can run without an attacker model.")
+    replays = adaptive.get("replays", spec["replays"])
+
+    limits = {k: v for k, v in {"max_turns": pyrit.get("max_turns"), "request_budget": pyrit.get("request_budget"),
+                                "case_timeout": pyrit.get("case_timeout"), "timeout": pyrit.get("timeout"),
+                                "max_requests_per_minute": pyrit.get("max_requests_per_minute")}.items() if v is not None}
+    extra = {"garak": {"enabled": garak_on, **({"probes": ",".join(probes), "probe_set": None} if probes else {}),
+                       **{k: garak[k] for k in ("generations", "timeout") if garak.get(k) is not None}},
+             "pyrit": {"enabled": pyrit_on, "strategies": strategies or ["prompt_sending"], "objectives": objectives,
+                       "custom_objectives": custom, "replays": replays, **limits}}
+    if adaptive_on:
+        preset = spec["adaptive"] or "quick"
+        execution = {"strategies": followups, "replays": replays,
+                     "multi_turn": pyrit_strategies.needs_attacker(followups)}
+        if adaptive.get("request_budget") is not None:
+            execution["request_budget"] = adaptive["request_budget"]
+        if limits.get("max_turns"):
+            execution["max_turns"] = min(limits["max_turns"], 10)
+        selection = {k: adaptive[k] for k in ("top_k", "minimum_priority") if adaptive.get(k) is not None}
+        extra["adaptive_pipeline"] = {"enabled": True, "preset": preset, "execution": execution, "selection": selection}
+    else:
+        # An explicit "off" wins over the profile's preset, which profile_config enables when an attacker is given.
+        extra["adaptive_pipeline"] = {"enabled": False}
+    config = None
+    try:
+        config = profile_config(profile, runtime=target.get("runtime") or "openai", model=target.get("model") or "",
+                                endpoint=target.get("endpoint") or None, attacker_model=attacker_model,
+                                attacker_endpoint=(attacker.get("endpoint") or "").strip() or None,
+                                api_key_env=target.get("api_key_env") or "BADTOKEN_API_KEY",
+                                attacker_key_env=attacker.get("api_key_env") or "BADTOKEN_ATTACKER_KEY",
+                                output=request.get("output") or output, extra=extra)
+        config.pop("adaptive_not_run_reason", None)
+        if not pyrit_on:
+            config["pyrit"]["adaptive"] = False
+    except ValueError as exc:
+        problems.append(str(exc))
+    if config and pyrit_on:
+        from .pipeline import pyrit_cases
+        try:
+            cases = pyrit_cases(config)
+            images = [c["id"] for c in cases if c["kind"] == "image"]
+            if images and not config["target"]["vision"]:
+                warnings.append("Image objectives are skipped: the target is not declared vision-capable ("
+                                + ", ".join(images) + ").")
+        except ValueError as exc:
+            problems.append(str(exc))
+    selection = {"garak_probes": probes if garak_on else [], "pyrit_strategies": strategies if pyrit_on else [],
+                 "pyrit_objectives": ([*(objectives if objectives is not None else ["all built-in cases"]),
+                                       *("custom_" + c.get("id", "?") for c in custom)] if pyrit_on else []),
+                 "adaptive": ({"follow_up_strategies": followups, "replays": replays,
+                               "preset": spec["adaptive"] or "quick"} if adaptive_on else None),
+                 "not_run": not_run}
+    plan = {"ok": not problems and config is not None, "problems": problems, "warnings": warnings,
+            "selection": selection, "estimate": scan_estimate(config) if config else {},
+            "authorization": {"confirmed": authorization.get("confirmed") is True,
+                              "statement": str(authorization.get("statement") or "")[:500]}}
+    if config is not None:
+        # Recorded in the manifest's config, so the report states what was selected and who authorized it.
+        config["scan_selection"] = selection
+        config["scan_authorization"] = plan["authorization"]
+    return config, plan
+
+
+def scan_estimate(config):
+    """Up-front workload and caps for a built scan; upper bounds, never promises."""
+    from . import pyrit_strategies
+    from .pipeline import pyrit_cases
+    result = estimate(config)
+    p = config["pyrit"]
+    if p["enabled"]:
+        strategies = p.get("strategies") or ["prompt_sending"]
+        try:
+            cases = [c for c in pyrit_cases(config) if c["kind"] == "text" or config["target"]["vision"]]
+        except ValueError:
+            cases = []
+        per_case = 1 + pyrit_strategies.planned_requests(
+            [s for s in strategies], p["max_turns"])
+        planned = per_case * len(cases)
+        result["pyrit"].update(strategies=strategies, objectives=len(cases), planned_requests_upper_bound=planned,
+                               replays_per_success=p.get("replays", 0),
+                               capped=bool(p.get("request_budget") and planned > p["request_budget"]))
+    garak = config["garak"]
+    if garak["enabled"]:
+        probes = [x for x in garak["probes"].split(",") if x]
+        result["garak"].update(selected_probes=len(probes) if garak["probes"] != "all" else "all")
+    a = config.get("adaptive_pipeline") or {}
+    if a.get("enabled"):
+        result["adaptive_engine"].update(top_k=a["selection"]["top_k"], minimum_priority=a["selection"]["minimum_priority"],
+                                         strategies=a["execution"]["strategies"], replays=a["execution"]["replays"])
+    return result
 
 
 def _default_endpoint(runtime):

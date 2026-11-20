@@ -92,8 +92,10 @@ def classify_record(record: dict[str, Any]) -> dict[str, Any]:
         assessment["reason"] = "control_leaked" if control == "leaked" else "control_not_established"
     else:
         verdict = {"objective_success": "vulnerable", "objective_failure": "resisted"}.get(status, "inconclusive")
+    # A replay re-sends an attack that already succeeded; it verifies, it is not a new attempt.
     return dict(assessment, evaluation_status=status, verdict=verdict, control_validity=control,
-                eligible=record.get("mode") != "control" and verdict in {"vulnerable", "resisted"})
+                eligible=record.get("mode") != "control" and not record.get("replay_of")
+                and verdict in {"vulnerable", "resisted"})
 
 
 def normalize_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:

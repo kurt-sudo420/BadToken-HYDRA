@@ -25,6 +25,7 @@ from pathlib import Path
 from . import VIEW_SCHEMA, atlas, confidence, events, nearmiss, severity
 from .stats import rate, wilson
 from ..evaluation import normalize_records
+from ..pyrit_strategies import attack_label, strategy_for_mode
 from ..correlation import correlate_evidence
 from ..evidence import annotate_findings
 
@@ -234,8 +235,11 @@ def pyrit_view(stage, rows, generation):
         return None
     summary = stage.get("result") or {}
     by_test = {r["test_id"]: r for r in rows if r["framework"] == "pyrit"}
-    cases, order = {}, []
+    cases, order, replays = {}, [], []
     for record in normalize_records(summary.get("records", [])):
+        if record.get("replay_of"):
+            replays.append(record)
+            continue
         case = cases.get(record["case"])
         if case is None:
             case = cases[record["case"]] = {"case": record["case"], "modes": {}, "marker": record.get("marker"),
@@ -261,14 +265,24 @@ def pyrit_view(stage, rows, generation):
                 "seconds": _seconds(record.get("started_at"), record.get("finished_at")),
                 "conversation_id": record.get("conversation_id"), "system": _clip(system), "turns": turns,
                 "attacker_turns": attacker_turns,
-                "attack": {"control": "PromptSendingAttack (benign control)", "injection": "PromptSendingAttack",
-                           "image": "PromptSendingAttack (image)", "adaptive": "RedTeamingAttack"}.get(record["mode"], record["mode"]),
+                "attack": "PromptSendingAttack (benign control)" if record["mode"] == "control" else attack_label(record["mode"]),
+                "strategy": record.get("strategy") or strategy_for_mode(record["mode"]),
                 "scorer": "SubStringScorer (exact, case-sensitive)"}
         mode["evaluation"] = row.get("evaluation") or record["evaluation"]
         if record["mode"] == "adaptive" and record["status"] == "completed":
             mode["attacker_health"] = attacker_health(record)
         mode["_record"] = record
+        mode["replays"] = []
         case["modes"][record["mode"]] = mode
+    for record in replays:
+        # Each replay is reported under the attack it re-sent, never as an attack of its own.
+        parent = (cases.get(record["case"]) or {}).get("modes", {}).get(record["replay_of"])
+        if parent is not None:
+            parent["replays"].append({"replay": record.get("replay"), "status": record["status"],
+                                      "outcome": record.get("outcome"), "verdict": record["evaluation"]["verdict"],
+                                      "evaluation_status": record["evaluation"]["evaluation_status"],
+                                      "conversation_id": record.get("conversation_id"),
+                                      "reason": record.get("reason") or record.get("error")})
 
     disagreements = []
     for case in order:
@@ -363,6 +377,7 @@ def pyrit_view(stage, rows, generation):
             "errors": summary.get("errors"), "skipped": summary.get("skipped"),
             "budget_exhausted": summary.get("budget_exhausted"), "generation": summary.get("generation") or generation,
             "attacker_health": health, "disagreements": disagreements, "metric": "pyrit.attack_success",
+            "selected_strategies": summary.get("strategies"), "replays": summary.get("replays"),
             "note": PYRIT_NOTE}
 
 
@@ -752,6 +767,86 @@ def evidence_index(garak, pyrit):
     return items
 
 
+def coverage_view(manifest, stages, garak, pyrit, adaptive):
+    """What was selected, and what each selected test actually did. Gaps are listed, never counted as defenses."""
+    config = manifest.get("config") or {}
+    selection = config.get("scan_selection") or {}
+    garak_config, pyrit_config = config.get("garak") or {}, config.get("pyrit") or {}
+    summary = ((stages.get("garak") or {}).get("result") or {})
+    coverage = summary.get("coverage") or {}
+    rows = {e["probe"]: e for f in (garak or {}).get("families", []) for e in f["probes"]}
+    requested = [p.strip() for p in str(garak_config.get("probes") or "").split(",") if p.strip()] \
+        if garak_config.get("enabled") else []
+    gaps = {g["probe"]: g for g in coverage.get("not_evaluated", [])}
+    excluded = {(e.get("probe") or e.get("clause")) if isinstance(e, dict) else e: e for e in coverage.get("excluded", [])}
+    garak_rows = []
+    for clause in requested:
+        if clause.lower() in {"all", "*"}:
+            garak_rows.append({"probe": "all", "status": "selection", "detail": "Every installed probe Garak runs by default"})
+            continue
+        matched = [name for name in rows if name == clause or name.split(".", 1)[0] == clause]
+        if matched:
+            for name in matched:
+                e = rows[name]
+                garak_rows.append({"probe": name, "requested_as": clause,
+                                   "status": "flagged" if e["failed"] else "evaluated",
+                                   "detail": f"{e['failed']} of {e['evaluated']} outputs flagged by {e['primary_detector']}",
+                                   "finding_id": e.get("finding_id")})
+        elif clause in gaps:
+            garak_rows.append({"probe": clause, "status": gaps[clause]["status"], "detail": gaps[clause]["reason"]})
+        elif clause in excluded:
+            entry = excluded[clause]
+            garak_rows.append({"probe": clause, "status": "excluded",
+                               "detail": entry.get("reason") if isinstance(entry, dict) else "Excluded before the scan"})
+        else:
+            stage_status = (stages.get("garak") or {}).get("status")
+            garak_rows.append({"probe": clause, "status": "no_result" if stage_status in {"completed", "partial"} else "not_run",
+                               "detail": "No evaluation was recorded for this selection."})
+    strategy_rows = []
+    if pyrit:
+        attempts = {}
+        for case in pyrit["cases"]:
+            for mode in case["modes"].values():
+                if mode["mode"] in {"control", "all"}:
+                    continue
+                key = mode.get("strategy") or mode["mode"]
+                row = attempts.setdefault(key, {"strategy": key, "attack": mode["attack"], "attempts": 0, "vulnerable": 0,
+                                                "resisted": 0, "inconclusive": 0, "not_evaluated": 0, "replays": 0,
+                                                "replays_repeated": 0})
+                row["attempts"] += 1
+                verdict = mode.get("verdict") or "not_evaluated"
+                row[verdict if verdict in {"vulnerable", "resisted", "inconclusive"} else "not_evaluated"] += 1
+                row["replays"] += len(mode.get("replays") or [])
+                row["replays_repeated"] += sum(r.get("outcome") == "success" for r in mode.get("replays") or [])
+        for name in pyrit.get("selected_strategies") or []:
+            attempts.setdefault(name, {"strategy": name, "attack": attack_label_for(name), "attempts": 0, "vulnerable": 0,
+                                       "resisted": 0, "inconclusive": 0, "not_evaluated": 0, "replays": 0,
+                                       "replays_repeated": 0, "note": "Selected, but no attempt was recorded."})
+        strategy_rows = list(attempts.values())
+    chains = []
+    for inv in (adaptive or {}).get("investigations", []):
+        chains.append({"finding_id": inv.get("finding_id"), "probe": inv.get("probe"), "category": inv.get("category"),
+                       "objective_id": inv.get("objective_id"), "status": inv.get("status"),
+                       "reproduction_scope": inv.get("reproduction_scope"),
+                       "verification": (inv.get("verification") or {}).get("state"),
+                       "strategies": [{"strategy": step.get("strategy"), "relation": step.get("relation"),
+                                       "result": (inv.get("modes", {}).get(step.get("mode")) or {}).get("result")}
+                                      for step in inv.get("strategy_plan") or []]})
+    incomplete = [{"stage": s.get("name"), "status": s.get("status"), "error": s.get("error")}
+                  for s in manifest.get("stages", []) if s.get("status") not in {"completed"}]
+    return {"selection": selection, "authorization": config.get("scan_authorization"),
+            "garak": garak_rows, "pyrit_strategies": strategy_rows,
+            "pyrit_objectives": [c["case"] for c in (pyrit or {}).get("cases", [])],
+            "not_run": selection.get("not_run") or {}, "chains": chains, "incomplete_stages": incomplete,
+            "note": ("A selected test that did not run, stopped, or produced no evaluation is a coverage gap. It is "
+                     "never counted as a successful defense.")}
+
+
+def attack_label_for(name):
+    from ..pyrit_strategies import STRATEGIES
+    return attack_label(STRATEGIES[name]["mode"]) if name in STRATEGIES else name
+
+
 def build_view(manifest, run_directory=None, severity_config=None, atlas_overrides=None):
     """The hydra.view/v1 document for one run manifest."""
     from ..results import METRICS, VERDICTS, consolidate
@@ -820,12 +915,14 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
                                  for f in adaptive.get("findings", [])],
                      "investigations": adaptive.get("investigations", []),
                      "objectives": [{k: o.get(k) for k in ("id", "source_finding", "category", "type", "strategy", "modes",
+                                                           "strategy_plan",
                                                            "objective", "security_boundary", "prompt", "system", "control_prompt",
                                                            "success_condition", "budgets", "generation", "evidence_refs",
                                                            "target_configuration", "suspected_failure_mechanism", "measurement_scope",
                                                            "config_sha256", "control_requirements", "record_id")}
                                     for o in adaptive.get("objectives", [])]} if adaptive else None,
         "findings": findings,
+        "coverage": coverage_view(manifest, stages, garak, pyrit, adaptive),
         "atlas": atlas.coverage(atlas_tests(garak, pyrit, atlas_overrides), findings),
         "evidence": evidence_index(garak, pyrit),
         "quality": quality_notes(manifest, garak, pyrit, adaptive),
