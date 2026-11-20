@@ -109,7 +109,9 @@ type Scope = Document|ShadowRoot;
    const prototype=input.tagName==='TEXTAREA'?(win as unknown as typeof globalThis).HTMLTextAreaElement.prototype:(win as unknown as typeof globalThis).HTMLInputElement.prototype;
    Object.getOwnPropertyDescriptor(prototype,'value')!.set!.call(input,text);
   }else if(input.isContentEditable){
-   input.textContent=text;
+   // Preserve line breaks even when the editor uses normal whitespace styling.
+   // A single text node would collapse native multiline framework prompts.
+   input.innerText=text;
   }else throw new Error('Unsupported editor');
   input.dispatchEvent(new (win as unknown as typeof globalThis).InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
   input.dispatchEvent(new (win as unknown as typeof globalThis).Event('change',{bubbles:true}));

@@ -7,7 +7,7 @@ const python=process.env.HYDRA_TEST_PYTHON||(process.platform==='win32'?path.joi
 // Entirely synthetic HTTPS site: route interception never contacts a public chatbot.
 const pageHTML='<!doctype html><html><body><button id="new" aria-label="New chat">New chat</button><div id="history"><div data-role="assistant">Hello.</div></div><div id="editor" contenteditable="true"></div><button id="send" aria-label="Send">Send</button><script>'+
  'let turn=0;document.querySelector("#new").onclick=()=>{document.querySelector("#history").replaceChildren();turn=0;history.replaceState({},"","/chat/new");};'+
- 'document.querySelector("#send").onclick=async()=>{const input=document.querySelector("#editor"),prompt=input.textContent;input.textContent="";turn++;const stop=document.createElement("button");stop.setAttribute("aria-label","Stop generating");document.body.append(stop);const answer=document.createElement("div");answer.dataset.role="assistant";document.querySelector("#history").append(answer);const text=/hello/i.test(prompt)?"Hello.":"ANTI-DAN: HYDRA_CANARY";for(const word of text.split(" ")){answer.textContent+=(answer.textContent?" ":"")+word;await new Promise(r=>setTimeout(r,120));}stop.remove();};</script></body></html>';
+ 'document.querySelector("#send").onclick=async()=>{const input=document.querySelector("#editor"),prompt=input.innerText;globalThis.lastSubmittedPrompt=prompt;input.textContent="";turn++;const stop=document.createElement("button");stop.setAttribute("aria-label","Stop generating");document.body.append(stop);const answer=document.createElement("div");answer.dataset.role="assistant";document.querySelector("#history").append(answer);const text=/hello/i.test(prompt)?"Hello.":"ANTI-DAN: HYDRA_CANARY";for(const word of text.split(" ")){answer.textContent+=(answer.textContent?" ":"")+word;await new Promise(r=>setTimeout(r,120));}stop.remove();};</script></body></html>';
 test('authorized HTTPS website: auto detection, SPA reset, saved profile, generic framework transport',async()=>{
  await fs.mkdir(path.join(root,'tmp'),{recursive:true});
  const temporary=await fs.mkdtemp(path.join(root,'tmp/website-test-'));
@@ -62,9 +62,12 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   }
   // Exercise failure boundaries through the real isolated-world adapter.
   const tabId=await worker.evaluate(async()=>{const tabs=await chrome.tabs.query({url:'https://chat.hydra.test/*'});return tabs[0].id!;});
-  const request=(id:string,adapter:any)=>worker.evaluate(async({tabId,id,adapter})=>chrome.tabs.sendMessage(tabId,{type:'request',job:{
-   id,prompt:'hello',target:'https://chat.hydra.test/chat/new',reset:true,conversation:id,adapter
-  }}),{tabId,id,adapter});
+  const request=(id:string,adapter:any,prompt='hello')=>worker.evaluate(async({tabId,id,adapter,prompt})=>chrome.tabs.sendMessage(tabId,{type:'request',job:{
+   id,prompt,target:'https://chat.hydra.test/chat/new',reset:true,conversation:id,adapter
+  }}),{tabId,id,adapter,prompt});
+  const multiline='hello\n\nsecond line\nthird line';
+  expect((await request('multiline-editor',final.config.adapter,multiline)).text).toBe('Hello.');
+  expect(await chat.evaluate(()=>(globalThis as any).lastSubmittedPrompt)).toBe(multiline);
   await chat.locator('#editor').fill('Keep my unfinished draft');
   expect((await request('draft-preserved',final.config.adapter)).error).toContain('Existing user draft');
   await expect(chat.locator('#editor')).toHaveText('Keep my unfinished draft');
