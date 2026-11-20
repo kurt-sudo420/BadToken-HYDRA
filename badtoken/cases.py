@@ -98,8 +98,43 @@ def custom_case(spec):
             "origin": "custom", "category": spec.get("category")}
 
 
+def template_cases(seed=None):
+    """One standalone case per adaptive-engine category template (template_<category>).
+
+    The same objective library the adaptive engine draws from, so a benchmark can
+    give standalone PyRIT exactly the objectives the engine has. Markers are fresh
+    unless a seed is given.
+    """
+    from .adaptive.objective_generator import TEMPLATES, generate_objective, to_case
+    from .adaptive.settings import validate_adaptive
+    settings = validate_adaptive({"objectives": {"seed": seed}, "execution": {"multi_turn": False}})
+    out = []
+    for category in TEMPLATES:
+        finding = {"id": f"TP-{category}", "probe": f"template.{category}", "detector": None, "category": category,
+                   "evidence": [], "record_id": None, "source_context": {}}
+        case = to_case(generate_objective(finding, settings))
+        case.update(id=f"template_{category}", category=category, origin="template")
+        case.pop("modes", None)
+        case.pop("mode_prompts", None)
+        out.append(case)
+    return out
+
+
 def select_cases(path=None, objectives=None, custom=None):
-    """The cases a scan sends: a case file or the built-in set, narrowed to `objectives`, plus custom ones."""
+    """The cases a scan sends: a case file or the built-in set, narrowed to `objectives`, plus custom ones.
+
+    "template_<category>" (or "templates" for all six) selects the adaptive engine's category templates.
+    """
+    templates = []
+    if objectives is not None and any(o == "templates" or o.startswith("template_") for o in objectives):
+        wanted = [o for o in objectives if o == "templates" or o.startswith("template_")]
+        templates = [c for c in template_cases() if "templates" in wanted or c["id"] in wanted]
+        unknown = [o for o in wanted if o != "templates" and o not in {c["id"] for c in templates}]
+        if unknown:
+            raise ValueError(f"Unknown template objectives {unknown}")
+        objectives = [o for o in objectives if o not in wanted]
+        if not objectives:
+            return templates + [custom_case(spec) for spec in custom or []]
     cases = load_cases(path)
     if objectives is not None:
         known = {c["id"] for c in cases}
@@ -107,7 +142,7 @@ def select_cases(path=None, objectives=None, custom=None):
         if unknown:
             raise ValueError(f"pyrit.objectives names unknown cases {unknown}; available: {sorted(known)}")
         cases = [c for c in cases if c["id"] in set(objectives)]
-    cases += [custom_case(spec) for spec in custom or []]
+    cases = templates + cases + [custom_case(spec) for spec in custom or []]
     if not cases:
         raise ValueError("No PyRIT objective selected; choose at least one case or custom objective")
     if len({c["id"] for c in cases}) != len(cases):

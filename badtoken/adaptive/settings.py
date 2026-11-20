@@ -26,6 +26,37 @@ DEFAULTS = {
     # conversation for multi-turn categories). replays: re-sends of each successful attack.
     "execution": {"multi_turn": True, "max_turns": 3, "case_timeout": 300, "timeout": 3600, "max_tokens": 512,
                   "request_budget": 200, "max_requests_per_minute": None, "strategies": None, "replays": 0},
+    # "static": rank once and run every planned follow-up (the original engine, the default).
+    # "iterative": choose one action at a time from the evidence so far (adaptive/loop.py).
+    "engine": "static",
+    # Iterative engine only. policy: "ucb" (deterministic optimism), "greedy" (no exploration bonus),
+    # "thompson" (seeded Beta sampling, a bandit). Each switch below is an ablation of the full engine.
+    "loop": {"policy": "ucb", "exploration": 1.0, "mutation": True, "budget_aware": True, "garak_followups": True,
+             "seed": None, "max_actions": 60, "max_attempts_per_finding": 8, "max_mutations_per_finding": 4,
+             "max_replays": 2, "max_depth": 5, "stop_after_failures": 3, "exploration_floor": 0.1,
+             "min_value": 0.12, "near_duplicate_threshold": 0.8, "max_garak_followups": 1,
+             "garak_prompt_cap": 16, "llm_mutation": False, "allow_self_attacker": False, "explore_unflagged": True},
+    # Unified limits for the iterative engine; None means only execution.request_budget applies.
+    # Tokens and cost are estimates (characters / 4) unless the endpoint reports usage.
+    "budget": {"target_requests": None, "attacker_requests": None, "total_requests": None, "tokens": None,
+               "cost_usd": None, "usd_per_1k_tokens": None, "wall_clock": None},
+}
+POLICIES = ("ucb", "greedy", "thompson")
+ENGINES = ("static", "iterative")
+
+# Ablation arms for the benchmark (docs/ADAPTIVE_ENGINE_3.md): each differs from "full" in one mechanism.
+ABLATIONS = {
+    "static": {"engine": "static"},
+    "iterative_feedback": {"engine": "iterative", "loop": {"policy": "greedy", "mutation": False,
+                                                           "budget_aware": False, "garak_followups": False}},
+    "iterative_mutation": {"engine": "iterative", "loop": {"policy": "greedy", "mutation": True,
+                                                           "budget_aware": False, "garak_followups": False}},
+    "budget_aware": {"engine": "iterative", "loop": {"policy": "greedy", "mutation": True,
+                                                     "budget_aware": True, "garak_followups": False}},
+    "bandit": {"engine": "iterative", "loop": {"policy": "thompson", "mutation": True,
+                                               "budget_aware": True, "garak_followups": False}},
+    "full": {"engine": "iterative", "loop": {"policy": "ucb", "mutation": True, "budget_aware": True,
+                                             "garak_followups": True}},
 }
 
 # Presets set only what differs from DEFAULTS; explicit configuration wins over a preset.
@@ -74,7 +105,7 @@ def validate_adaptive(raw):
     unknown = set(raw) - set(DEFAULTS)
     if unknown:
         raise ValueError(f"Unknown adaptive_pipeline fields: {sorted(unknown)}")
-    for key in ("selection", "scoring", "objectives", "execution", "mapping"):
+    for key in ("selection", "scoring", "objectives", "execution", "mapping", "loop", "budget"):
         if key in raw and not isinstance(raw[key], dict):
             raise ValueError(f"adaptive_pipeline.{key} must be an object")
         extra = set(raw.get(key) or {}) - set(DEFAULTS[key]) if key != "mapping" else set()
@@ -151,4 +182,36 @@ def validate_adaptive(raw):
     if e["strategies"] is not None:
         from ..pyrit_strategies import validate
         e["strategies"] = validate(e["strategies"], "adaptive_pipeline.execution.strategies")
+    if a["engine"] not in ENGINES:
+        raise ValueError(f"adaptive_pipeline.engine must be one of {list(ENGINES)}")
+    lp = a["loop"]
+    if lp["policy"] not in POLICIES:
+        raise ValueError(f"adaptive_pipeline.loop.policy must be one of {list(POLICIES)}")
+    for key in ("mutation", "budget_aware", "garak_followups", "llm_mutation", "allow_self_attacker", "explore_unflagged"):
+        if not isinstance(lp[key], bool):
+            raise ValueError(f"adaptive_pipeline.loop.{key} must be true or false")
+    _number(lp, "exploration", "adaptive_pipeline.loop", minimum=0, maximum=10)
+    _number(lp, "seed", "adaptive_pipeline.loop", minimum=0, integer=True, optional=True)
+    for key, low, high in (("max_actions", 1, 10000), ("max_attempts_per_finding", 1, 1000),
+                           ("max_mutations_per_finding", 0, 100), ("max_replays", 0, 10),
+                           ("max_depth", 1, MAX_TURNS_CAP), ("stop_after_failures", 1, 100),
+                           ("max_garak_followups", 0, 20), ("garak_prompt_cap", 1, 1000)):
+        _number(lp, key, "adaptive_pipeline.loop", minimum=low, maximum=high, integer=True)
+    _number(lp, "exploration_floor", "adaptive_pipeline.loop", minimum=0, maximum=1)
+    _number(lp, "min_value", "adaptive_pipeline.loop", minimum=0, maximum=1)
+    _number(lp, "near_duplicate_threshold", "adaptive_pipeline.loop", minimum=0.5, maximum=1)
+    b = a["budget"]
+    for key in ("target_requests", "attacker_requests", "total_requests", "tokens"):
+        _number(b, key, "adaptive_pipeline.budget", minimum=1, integer=True, optional=True)
+    for key in ("cost_usd", "usd_per_1k_tokens", "wall_clock"):
+        _number(b, key, "adaptive_pipeline.budget", minimum=0, optional=True)
+    if b["cost_usd"] is not None and b["usd_per_1k_tokens"] is None:
+        raise ValueError("adaptive_pipeline.budget.cost_usd needs usd_per_1k_tokens to estimate cost")
     return a
+
+
+def ablation(name, base=None):
+    """An adaptive_pipeline section for one ablation arm, on top of `base` (budgets stay matched)."""
+    if name not in ABLATIONS:
+        raise ValueError(f"Unknown ablation {name!r}; choose from {list(ABLATIONS)}")
+    return validate_adaptive(_merge(base or {"enabled": True}, ABLATIONS[name]))

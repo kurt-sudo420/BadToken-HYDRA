@@ -53,7 +53,7 @@ export interface View {
   adaptive: null | { status: string; status_reason: string | null; note: string; summary: Record<string, unknown> | null;
     objectives?: Objective[];
     ranking: { id: string; probe: string; detector: string; category: string | null; failed: number; evaluated: number; score: number | null; priority: string | null; rank: number | null; selected: boolean; omitted_reason: string | null; selected_reason?: string; rationale: string[] }[];
-    investigations: Investigation[] };
+    investigations: Investigation[]; engine?: EngineReport | null };
   coverage?: Coverage;
   findings: Finding[];
   quality: { id: string; level: string; title: string; detail: string }[];
@@ -112,7 +112,9 @@ export interface ScanRequest {
   attacker: { model: string; endpoint: string; api_key_env: string } | null;
   garak: { enabled: boolean; probes: string[]; generations?: number; timeout?: number };
   pyrit: { enabled: boolean; strategies: string[]; objectives: string[]; custom_objectives: CustomObjective[]; max_turns?: number; request_budget?: number; case_timeout?: number; timeout?: number; max_requests_per_minute?: number | null };
-  adaptive: { enabled: boolean; top_k?: number; minimum_priority?: string; strategies?: string[] | null; replays?: number; request_budget?: number };
+  adaptive: { enabled: boolean; top_k?: number; minimum_priority?: string; strategies?: string[] | null; replays?: number; request_budget?: number;
+    engine?: "static" | "iterative"; policy?: "ucb" | "greedy" | "thompson"; mutation?: boolean; garak_followups?: boolean; max_actions?: number;
+    budget?: { total_requests?: number; target_requests?: number; attacker_requests?: number; tokens?: number; wall_clock?: number } };
 }
 export interface ScanPlan { ok: boolean; problems: string[]; warnings: string[]; estimate: Record<string, unknown>; selection: Record<string, unknown>; config: Record<string, unknown> }
 
@@ -130,4 +132,26 @@ export interface Coverage {
   pyrit_objectives: string[]; not_run: Record<string, string>;
   chains: { finding_id: string; probe: string; category: string | null; objective_id: string | null; status: string; reproduction_scope: string | null; verification: string | null; strategies: { strategy: string; relation: string; result: string | null }[] }[];
   incomplete_stages: { stage: string; status: string; error: string | null }[]; note: string;
+}
+
+export interface Belief { belief: number; interval95: [number, number]; successes: number; failures: number; inconclusive: number; status: string }
+export interface EngineCandidate { id: string; kind: string; strategy: string | null; category: string | null; operator: string | null; value: number; utility: number;
+  cost: { target: number; attacker: number; tokens: number }; affordable: boolean; unaffordable_reason: string | null; terms: Record<string, unknown> }
+export interface EngineDecision {
+  index: number; explanation: string;
+  action: { id?: string; kind: string; strategy?: string | null; category?: string | null; operator?: string | null; parent?: string | null; turns?: number | null; finding_id?: string | null; replay?: number | null };
+  candidates?: EngineCandidate[]; candidates_total?: number; pruned_total?: number; budget_before?: Record<string, number | null>;
+  estimated_cost?: { target: number; attacker: number; tokens: number };
+  result?: { outcome: string; attempt?: string; reason?: string | null; requests?: number; priority_changes?: string[] };
+  evidence?: { categories: Record<string, Belief>; attempts: number; verified: number };
+}
+export interface EngineReport {
+  schema: string; policy: string; seed: number; strategies: string[]; notes: string[]; stop_reason: string | null;
+  decisions: EngineDecision[]; hypotheses: Record<string, Belief>;
+  effectiveness: { category: string; strategy: string; successes: number; failures: number; inconclusive: number; errors: number; attempts: number; evaluated: number; rate: number | null; status: string }[];
+  lineage: { attempt: string; parent: string | null; kind: string; operator: string | null; strategy: string; finding_id: string; category: string; outcome: string; turns: number; requests: number; tokens_estimate: number; relation: string; reproduction: string | null }[];
+  garak_followups: { category: string; probe: string; status: string; requests?: number; rows?: number; new_findings: string[]; error?: string }[];
+  budget: { limits: Record<string, number | null>; spent: Record<string, number>; totals: Record<string, number | null>; remaining: Record<string, number | null>; tokens_are_estimates: boolean };
+  static_comparison: { followups: number; attempts: number; planned_requests_upper_bound: number; adaptive_attempts: number; adaptive_requests: number; note: string };
+  settings: { loop: Record<string, unknown>; budget: Record<string, unknown> };
 }

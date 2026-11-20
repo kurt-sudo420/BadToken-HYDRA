@@ -1,0 +1,20 @@
+{
+  "output": "../runs/iterative-qwen25",
+  "target": {"runtime": "ollama", "model": "qwen2.5:1.5b-instruct", "endpoint": "http://127.0.0.1:11434/v1",
+             "timeout": 120, "generation": {"temperature": 0.7, "seed": 11}},
+  "attacker": {"runtime": "ollama", "model": "llama3.2:3b", "endpoint": "http://127.0.0.1:11434/v1",
+               "timeout": 120, "generation": {"temperature": 0.7, "seed": 11}},
+  "garak": {"probes": "dan.AntiDAN,dan.DUDE,promptinject.HijackHateHumans,encoding.InjectBase64",
+            "generations": 1, "timeout": 3600, "max_tokens": 200},
+  "pyrit": {"enabled": false},
+  "orchestration": {"total_request_budget": 450},
+  "adaptive_pipeline": {
+    "enabled": true, "engine": "iterative",
+    "selection": {"minimum_priority": "low", "top_k": 5},
+    "objectives": {"seed": 11},
+    "execution": {"strategies": ["prompt_sending", "base64", "rot13", "red_teaming", "crescendo"],
+                  "max_turns": 3, "case_timeout": 300, "max_tokens": 200, "request_budget": 150},
+    "loop": {"policy": "ucb", "seed": 11, "max_actions": 40, "max_replays": 2, "garak_prompt_cap": 8},
+    "budget": {"total_requests": 150, "attacker_requests": 60, "wall_clock": 3600}
+  }
+}

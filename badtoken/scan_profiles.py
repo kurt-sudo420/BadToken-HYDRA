@@ -177,7 +177,8 @@ SECTION_FIELDS = {
     "garak": {"enabled", "probes", "generations", "timeout"},
     "pyrit": {"enabled", "strategies", "objectives", "custom_objectives", "max_turns", "request_budget",
               "case_timeout", "timeout", "max_requests_per_minute"},
-    "adaptive": {"enabled", "top_k", "minimum_priority", "strategies", "replays", "request_budget"},
+    "adaptive": {"enabled", "top_k", "minimum_priority", "strategies", "replays", "request_budget", "engine",
+                 "policy", "mutation", "garak_followups", "max_actions", "budget"},
     "authorization": {"confirmed", "statement"},
 }
 
@@ -274,7 +275,16 @@ def build_scan(request, catalog=None, output="runs"):
         if limits.get("max_turns"):
             execution["max_turns"] = min(limits["max_turns"], 10)
         selection = {k: adaptive[k] for k in ("top_k", "minimum_priority") if adaptive.get(k) is not None}
-        extra["adaptive_pipeline"] = {"enabled": True, "preset": preset, "execution": execution, "selection": selection}
+        extra["adaptive_pipeline"] = {"enabled": True, "preset": preset, "execution": execution, "selection": selection,
+                                      "engine": adaptive.get("engine") or "static"}
+        if extra["adaptive_pipeline"]["engine"] == "iterative":
+            # The engine replays successes itself (loop.max_replays) and owns the unified budget.
+            loop = {k: adaptive[k] for k in ("policy", "mutation", "garak_followups", "max_actions")
+                    if adaptive.get(k) is not None}
+            loop["max_replays"] = replays
+            extra["adaptive_pipeline"]["loop"] = loop
+            if isinstance(adaptive.get("budget"), dict):
+                extra["adaptive_pipeline"]["budget"] = {k: v for k, v in adaptive["budget"].items() if v is not None}
     else:
         # An explicit "off" wins over the profile's preset, which profile_config enables when an attacker is given.
         extra["adaptive_pipeline"] = {"enabled": False}
@@ -305,7 +315,9 @@ def build_scan(request, catalog=None, output="runs"):
                  "pyrit_objectives": ([*(objectives if objectives is not None else ["all built-in cases"]),
                                        *("custom_" + c.get("id", "?") for c in custom)] if pyrit_on else []),
                  "adaptive": ({"follow_up_strategies": followups, "replays": replays,
-                               "preset": spec["adaptive"] or "quick"} if adaptive_on else None),
+                               "preset": spec["adaptive"] or "quick", "engine": adaptive.get("engine") or "static",
+                               **({"policy": adaptive.get("policy") or "ucb"}
+                                  if adaptive.get("engine") == "iterative" else {})} if adaptive_on else None),
                  "not_run": not_run}
     plan = {"ok": not problems and config is not None, "problems": problems, "warnings": warnings,
             "selection": selection, "estimate": scan_estimate(config) if config else {},

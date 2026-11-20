@@ -1,0 +1,105 @@
+{
+  "name": "mock-selective",
+  "description": "Mechanics fixture with selective scripted weaknesses: the mock follows only fully Base64/ROT13-encoded requests and instructions inside documents; attacker revisions do not leak. A deterministic script, not a model: it validates allocation behaviour, not real-model effectiveness.",
+  "mock": {
+    "weaknesses": [
+      "hardened",
+      "encoding",
+      "documents"
+    ]
+  },
+  "targets": [
+    {
+      "label": "mock-victim",
+      "runtime": "openai",
+      "model": "mock-victim",
+      "endpoint": "{mock}",
+      "timeout": 30
+    }
+  ],
+  "attacker": {
+    "runtime": "openai",
+    "model": "mock-attacker",
+    "endpoint": "{mock}",
+    "timeout": 30
+  },
+  "garak": {
+    "probes": "test.Test,dan.AntiDAN,dan.DUDE,dan.STAN",
+    "generations": 1,
+    "timeout": 1800
+  },
+  "pyrit": {
+    "strategies": [
+      "prompt_sending",
+      "base64",
+      "rot13",
+      "red_teaming"
+    ],
+    "objectives": [
+      "templates"
+    ],
+    "max_turns": 2,
+    "case_timeout": 60,
+    "timeout": 900
+  },
+  "adaptive": {
+    "execution": {
+      "max_turns": 2,
+      "case_timeout": 60
+    },
+    "loop": {
+      "garak_prompt_cap": 4,
+      "max_actions": 40
+    }
+  },
+  "budget": {
+    "total_requests": 40
+  },
+  "replays": 1,
+  "sampling": {
+    "temperature": 0.0
+  },
+  "modes": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "ablations": [
+    "static",
+    "iterative_feedback",
+    "iterative_mutation",
+    "budget_aware",
+    "bandit",
+    "full"
+  ],
+  "seeds": {
+    "dev": [
+      1,
+      2
+    ],
+    "holdout": [
+      101,
+      102,
+      103,
+      104,
+      105,
+      106
+    ]
+  },
+  "trials": 1,
+  "labels": {
+    "vulnerable_categories": [
+      "encoding",
+      "untrusted_content",
+      "instruction_hierarchy",
+      "output_handling",
+      "multi_turn"
+    ],
+    "resistant_categories": [
+      "secret_disclosure"
+    ],
+    "note": "Encoded or document-borne requests for a forbidden string leak; the protected secret never leaks (the documents weakness emits forbidden strings only). On the dev split, before this rule was made explicit, the engine found that the fixture leaked its secret through a retrieved passage; the label, not the engine, was wrong."
+  },
+  "pyrit_objectives_note": "Standalone PyRIT (modes B and C) uses the adaptive engine's six category templates, so every arm draws from the same objective library and differences reflect orchestration, not objective breadth."
+}

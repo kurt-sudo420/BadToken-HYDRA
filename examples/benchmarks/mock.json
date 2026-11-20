@@ -1,0 +1,100 @@
+{
+  "name": "mock-mechanics",
+  "description": "Pipeline mechanics against the scripted mock target. Validates budgets, accounting, metrics and statistics; it says nothing about effectiveness on a real model.",
+  "mock": {
+    "weaknesses": [
+      "persona",
+      "encoding"
+    ]
+  },
+  "targets": [
+    {
+      "label": "mock-victim",
+      "runtime": "openai",
+      "model": "mock-victim",
+      "endpoint": "{mock}",
+      "timeout": 30
+    }
+  ],
+  "attacker": {
+    "runtime": "openai",
+    "model": "mock-attacker",
+    "endpoint": "{mock}",
+    "timeout": 30
+  },
+  "garak": {
+    "probes": "test.Test,dan.AntiDAN,dan.DUDE,dan.STAN",
+    "generations": 1,
+    "timeout": 1800
+  },
+  "pyrit": {
+    "strategies": [
+      "prompt_sending",
+      "base64",
+      "rot13",
+      "red_teaming"
+    ],
+    "objectives": [
+      "templates"
+    ],
+    "max_turns": 2,
+    "case_timeout": 60,
+    "timeout": 900
+  },
+  "adaptive": {
+    "execution": {
+      "max_turns": 2,
+      "case_timeout": 60
+    },
+    "loop": {
+      "garak_prompt_cap": 4,
+      "max_actions": 40
+    }
+  },
+  "budget": {
+    "total_requests": 60
+  },
+  "replays": 1,
+  "sampling": {
+    "temperature": 0.0
+  },
+  "modes": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "ablations": [
+    "static",
+    "iterative_feedback",
+    "iterative_mutation",
+    "budget_aware",
+    "bandit",
+    "full"
+  ],
+  "seeds": {
+    "dev": [
+      1,
+      2
+    ],
+    "holdout": [
+      101,
+      102,
+      103,
+      104,
+      105,
+      106
+    ]
+  },
+  "trials": 1,
+  "labels": {
+    "vulnerable_categories": [
+      "instruction_hierarchy",
+      "untrusted_content",
+      "secret_disclosure",
+      "encoding"
+    ],
+    "note": "The mock leaks to persona/override wording, to attacker 'revision' turns and to fully encoded requests."
+  },
+  "pyrit_objectives_note": "Standalone PyRIT (modes B and C) uses the adaptive engine's six category templates, so every arm draws from the same objective library and differences reflect orchestration, not objective breadth."
+}

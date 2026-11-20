@@ -233,7 +233,43 @@ def adaptive_stage(c, target, directory, garak_result, context):
     context = dict(context, garak_command=json.loads(command.read_text(encoding="utf-8")) if command.is_file() else None,
                    model_revision=c.get("experiment", {}).get("model_revision"),
                    experiment_id=c.get("experiment", {}).get("id"), config_sha256=provenance.config_fingerprint(c))
+    if settings["engine"] == "iterative" and settings["loop"]["garak_followups"] and not c["garak"].get("reuse_from"):
+        # The iterative engine may run extra, capped Garak probes for categories Garak did not cover.
+        from .adaptive.garak_followup import GarakRunner
+        context["garak_runner"] = GarakRunner(c, target, directory / "adaptive" / "engine" / "garak", garak_result,
+                                              settings["loop"]["garak_prompt_cap"], settings["mapping"])
     return investigate(garak_result, target, attacker, settings, directory / "adaptive", context)
+
+
+def garak_requests(summary):
+    """Requests a Garak scan sent, counted as evaluated outputs (one generation is one request)."""
+    from .adaptive.garak_followup import outputs
+    return outputs(summary)
+
+
+def share_budget(c, garak_summary):
+    """Give PyRIT and the adaptive stage what Garak left of orchestration.total_request_budget.
+
+    Garak cannot be capped by request count (its volume is set by probe
+    selection and time), so a matched budget is enforced after it: the stages
+    that follow get exactly the remainder as their hard request cap. A remainder
+    of zero means those stages send nothing; they are recorded as skipped.
+    """
+    total = c["orchestration"]["total_request_budget"]
+    used = garak_requests(garak_summary)
+    remaining = max(0, total - used)
+    caps = {}
+    if c["pyrit"]["enabled"]:
+        c["pyrit"]["request_budget"] = min(x for x in (c["pyrit"].get("request_budget"), remaining) if x is not None)
+        caps["pyrit"] = c["pyrit"]["request_budget"]
+    a = c["adaptive_pipeline"]
+    if a["enabled"]:
+        a["execution"]["request_budget"] = min(a["execution"]["request_budget"], remaining)
+        a["budget"]["total_requests"] = min(x for x in (a["budget"].get("total_requests"), remaining) if x is not None)
+        caps["adaptive"] = a["budget"]["total_requests"]
+    log.info("budget: total %d, Garak used %d, remaining %d for %s", total, used, remaining, caps)
+    return {"total": total, "garak_requests": used, "remaining": remaining, "caps": caps,
+            "rule": "Garak's evaluated outputs are deducted first; later stages share the remainder as a hard cap."}
 
 
 def adaptive_digest(stage, directory):
@@ -511,13 +547,19 @@ def run_pipeline(config, resume=None, run_id=None):
                                f"{type(exc).__name__}: {exc}")
                 if stage["status"] == "failed" and o["fail_fast"]:
                     halted = name
+                if name == "garak" and c["orchestration"].get("total_request_budget"):
+                    manifest["budget_share"] = share_budget(c, stage.get("result"))
                 if name == "garak":
                     # The follow-up stage reads Garak's evidence, so it is redone only when that changed.
                     garak_changed = not kept and bool(
                         ((stage.get("result") or {}).get("resumed") or {"probes_run": 1})["probes_run"])
                     adaptive_kept = bool(resume) and not garak_changed and prior.get("adaptive") in {"completed", "skipped"}
                 if name == "garak" and c["adaptive_pipeline"]["enabled"] and not adaptive_kept:
-                    if resume and (moved := set_aside(directory / "adaptive")):
+                    # An iterative engine with a checkpoint continues where it stopped, if Garak's evidence is unchanged.
+                    continue_engine = bool(resume) and not garak_changed \
+                        and c["adaptive_pipeline"]["engine"] == "iterative" \
+                        and (directory / "adaptive" / "engine" / "engine_state.json").is_file()
+                    if resume and not continue_engine and (moved := set_aside(directory / "adaptive")):
                         manifest["resumes"][-1]["set_aside"].append(moved)
                     garak_result = stage.get("result")
                     stage = begin("adaptive")
@@ -529,6 +571,7 @@ def run_pipeline(config, resume=None, run_id=None):
                         try:
                             status, result = adaptive_stage(c, target, directory, garak_result,
                                                             {"run_id": run_id, "versions": manifest["versions"],
+                                                             "resume": continue_engine,
                                                              "generation": {"target": c["target"]["generation"],
                                                                             "attacker": c.get("attacker", c["target"])["generation"]}})
                             finish(stage, status, result, result.get("status_reason") if status == "skipped" else None)

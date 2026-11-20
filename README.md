@@ -311,6 +311,29 @@ The report gains an **Adaptive investigation** view; the full record is
 manual, including the scoring formula, every setting, troubleshooting and a worked example, is
 [docs/AUTOMATED_GARAK_PYRIT_GUIDE.md](docs/AUTOMATED_GARAK_PYRIT_GUIDE.md).
 
+## Adaptive Engine 3.0: one decision at a time
+
+With `"engine": "iterative"` (the dashboard default), the adaptive stage stops being a fixed plan. After
+every completed attack, HYDRA updates per-category beliefs and per-strategy records, then scores every
+candidate next action and runs the best one that fits the budget:
+
+- a new compatible strategy;
+- a controlled mutation of an earlier attempt;
+- a deeper multi-turn attempt;
+- a replay of a verified success in a fresh conversation;
+- an extra, prompt-capped native Garak probe for an uncovered category.
+
+It stops when the budget runs out, or when no remaining action is worth its cost. Each decision is
+recorded with every candidate, its score and cost, and the reason; the dashboard's **Adaptive engine**
+view shows them. Every request is counted against one ledger (target, attacker, Garak, estimated
+tokens, wall clock), and the engine checkpoints after each action so a stopped run resumes without
+resending anything.
+
+`badtoken benchmark` compares Garak alone, PyRIT alone, both independently, and adaptive HYDRA with
+ablation arms, under matched request budgets, with dev and holdout seed splits and paired statistics.
+Architecture, scoring, fairness rules and how to run it:
+[docs/ADAPTIVE_ENGINE_3.md](docs/ADAPTIVE_ENGINE_3.md).
+
 ## One-click coordinated scans from the dashboard
 
 ```bash

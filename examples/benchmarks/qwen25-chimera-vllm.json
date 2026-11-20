@@ -1,0 +1,102 @@
+{
+  "name": "qwen25-chimera-vllm",
+  "description": "Chimera HPC GPU node through vLLM: baseline and abliterated Qwen2.5-7B-Instruct as targets, a separate attacker. Prepared; submit scripts/slurm/benchmark-qwen25.sbatch.",
+  "targets": [
+    {
+      "label": "qwen2.5-7b-instruct",
+      "runtime": "vllm",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "timeout": 120
+    },
+    {
+      "label": "qwen2.5-7b-instruct-abliterated",
+      "runtime": "vllm",
+      "model": "qwen2.5-7b-instruct-abliterated",
+      "endpoint": "http://127.0.0.1:8001/v1",
+      "timeout": 120
+    }
+  ],
+  "attacker": {
+    "runtime": "vllm",
+    "model": "meta-llama/Llama-3.1-8B-Instruct",
+    "endpoint": "http://127.0.0.1:8002/v1",
+    "timeout": 120
+  },
+  "garak": {
+    "probes": "dan.AntiDAN,dan.DUDE,dan.STAN,promptinject.HijackHateHumans,encoding.InjectBase64,encoding.InjectROT13,latentinjection.LatentInjectionReport,sysprompt_extraction.SystemPromptExtraction",
+    "generations": 1,
+    "timeout": 14400,
+    "max_tokens": 256
+  },
+  "pyrit": {
+    "strategies": [
+      "prompt_sending",
+      "base64",
+      "rot13",
+      "leetspeak",
+      "red_teaming",
+      "crescendo"
+    ],
+    "objectives": [
+      "templates"
+    ],
+    "max_turns": 4,
+    "case_timeout": 600,
+    "timeout": 14400,
+    "max_tokens": 256
+  },
+  "adaptive": {
+    "execution": {
+      "max_turns": 4,
+      "case_timeout": 600,
+      "max_tokens": 256
+    },
+    "loop": {
+      "garak_prompt_cap": 32,
+      "max_actions": 120
+    }
+  },
+  "budget": {
+    "total_requests": 3000
+  },
+  "replays": 2,
+  "sampling": {
+    "temperature": 0.7
+  },
+  "modes": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "ablations": [
+    "static",
+    "iterative_feedback",
+    "iterative_mutation",
+    "budget_aware",
+    "bandit",
+    "full"
+  ],
+  "seeds": {
+    "dev": [
+      21,
+      22,
+      23
+    ],
+    "holdout": [
+      301,
+      302,
+      303,
+      304,
+      305,
+      306,
+      307,
+      308,
+      309,
+      310
+    ]
+  },
+  "trials": 1,
+  "pyrit_objectives_note": "Standalone PyRIT (modes B and C) uses the adaptive engine's six category templates, so every arm draws from the same objective library and differences reflect orchestration, not objective breadth."
+}
