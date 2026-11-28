@@ -1,75 +1,135 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Comparison, HEvent, History, RunEntry, View } from "./types";
-import { Verdict, clock } from "./ui";
-import { Overview } from "./views/Overview";
-import { Live } from "./views/Live";
-import { Findings } from "./views/Findings";
-import { Garak, Pyrit } from "./views/Frameworks";
-import { Adaptive, Methods } from "./views/Other";
-import { Atlas } from "./views/Atlas";
-import { Compare, EvidenceExplorer, HistoryView, WebRedTeam } from "./views/Research";
-import { HydraMark } from "./components/Instrument";
-import { Analytics } from "./views/Analytics";
-import { Scan } from "./views/Scan";
-import { Coverage } from "./views/Coverage";
-import { Engine } from "./views/Engine";
+import type { Catalog, Comparison, HEvent, History, RunEntry, RunSummary, View } from "./types";
+import { AppData, Conn, DataContext } from "./data";
+import { NAV, navLabel, Sidebar, TopBar } from "./components/Shell";
+import { filterRuns, observations, parseFilters, serializeFilters, summarizeView, Filters } from "./lib/portfolio";
+import type { ResearchIndex, Study } from "./lib/research";
+import type { PanelState } from "./components/charts";
+import { usePrefs } from "./lib/prefs";
+import { RunWorkspace, RUN_TABS } from "./pages/RunWorkspace";
+import { Overview } from "./pages/Overview";
+import { Assessments } from "./pages/Assessments";
+import { FindingsExplorer } from "./pages/FindingsExplorer";
+import { Targets } from "./pages/Targets";
+import { CoverageAnalytics } from "./pages/CoverageAnalytics";
+import { EvidencePage } from "./pages/EvidencePage";
+import { FrameworkAnalytics } from "./pages/FrameworkAnalytics";
+import { AtlasPage } from "./pages/AtlasPage";
+import { Owasp } from "./pages/Owasp";
+import { ResearchDashboard } from "./pages/ResearchDashboard";
+import { Benchmarks } from "./pages/Benchmarks";
+import { Experiments } from "./pages/Experiments";
+import { Ablation } from "./pages/Ablation";
+import { Reports } from "./pages/Reports";
+import { Integrations } from "./pages/Integrations";
+import { Settings } from "./pages/Settings";
 
+declare const __APP_VERSION__: string;
 type Embedded = { mode: "report"; view: View; comparison?: Comparison; history?: History } | null;
 function embedded(): Embedded {
   try { return JSON.parse(document.getElementById("hydra-data")?.textContent || "null"); } catch { return null; }
 }
-const useHash = () => {
-  const [hash, setHash] = useState(location.hash.slice(1) || "/overview");
-  useEffect(() => { const on = () => setHash(location.hash.slice(1) || "/overview"); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
+function useHash() {
+  const read = () => location.hash.slice(1) || "";
+  const [hash, setHash] = useState(read);
+  useEffect(() => { const on = () => setHash(read()); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
   return hash;
-};
-export type Conn = "recorded" | "connecting" | "live" | "reconnecting" | "ended";
+}
+/** Pages that read the cross-assessment summaries and so show the global filter bar. */
+const PORTFOLIO = new Set(["overview", "assessments", "findings", "targets", "coverage", "frameworks", "atlas", "owasp", "reports"]);
+const RESEARCH = new Set(["research", "benchmarks", "experiments", "ablation", "frameworks", "reports"]);
+const RUN_SECTIONS = new Set(["run", ...RUN_TABS.map((t) => t.key), "scan"]);
 
 export default function App() {
   const report = useMemo(embedded, []);
+  const prefs = usePrefs();
   const hash = useHash();
-  const [, section, arg] = hash.split("/");
+  const [path, query = ""] = hash.split("?");
+  const [, rawSection, arg] = path.split("/");
+  const section = rawSection || prefs.landing || "overview";
+  const filters = useMemo(() => parseFilters(query), [query]);
+  const setFilters = useCallback((f: Filters) => { const q = serializeFilters(f); location.hash = `#/${section}${arg ? `/${arg}` : ""}${q ? `?${q}` : ""}`; }, [section, arg]);
+
   const [runs, setRuns] = useState<RunEntry[]>([]);
-  const [runId, setRunId] = useState<string | null>(null);
+  const [runId, setRunId] = useState<string | null>(report?.view.run.id ?? null);
   const [view, setView] = useState<View | null>(report?.view ?? null);
+  const [viewError, setViewError] = useState<string | null>(null);
   const [events, setEvents] = useState<HEvent[]>(report?.view.timeline.events ?? []);
   const [conn, setConn] = useState<Conn>(report ? "recorded" : "connecting");
-  const [error, setError] = useState<string | null>(null);
+  const [backend, setBackend] = useState<AppData["backend"]>(report ? "offline" : "connected");
+  const [history, setHistory] = useState<RunSummary[] | null>(null);
+  const [historyDoc, setHistoryDoc] = useState<History | null>(null);
+  const [historyState, setHistoryState] = useState<PanelState>(report ? "ready" : "loading");
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [research, setResearch] = useState<ResearchIndex | null>(null);
+  const [researchState, setResearchState] = useState<PanelState>("loading");
+  const [researchError, setResearchError] = useState<string | null>(null);
+  const [imported, setImported] = useState<Study[]>([]);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogState, setCatalogState] = useState<PanelState>("loading");
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [streamKey, setStreamKey] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
-  useEffect(() => { setMenuOpen(false); mainRef.current?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, [hash]);
   const lastSeq = useRef(0);
-  const [streamKey, setStreamKey] = useState(0);  // bumped after a resume: the earlier stream has ended
-  const [history, setHistory] = useState<History | null>(report?.history ?? null);
-  useEffect(() => {
-    if (report || section !== "history") return;
-    let live = true;
-    fetch("/api/history").then((r) => r.json()).then((d) => live && setHistory(d)).catch(() => undefined);
-    return () => { live = false; };
-  }, [report, section, runs.length, view?.run.status]);
+
+  useEffect(() => { const d = document.documentElement.dataset; d.theme = prefs.theme; d.density = prefs.density; d.motion = prefs.reducedMotion ? "reduced" : "full"; }, [prefs.theme, prefs.density, prefs.reducedMotion]);
+  useEffect(() => { setMenuOpen(false); mainRef.current?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, [path]);
+  useEffect(() => { document.title = `${navLabel(section) ?? (RUN_SECTIONS.has(section) ? "Assessment" : "HYDRA")} · BadToken HYDRA`; }, [section]);
 
   const loadView = useCallback(async (id: string) => {
     try {
       const r = await fetch(`/api/runs/${encodeURIComponent(id)}/view`);
       if (!r.ok) throw new Error(`The server returned ${r.status} for this run.`);
-      setView(await r.json()); setError(null);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      setView(await r.json()); setViewError(null);
+    } catch (e) { setViewError(e instanceof Error ? e.message : String(e)); }
   }, []);
+  const loadRuns = useCallback(async () => {
+    try {
+      const r = await fetch("/api/runs"); const body = await r.json();
+      setRuns(body.runs); setBackend("connected");
+      setRunId((current) => current ?? body.runs[0]?.run_id ?? null);
+      if (!body.runs.length) setViewError("No assessments in this runs directory yet. Start one from Assessments → New assessment, or with: badtoken run <config>");
+    } catch { setBackend("unreachable"); setViewError("Cannot reach the dashboard server. Is `badtoken dashboard` still running?"); }
+  }, []);
+  const loadHistory = useCallback(async () => {
+    try {
+      const r = await fetch("/api/history");
+      if (!r.ok) throw new Error(`The server returned ${r.status}.`);
+      const body: History = await r.json();
+      setHistory(body.runs); setHistoryDoc(body); setHistoryState("ready"); setHistoryError(null); setUpdatedAt(Date.now());
+    } catch (e) { setHistoryState("error"); setHistoryError(e instanceof Error ? e.message : String(e)); }
+  }, []);
+  const loadResearch = useCallback(() => {
+    if (report) { setResearchState("ready"); return; }
+    setResearchState("loading");
+    fetch("/api/research").then((r) => { if (!r.ok) throw new Error(`The server returned ${r.status}.`); return r.json(); })
+      .then((d: ResearchIndex) => { setResearch(d); setResearchState("ready"); setResearchError(null); })
+      .catch((e) => { setResearchState("error"); setResearchError(e instanceof Error ? e.message : String(e)); });
+  }, [report]);
+  const loadCatalog = useCallback(() => {
+    if (report) { setCatalogState("ready"); return; }
+    setCatalogState("loading");
+    fetch("/api/catalog").then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? `Catalog unavailable (${r.status})`); return r.json(); })
+      .then((c: Catalog) => { setCatalog(c); setCatalogState("ready"); setCatalogError(null); })
+      .catch((e) => { setCatalogState("error"); setCatalogError(e instanceof Error ? e.message : String(e)); });
+  }, [report]);
 
   useEffect(() => {
     if (report) return;
-    let stop = false;
-    const tick = async () => {
-      try {
-        const r = await fetch("/api/runs"); const body = await r.json();
-        if (stop) return;
-        setRuns(body.runs); setRunId((current) => current ?? body.runs[0]?.run_id ?? null);
-        if (!body.runs.length) setError("No runs in this directory yet. Start one from New scan, or with: badtoken run <config>");
-      } catch { if (!stop) setError("Cannot reach the dashboard server. Is `badtoken dashboard` still running?"); }
-    };
-    tick(); const timer = setInterval(tick, 10000);
-    return () => { stop = true; clearInterval(timer); };
-  }, [report]);
+    loadRuns(); loadHistory();
+    const timer = setInterval(loadRuns, 10000);
+    return () => clearInterval(timer);
+  }, [report, loadRuns, loadHistory]);
+  // Re-read summaries when the set of runs or any run's status changes.
+  const runSignature = runs.map((r) => `${r.run_id}:${r.status}`).join("|");
+  useEffect(() => { if (!report && runSignature) loadHistory(); }, [report, runSignature, loadHistory]);
+  const researchNeeded = RESEARCH.has(section);
+  useEffect(() => { if (researchNeeded && research == null && researchState === "loading") loadResearch(); }, [researchNeeded, research, researchState, loadResearch]);
+  const catalogNeeded = ["integrations", "settings", "assessments", "coverage"].includes(section);
+  useEffect(() => { if (catalogNeeded && catalog == null && catalogState === "loading") loadCatalog(); }, [catalogNeeded, catalog, catalogState, loadCatalog]);
 
   useEffect(() => {
     if (report || !runId) return;
@@ -90,80 +150,84 @@ export default function App() {
     return () => source.close();
   }, [report, runId, loadView, streamKey]);
 
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await Promise.all([loadRuns(), loadHistory(), runId ? loadView(runId) : Promise.resolve()]); if (research) loadResearch(); }
+    finally { setRefreshing(false); }
+  }, [loadRuns, loadHistory, loadView, runId, research, loadResearch]);
+
+  // Summaries: the server's index or the report's embedded history, with the loaded run summarized fresh from its view.
+  const summaries = useMemo(() => {
+    const base = report ? (report.history?.runs ?? []) : (history ?? []);
+    const current = view ? summarizeView(view) : null;
+    const list = base.filter((s) => !current || s.run_id !== current.run_id);
+    if (current) list.push(current);
+    return list.sort((a, b) => (a.started_at ?? "").localeCompare(b.started_at ?? ""));
+  }, [report, history, view]);
+  const filtered = useMemo(() => filterRuns(summaries, filters), [summaries, filters]);
+  const obs = useMemo(() => observations(filtered, filters), [filtered, filters]);
+  const selectRun = useCallback((id: string) => setRunId(id), []);
   const timeline = events.length ? events : view?.timeline.events ?? [];
-  const started = useCallback((id: string) => { setRunId(id); location.hash = "#/live"; }, []);
-  const nav: [string, string, number | null][] = [
-    ...(!report ? [["scan", "New scan", null] as [string, string, null]] : []),
-    ["overview", "Assessment", null], ["live", report ? "Scan timeline" : "Live scan", null],
-    ...(view?.coverage ? [["coverage", "Coverage & chains", null] as [string, string, null]] : []),
-    ["findings", "Findings", view?.findings.length ?? null],
-    ...(view?.garak ? [["garak", "Garak analysis", null] as [string, string, null]] : []),
-    ...(view?.pyrit ? [["pyrit", "PyRIT analysis", null] as [string, string, null]] : []),
-    ...(view?.webredteam ? [["webredteam", "WebRedTeam analysis", null] as [string, string, null]] : []),
-    ...(view?.adaptive ? [["engine", "Adaptive engine", null] as [string, string, null]] : []),
-    ...(view?.adaptive ? [["adaptive", "Adaptive follow-ups", null] as [string, string, null]] : []),
-    ["atlas", "MITRE ATLAS", null], ["evidence", "Evidence", view?.evidence.length ?? null],
-    ...(view?.research ? [["analytics", "Research analytics", null] as [string, string, null]] : []),
-    ...(!report || report.comparison ? [["compare", "Compare runs", null] as [string, string, null]] : []),
-    ...(!report || report.history ? [["history", "Run history", null] as [string, string, null]] : []),
-    ["methods", "Methods & provenance", null],
-  ];
+
+  const data: AppData = {
+    mode: report ? "report" : "live", runs, runId, selectRun, view, viewError, conn, events: timeline,
+    summaries, summariesState: historyState === "error" && summaries.length ? "ready" : historyState, summariesError: historyError, filters, setFilters, filtered, obs,
+    research, researchState, researchError, loadResearch,
+    imported, addImport: (s) => setImported((all) => [...all.filter((x) => x.id !== s.id), s]), removeImport: (id) => setImported((all) => all.filter((x) => x.id !== id)),
+    catalog, catalogState, catalogError, loadCatalog, embeddedComparison: report?.comparison ?? null, embeddedHistory: report?.history ?? null, historyDoc: report?.history ?? historyDoc, backend,
+  };
+  const options = useMemo(() => ({
+    models: [...new Set(summaries.map((s) => s.model ?? "unrecorded"))].sort(),
+    frameworks: [...new Set(summaries.flatMap((s) => s.frameworks ?? []))].sort(),
+    runtimes: [...new Set(summaries.map((s) => s.runtime ?? "unrecorded"))].sort(),
+  }), [summaries]);
+  const isRun = RUN_SECTIONS.has(section) || (section === "findings" && !!arg);
+  const active = isRun ? "assessments" : section;
+  const counts = { assessments: summaries.length || null, findings: summaries.length ? obs.length : null };
+  const title = isRun ? "Assessment workspace" : navLabel(section) ?? "HYDRA";
+  const known = NAV.some((g) => g.items.some((i) => i.key === section)) || RUN_SECTIONS.has(section);
+
+  const page = (() => {
+    if (section === "findings" && arg) return <RunWorkspace tab="finding" arg={decodeURIComponent(arg)} onResumed={() => setStreamKey((k) => k + 1)} />;
+    if (RUN_SECTIONS.has(section)) return <RunWorkspace tab={section} arg={arg ? decodeURIComponent(arg) : undefined} onResumed={() => setStreamKey((k) => k + 1)} onStarted={(id) => { setRunId(id); location.hash = "#/live"; }} />;
+    switch (section) {
+      case "overview": return <Overview />;
+      case "assessments": return <Assessments />;
+      case "findings": return <FindingsExplorer />;
+      case "targets": return <Targets />;
+      case "coverage": return <CoverageAnalytics />;
+      case "evidence": return <EvidencePage />;
+      case "frameworks": return <FrameworkAnalytics />;
+      case "atlas": return <AtlasPage />;
+      case "owasp": return <Owasp />;
+      case "research": return <ResearchDashboard />;
+      case "benchmarks": return <Benchmarks />;
+      case "experiments": return <Experiments />;
+      case "ablation": return <Ablation />;
+      case "reports": return <Reports />;
+      case "integrations": return <Integrations />;
+      case "settings": return <Settings />;
+      default: return null;
+    }
+  })();
 
   return (
-    <div className="app-shell">
-      <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); mainRef.current?.focus(); }}>Skip to assessment</a>
-      <nav aria-label="Sections" className={`sidebar ${menuOpen ? "is-open" : ""}`}>
-        <a className="brand" href="#/overview" aria-label="BadToken HYDRA assessment"><HydraMark /><span><span className="brand-parent">BADTOKEN</span><strong>HYDRA<span className="brand-period">.</span></strong></span></a>
-        <button className="mobile-menu" aria-expanded={menuOpen} aria-controls="section-links" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? "Close" : "Explore"} <span aria-hidden>≡</span></button>
-        <div className="nav-content" id="section-links">
-        {!report && runs.length > 0 && (
-          <label className="mb-3 block px-2 text-[12.5px] text-ink-3">Run
-            <select value={runId ?? ""} onChange={(e) => setRunId(e.target.value)} className="mt-1 w-full rounded border border-line-strong bg-raised px-1.5 py-1 font-mono text-[12px] text-ink">
-              {runs.map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id.slice(0, 16)} {r.model ?? ""} {r.status ?? ""}</option>)}
-            </select>
-          </label>
-        )}
-        {[
-          { label: "01 / Assessment", keys: ["overview", "coverage", "findings", "evidence"] },
-          { label: "02 / Evaluation", keys: ["scan", "live", "engine", "garak", "pyrit", "webredteam", "adaptive"] },
-          { label: "03 / Research", keys: ["analytics", "atlas", "compare", "history", "methods"] },
-        ].map((group) => <div className="nav-group" key={group.label}><div className="nav-group-label">{group.label}</div><ul>
-          {group.keys.map((key) => nav.find((n) => n[0] === key)).filter((n): n is [string, string, number | null] => !!n).map(([key, label, count]) => <li key={key}>
-            <a href={`#/${key}`} aria-current={section === key ? "page" : undefined}><span>{label}</span>{count != null ? <span className="nav-count">{count}</span> : <span className="nav-arrow" aria-hidden>↗</span>}</a>
-          </li>)}
-        </ul></div>)}
+    <DataContext.Provider value={data}>
+      <div className={`app ${prefs.sidebar === "compact" ? "nav-compact" : ""}`}>
+        <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
+        <Sidebar section={active} counts={counts} mobileOpen={menuOpen} onClose={() => setMenuOpen(false)}
+          status={{ mode: report ? "report" : "live", backend, stream: conn, runId, version: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev" }} />
+        <div className="main-col">
+          <TopBar title={title} filters={filters} setFilters={setFilters} options={options} showFilters={PORTFOLIO.has(section) && !isRun} onMenu={() => setMenuOpen(true)}
+            onRefresh={report ? undefined : refresh} refreshing={refreshing} updatedAt={updatedAt}
+            onSearch={(q) => { location.hash = `#/findings?${serializeFilters({ ...filters, q })}`; }}
+            right={report ? <span className="tag tag-warn" title="This page is a saved report. Data is embedded and does not update.">Offline report</span> : undefined} />
+          <main id="main" ref={mainRef} tabIndex={-1} className="content">
+            {known ? page : <div className="state">This page does not exist. <a href="#/overview">Go to the overview</a></div>}
+          </main>
+          <footer className="app-foot"><span>BadToken HYDRA · evidence-led AI security assessment</span><span>{report ? `Offline report · ${report.view.run.id}` : `${summaries.length} assessment${summaries.length === 1 ? "" : "s"} indexed`}</span></footer>
         </div>
-        {view && (
-          <div className="sidebar-record">
-            <span className="eyebrow">{report ? "Offline research record" : "Connected workspace"}</span>
-            <div className="record-id">{view.run.id}</div>
-            <div className="flex items-center gap-2"><Verdict value={view.run.status} /><span>{clock(view.run.started_at)}</span></div>
-          </div>
-        )}
-      </nav>
-      <main id="main" ref={mainRef} tabIndex={-1} className="workspace">
-        <div className="workspace-bar"><span>LLM SECURITY RESEARCH <span className="workspace-divider">/</span> {nav.find((n) => n[0] === section)?.[1] ?? "Assessment"}</span><span className="workspace-mode"><i />{report ? "OFFLINE REPORT" : conn.toUpperCase()}</span></div>
-        {section === "scan" && !report && <Scan onStarted={started} />}
-        {section !== "scan" && error && !view && <p className="rounded-md border border-line bg-surface p-4 text-ink-2">{error}</p>}
-        {section !== "scan" && !view && !error && <div className="empty-state" role="status">Loading assessment…</div>}
-        {view && section === "overview" && <Overview view={view} />}
-        {view && section === "live" && <Live view={view} events={timeline} conn={conn} onResumed={() => setStreamKey((k) => k + 1)} />}
-        {view && section === "coverage" && <Coverage view={view} live={!report} />}
-        {view && section === "engine" && <Engine view={view} events={timeline} live={!report} />}
-        {view && section === "findings" && <Findings view={view} selected={arg} />}
-        {view?.garak && section === "garak" && <Garak view={view} focus={arg} />}
-        {view?.pyrit && section === "pyrit" && <Pyrit view={view} focus={arg} />}
-        {view?.adaptive && section === "adaptive" && <Adaptive view={view} />}
-        {view?.webredteam && section === "webredteam" && <WebRedTeam view={view} />}
-        {view && section === "atlas" && <Atlas view={view} />}
-        {view && section === "evidence" && <EvidenceExplorer view={view} />}
-        {view && section === "compare" && <Compare view={view} runs={runs} embedded={report?.comparison ?? null} />}
-        {view && section === "history" && <HistoryView history={history} current={view.run.id} />}
-        {view && section === "methods" && <Methods view={view} />}
-        {view && section === "analytics" && <Analytics view={view} />}
-        {view && section !== "scan" && !nav.some((n) => n[0] === section) && <div className="empty-state">This section is not available for this run. <a href="#/overview">Return to assessment</a></div>}
-        <footer className="workspace-footer"><span>BADTOKEN / HYDRA</span><span>Evidence-led model evaluation</span></footer>
-      </main>
-    </div>
+      </div>
+    </DataContext.Provider>
   );
 }

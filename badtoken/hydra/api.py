@@ -108,11 +108,13 @@ class Catalog:
             return self.value
 
 
-def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1"):
+def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1", research_directory="auto"):
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
+    from . import research_index
     root = Path(runs_directory).resolve()
+    research_root = research_index.default_directory() if research_directory == "auto" else research_directory
     app = FastAPI(title="BadToken HYDRA", docs_url=None, redoc_url=None, openapi_url=None)
     page, csp = render_html(None, connect="'self'")
     token = secrets.token_urlsafe(32)
@@ -200,6 +202,22 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1")
             manifest, directory = load_run(locate(run_id))
             views.append(build_view(manifest, directory))
         return JSONResponse(compare_views(views[0], views[1], include_adaptive=adaptive), headers=headers)
+
+    @app.get("/api/research")
+    async def research():
+        index = await asyncio.to_thread(research_index.build_index, research_root)
+        return JSONResponse(index, headers=headers)
+
+    @app.get("/api/research/artifacts/{relative:path}")
+    def research_artifact(relative: str):
+        path = research_index.resolve_artifact(research_root, relative)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Unknown or non-downloadable research artifact")
+        media = research_index.SERVABLE[path.suffix.lower()]
+        # Artifact HTML is a recorded report, not part of this app: no script, no same-origin access.
+        extra = {"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+                 "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        return FileResponse(path, media_type=media, headers=extra)
 
     @app.get("/api/catalog")
     async def get_catalog(request: Request):
@@ -301,7 +319,8 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1")
     return app
 
 
-def serve(runs_directory, host="127.0.0.1", port=8765, launch=True, garak_python=None):
+def serve(runs_directory, host="127.0.0.1", port=8765, launch=True, garak_python=None, research_directory="auto"):
     import uvicorn
-    uvicorn.run(create_app(runs_directory, launch=launch, garak_python=garak_python, host=host), host=host, port=port,
+    uvicorn.run(create_app(runs_directory, launch=launch, garak_python=garak_python, host=host,
+                           research_directory=research_directory), host=host, port=port,
                 log_level="warning")

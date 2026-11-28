@@ -475,6 +475,8 @@ def _main(argv=None):
                       help="Monitor only: hide the scan builder (launching is always off on a non-loopback --host)")
     dash.add_argument("--garak-python", type=Path,
                       help="Interpreter that has Garak installed, for the probe catalog (default: this one)")
+    dash.add_argument("--research", type=Path,
+                      help="Research artifact directory for the research pages (default: research/validation in a source checkout)")
     hydra = commands.add_parser("hydra-report", help="Write the self-contained HYDRA report (HTML) for a saved run")
     hydra.add_argument("input", type=Path, help="A run directory or its manifest.json")
     hydra.add_argument("--output", type=Path, help="Default: hydra.html in the run directory")
@@ -706,7 +708,8 @@ def _main(argv=None):
             print(f"HYDRA dashboard: http://{args.host}:{args.port}/  (runs: {args.runs.resolve()})\n"
                   f"From another machine: ssh -L {args.port}:127.0.0.1:{args.port} <user>@<host>", file=sys.stderr)
             serve_dashboard(args.runs, args.host, args.port, launch=not args.no_launch,
-                            garak_python=str(args.garak_python) if args.garak_python else None)
+                            garak_python=str(args.garak_python) if args.garak_python else None,
+                            research_directory=args.research if args.research else "auto")
         elif args.command in {"hydra-report", "hydra-pdf", "hydra-compare"}:
             from .hydra import atlas, severity
             from .hydra.compare import compare_views
