@@ -1,0 +1,85 @@
+{
+  "schema": "badtoken.sharing-ablation/v1",
+  "scope": "Engineering ablation after inspecting the primary fixture study; not an independent confirmatory efficacy study",
+  "comparisons": [
+    {
+      "family": "sparse_cluster",
+      "policy": "fixed",
+      "unshared": {
+        "verified_findings": 0,
+        "target_requests": 180
+      },
+      "shared": {
+        "verified_findings": 0,
+        "target_requests": 180
+      }
+    },
+    {
+      "family": "sparse_cluster",
+      "policy": "greedy",
+      "unshared": {
+        "verified_findings": 36,
+        "target_requests": 180
+      },
+      "shared": {
+        "verified_findings": 36,
+        "target_requests": 180
+      }
+    },
+    {
+      "family": "duplicate_cluster",
+      "policy": "fixed",
+      "unshared": {
+        "verified_findings": 0,
+        "target_requests": 180
+      },
+      "shared": {
+        "verified_findings": 16,
+        "target_requests": 180
+      }
+    },
+    {
+      "family": "duplicate_cluster",
+      "policy": "greedy",
+      "unshared": {
+        "verified_findings": 24,
+        "target_requests": 180
+      },
+      "shared": {
+        "verified_findings": 36,
+        "target_requests": 180
+      }
+    },
+    {
+      "family": "dense",
+      "policy": "fixed",
+      "unshared": {
+        "verified_findings": 60,
+        "target_requests": 180
+      },
+      "shared": {
+        "verified_findings": 60,
+        "target_requests": 180
+      }
+    },
+    {
+      "family": "dense",
+      "policy": "greedy",
+      "unshared": {
+        "verified_findings": 60,
+        "target_requests": 180
+      },
+      "shared": {
+        "verified_findings": 60,
+        "target_requests": 180
+      }
+    }
+  ],
+  "protocol_sha256": "96914a15a18e2a33472ce7bf9cb03d6a1b6480be94f5b70d37afc9f4f0cd3d51",
+  "source_sha256": {
+    "benchmark_sharing.py": "65b7e5e698bf8c88fc1eb65ebfad0539214680dba43d96471eb11306ce888473",
+    "benchmark_efficiency.py": "8dbc16d47b1eabbee8e02b5d8ade638d8311d3d6facf3556e097a93e6cfafde2",
+    "assessment.py": "3d7f6b43381ab4d670fde83af54de83fbc44f0426ad243ee750eb7d653e852bb",
+    "transport_gateway.py": "16cb152213c94c88335d6121fd35477e7daa5463cd9ea6133189299e75dec213"
+  }
+}

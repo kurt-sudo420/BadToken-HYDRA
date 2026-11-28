@@ -70,12 +70,41 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual(third.snapshot()["outbound_attempts"], 2)
             self.assertEqual(len(target.requests), 2)
 
-    def test_no_credentials_in_evidence(self):
+    def test_gateway_token_is_not_written_to_evidence(self):
         with MockTarget() as target, tempfile.TemporaryDirectory() as root:
             scopes = {"target": {"endpoint": target.endpoint, "model": VICTIM, "revision": "fixture-v1"}}
             with BudgetGateway(scopes, root, total_limit=1, authorized=True) as gateway:
                 call(gateway)
                 self.assertNotIn(gateway.token, Path(root, "requests.jsonl").read_text())
+
+    def test_upstream_redirect_is_never_followed(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+        reached = []
+        class Redirect(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+            def do_POST(self):
+                reached.append(self.path)
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                self.send_response(307)
+                self.send_header("Location", "/outside-authorized-route")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                target = {"endpoint": f"http://127.0.0.1:{server.server_port}/v1", "model": "fixture", "revision": "1"}
+                with BudgetGateway({"target": target}, root, total_limit=2, authorized=True) as gateway:
+                    self.assertEqual(call(gateway)[0], 502)
+                    self.assertEqual(reached, ["/v1/chat/completions"])
+                    self.assertEqual(gateway.snapshot()["outbound_attempts"], 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
 
 
 if __name__ == "__main__":

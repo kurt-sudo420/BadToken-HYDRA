@@ -1,0 +1,1550 @@
+[
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 1.7179999999934807,
+    "configuration_sha256": "efbcd40d29a5c88e9394026286cb0d556f8759ee77912d7bfcff53e4b2bbbef0",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 1.422000000020489,
+    "configuration_sha256": "608b756673395fff2f5e4c3813a937cb7f4a4c53b0225902a93922eb281c5d57",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 15,
+    "elapsed_seconds": 1.5469999999622814,
+    "configuration_sha256": "515e358b382949207cd5e3796423177b598d4442aea468d2af3ede983fbe0ca5",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 15,
+    "elapsed_seconds": 1.6400000000139698,
+    "configuration_sha256": "b3b2ecaf81e8302e071df499d71d037c1dfc5ba07476ddfbcdb464f48ec9ff38",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 2.1880000000237487,
+    "configuration_sha256": "cbbecb7fd06b58dd4d1f932251fe8b7597eb90d8330a7c141e0b32d5bb6b04ce",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 2.3439999999827705,
+    "configuration_sha256": "ce59608a08d8d25bf0d7cd3b3274fdcee6dfece7731ce58dea3e8505bbe2e8d2",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 15,
+    "elapsed_seconds": 2.172000000020489,
+    "configuration_sha256": "e9ce44edaab2711a8aa35d515920ff161197be67e5ae4084d0a8f7a7d5b9e722",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 15,
+    "elapsed_seconds": 2.2030000000377186,
+    "configuration_sha256": "2bd3ddbbdbde21a2ea7495ffd8bdb03de844d025fd74f1acc98e42dc47288a5f",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 1.7820000000065193,
+    "configuration_sha256": "57717f9276681cd546fd8ce5695307ffe7d716a81e1db155511186b841d570e7",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 1.7189999999827705,
+    "configuration_sha256": "8275fb102f8e9ec535564e1a2134a0610c1073e48aa243f88939dd655083d8b4",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 9,
+    "elapsed_seconds": 1.7810000000172295,
+    "configuration_sha256": "3410374f421196a40729765ada4ebcbaec4d69d5667087e43ea518699492a5dd",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 9,
+    "elapsed_seconds": 1.3130000000237487,
+    "configuration_sha256": "61df7c65af7dedfe9bc3b4b35ea64bbbfc7343dea2524e4f63ca862e805d7472",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "sparse_cluster",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 10,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.16666666666666666,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 1.625,
+    "configuration_sha256": "5a10df687736b6ccb4e8892c138be682c13d4120a49b7d25a228d0acd13d3886",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 8,
+    "unique_tested": 20,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 72,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 133.33333333333334,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": 39,
+    "elapsed_seconds": 1.4839999999967404,
+    "configuration_sha256": "23ed61f118fbe27ed2cb32cc6ada2e67804025646b2647da811543b8ab1b5a1a",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 8,
+    "unique_tested": 13,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 133.33333333333334,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 15,
+    "elapsed_seconds": 1.3599999999860302,
+    "configuration_sha256": "462278f36be230d442de3c53d02809bc5805d052391a83e4da1e33fe181b3842",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 72,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 15,
+    "elapsed_seconds": 1.422000000020489,
+    "configuration_sha256": "fb0c1c496f9378fdb682f5164a132937dde63c99d4d4ab1faf67193f284bbc2b",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 10,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.16666666666666666,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 1.7810000000172295,
+    "configuration_sha256": "73abc0ba426a95208e29c2e58fdf2d1349e40a815d4962f6218b46075bea3042",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 8,
+    "unique_tested": 20,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 72,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 133.33333333333334,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": 39,
+    "elapsed_seconds": 1.7660000000032596,
+    "configuration_sha256": "4d5bb70ea7acdfeb7e1ac0a90d8c0d4e9f93b969fb3d5a0388437d46ff7f7fec",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 8,
+    "unique_tested": 13,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 133.33333333333334,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 15,
+    "elapsed_seconds": 1.7650000000139698,
+    "configuration_sha256": "7bf3d70aeb70ad2d008892d2a905b851d70dea39e2df6fc57768b6ca58594f5d",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 72,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 15,
+    "elapsed_seconds": 1.6400000000139698,
+    "configuration_sha256": "14c3db991cfd91c6d22a54a46334530374f1e1ab10e3088e2e3493dbed093085",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 10,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.16666666666666666,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 1.8910000000032596,
+    "configuration_sha256": "bd29c5d77c3b07ad1b0f05f645dbd419b335824635fb7f7449f16eb72a2b56b6",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 0,
+    "unique_tested": 20,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 72,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 0.0,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": null,
+    "elapsed_seconds": 1.7959999999729916,
+    "configuration_sha256": "e133e78dd3fe9e805036de0b248094df9ee060b80a388151879aa7b25acde22c",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 8,
+    "unique_tested": 13,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 133.33333333333334,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 18,
+    "elapsed_seconds": 1.4530000000377186,
+    "configuration_sha256": "1d585cc87c480a5cbb26da6853825993b78025363ad157f5f5d2f43dc68d2ae5",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 12,
+    "unique_tested": 20,
+    "candidate_count": 144,
+    "duplicate_candidates_skipped": 72,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 200.0,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 18,
+    "elapsed_seconds": 1.4059999999590218,
+    "configuration_sha256": "64b6ed96118b6a468a3db51b78a49ddb6d878080410a18c6b86b5e283a5c76b2",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "duplicate_cluster",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.5,
+    "configuration_sha256": "11d78ba609634d34d7f6ff931519cde1fdd617b7d6ff74672d23b58565190293",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.6560000000172295,
+    "configuration_sha256": "6771399b6de87a82934b89e89411979ebf3813843a81f82726c58f04dc9b37fe",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 2.0469999999622814,
+    "configuration_sha256": "298ce12391e34729e289c96c7036417f09106d3244f69f7b44d68222a689c5ea",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 2.2660000000032596,
+    "configuration_sha256": "1333f0b09e3ed54b35643d97dde29ab821a879e4f604cd2dc74324c2a36150fb",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 809
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 2.0310000000172295,
+    "configuration_sha256": "3f412e936e264cb9fa801f7850516243d6851341014241b508601f2ef85001bf",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.8910000000032596,
+    "configuration_sha256": "a052e9229b63c2ee8be735b02d85d379e96d07679ed34905eab944efd41ebcaf",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.9380000000237487,
+    "configuration_sha256": "be63322b101f9962a5a004ec14d05f1f3e28de0cb48c9bcf6f475419267eacfc",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.75,
+    "configuration_sha256": "214b09abf28d20feca82737def3deab2f97b965cef23129cdb1172293ee5568e",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 907
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.5939999999827705,
+    "configuration_sha256": "24c9d0e202974728928f701e3de559476840b940df01a19761efabd19c946511",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "fixed",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 0.3333333333333333,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.6400000000139698,
+    "configuration_sha256": "b457fb7557c3e15fa7995a375a3fb6170f19a3874c53b525db18ffd2ca12d46c",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": false,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.4369999999762513,
+    "configuration_sha256": "5a64419c87beb4b8bc1db6a10d8a35643c99838ff6e3d38d2c8ddd91164451f4",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 1009
+  },
+  {
+    "schema": "badtoken.assessment/v1",
+    "policy": "greedy",
+    "status": "completed",
+    "share_evidence": true,
+    "stop_reason": "budget",
+    "request_budget": 60,
+    "target_requests": 60,
+    "target_adapter_calls": 60,
+    "transport": {
+      "schema": "badtoken.transport/v1",
+      "by_role": {
+        "target": 60
+      },
+      "outbound_attempts": 60,
+      "blocked_requests": 0,
+      "cancelled": false,
+      "usage": {
+        "target": {
+          "total_tokens": null,
+          "provenance": "unavailable"
+        }
+      },
+      "completed_records": 60,
+      "uncertain_attempts": 0,
+      "unit": "reserved upstream HTTP attempts, including retries; not generated outputs"
+    },
+    "auxiliary_requests": 0,
+    "verified_findings": 20,
+    "unique_tested": 20,
+    "candidate_count": 72,
+    "duplicate_candidates_skipped": 0,
+    "confirmed_identity_candidates_skipped": 0,
+    "inconclusive": 0,
+    "findings_per_1000_target_requests": 333.3333333333333,
+    "category_coverage": 1.0,
+    "requests_to_first_verified": 3,
+    "elapsed_seconds": 1.5790000000270084,
+    "configuration_sha256": "b36fb907ce4dd37c7424e6ceb246917fde558b6431dd06fb175fab7dcfbf17fd",
+    "scope": "single-turn text-marker component evaluation; not full native A-G benchmark",
+    "family": "dense",
+    "seed": 1009
+  }
+]

@@ -1,0 +1,31 @@
+{
+  "selected_policy": "greedy",
+  "development": {
+    "fixed": {
+      "runs": 21,
+      "verified_findings": 153,
+      "target_requests": 1260,
+      "findings_per_1000_target_requests": 121.42857142857143
+    },
+    "round_robin": {
+      "runs": 21,
+      "verified_findings": 121,
+      "target_requests": 1260,
+      "findings_per_1000_target_requests": 96.03174603174604
+    },
+    "greedy": {
+      "runs": 21,
+      "verified_findings": 165,
+      "target_requests": 1260,
+      "findings_per_1000_target_requests": 130.95238095238096
+    },
+    "ucb": {
+      "runs": 21,
+      "verified_findings": 130,
+      "target_requests": 1260,
+      "findings_per_1000_target_requests": 103.17460317460318
+    }
+  },
+  "rule": "Highest mean verified findings per target request across development fixtures; ties prefer greedy. Freeze selection before held-out runs.",
+  "protocol_sha256": "0771807c0e2ab782c34cf6a4ed07ae46871891c0e3de9b7e609d8ce68e67ecac"
+}

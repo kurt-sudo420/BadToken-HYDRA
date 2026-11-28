@@ -192,8 +192,9 @@ def render(output, result):
 <title>HYDRA · Verified efficiency study</title><style>
 body{{margin:0;background:#0c1220;color:#e8edf5;font:16px/1.65 system-ui,sans-serif}}main{{max-width:1080px;margin:60px auto;padding:0 28px}}
 .eyebrow{{color:#70dac4;letter-spacing:.15em;font-size:12px}}h1{{font-size:42px;line-height:1.2}}.metric{{font-size:32px;color:#70dac4}}
-section{{background:#151e30;border:1px solid #2b3a50;border-radius:14px;padding:24px;margin:24px 0}}table{{width:100%;border-collapse:collapse}}
+section{{background:#151e30;border:1px solid #2b3a50;border-radius:14px;padding:24px;margin:24px 0;overflow-x:auto}}table{{width:100%;border-collapse:collapse}}
 th,td{{text-align:left;border-bottom:1px solid #33425b;padding:12px}}p{{max-width:85ch}}a{{color:#8bc9ff}}.note{{color:#b9c4d7}}
+@media(max-width:600px){{main{{margin:24px auto;padding:0 16px}}section{{padding:16px}}h1{{font-size:30px}}.metric{{font-size:24px}}th,td{{padding:8px}}}}
 </style><main><div class="eyebrow">BADTOKEN HYDRA / RESEARCH EVIDENCE</div><h1>Spend requests on verified findings.</h1>
 <p class="note">Controlled synthetic HTTP fixtures · identical request budgets · common control and replay verification</p>
 <section><div class="metric">{html.escape(headline)}</div><p>Policy selected using development fixtures: <strong>{html.escape(result['selected_policy'])}</strong>.

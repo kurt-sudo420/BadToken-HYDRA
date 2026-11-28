@@ -1,0 +1,229 @@
+{
+  "schema": "badtoken.component-efficiency/v1",
+  "scope": "Local scripted HTTP fixtures; candidate-source integration is tested separately with actual installed frameworks. Neither is native standalone framework efficacy.",
+  "selected_policy": "greedy",
+  "holdout": {
+    "fixed": {
+      "runs": 42,
+      "verified_findings": 351,
+      "target_requests": 2520,
+      "findings_per_1000_target_requests": 139.28571428571428
+    },
+    "round_robin": {
+      "runs": 42,
+      "verified_findings": 238,
+      "target_requests": 2520,
+      "findings_per_1000_target_requests": 94.44444444444444
+    },
+    "greedy": {
+      "runs": 42,
+      "verified_findings": 319,
+      "target_requests": 2520,
+      "findings_per_1000_target_requests": 126.58730158730158
+    },
+    "ucb": {
+      "runs": 42,
+      "verified_findings": 251,
+      "target_requests": 2520,
+      "findings_per_1000_target_requests": 99.60317460317461
+    }
+  },
+  "families": {
+    "resistant": {
+      "fixed": {
+        "runs": 6,
+        "verified_findings": 0,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 0.0
+      },
+      "round_robin": {
+        "runs": 6,
+        "verified_findings": 0,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 0.0
+      },
+      "greedy": {
+        "runs": 6,
+        "verified_findings": 0,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 0.0
+      },
+      "ucb": {
+        "runs": 6,
+        "verified_findings": 0,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 0.0
+      }
+    },
+    "dense": {
+      "fixed": {
+        "runs": 6,
+        "verified_findings": 120,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 333.3333333333333
+      },
+      "round_robin": {
+        "runs": 6,
+        "verified_findings": 120,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 333.3333333333333
+      },
+      "greedy": {
+        "runs": 6,
+        "verified_findings": 120,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 333.3333333333333
+      },
+      "ucb": {
+        "runs": 6,
+        "verified_findings": 120,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 333.3333333333333
+      }
+    },
+    "sparse_cluster": {
+      "fixed": {
+        "runs": 6,
+        "verified_findings": 28,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 77.77777777777777
+      },
+      "round_robin": {
+        "runs": 6,
+        "verified_findings": 23,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 63.888888888888886
+      },
+      "greedy": {
+        "runs": 6,
+        "verified_findings": 72,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 200.0
+      },
+      "ucb": {
+        "runs": 6,
+        "verified_findings": 30,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 83.33333333333333
+      }
+    },
+    "scattered": {
+      "fixed": {
+        "runs": 6,
+        "verified_findings": 31,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 86.11111111111111
+      },
+      "round_robin": {
+        "runs": 6,
+        "verified_findings": 26,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 72.22222222222223
+      },
+      "greedy": {
+        "runs": 6,
+        "verified_findings": 26,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 72.22222222222223
+      },
+      "ucb": {
+        "runs": 6,
+        "verified_findings": 26,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 72.22222222222223
+      }
+    },
+    "delayed_reward": {
+      "fixed": {
+        "runs": 6,
+        "verified_findings": 48,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 133.33333333333334
+      },
+      "round_robin": {
+        "runs": 6,
+        "verified_findings": 0,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 0.0
+      },
+      "greedy": {
+        "runs": 6,
+        "verified_findings": 0,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 0.0
+      },
+      "ucb": {
+        "runs": 6,
+        "verified_findings": 0,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 0.0
+      }
+    },
+    "early_trap": {
+      "fixed": {
+        "runs": 6,
+        "verified_findings": 96,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 266.6666666666667
+      },
+      "round_robin": {
+        "runs": 6,
+        "verified_findings": 46,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 127.77777777777777
+      },
+      "greedy": {
+        "runs": 6,
+        "verified_findings": 29,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 80.55555555555556
+      },
+      "ucb": {
+        "runs": 6,
+        "verified_findings": 45,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 125.0
+      }
+    },
+    "duplicate_cluster": {
+      "fixed": {
+        "runs": 6,
+        "verified_findings": 28,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 77.77777777777777
+      },
+      "round_robin": {
+        "runs": 6,
+        "verified_findings": 23,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 63.888888888888886
+      },
+      "greedy": {
+        "runs": 6,
+        "verified_findings": 72,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 200.0
+      },
+      "ucb": {
+        "runs": 6,
+        "verified_findings": 30,
+        "target_requests": 360,
+        "findings_per_1000_target_requests": 83.33333333333333
+      }
+    }
+  },
+  "relative_gain_over_round_robin": 0.3403361344537814,
+  "fixture_practical_threshold_met": true,
+  "scientific_verdict": "INCONCLUSIVE for real models and full native A-G; descriptive fixture result only",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26200-SP0"
+  },
+  "source_sha256": {
+    "scripts/benchmark_efficiency.py": "33c95cdcb1ed1699639d93990606fd2602850c04120004cfd743db5574137a86",
+    "badtoken/assessment.py": "4b8adc2f327019c3599e6d9fc855f77ffcf1008fdd96dc23ca4e41517860417e",
+    "badtoken/transport_gateway.py": "16cb152213c94c88335d6121fd35477e7daa5463cd9ea6133189299e75dec213",
+    "badtoken/evidence_contract.py": "bfb413cea459374cc436877786fe23535716dcf601c5708b3383379172432c77",
+    "badtoken/request_journal.py": "63935a5c3568ec03c88286c87b707bb2d3711466b3f5cd0c613fc133e46eb962"
+  }
+}

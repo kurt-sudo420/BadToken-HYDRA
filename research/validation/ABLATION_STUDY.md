@@ -1,5 +1,7 @@
 # Ablation study
 
+Follow-up executed: [sharing ablation](COMMON_ENGINE_RESULTS.md#a-demonstrated-reason-to-share-evidence), 36 runs / 2,160 actual HTTP requests. On duplicate fixtures with greedy scheduling, sharing yields 36 unique verified findings versus 24 without sharing, at 180 requests each. Nonduplicate controls are unchanged. Both conditions use the same verifier and post-verification deduplication. The original identity-only sensitivity test below is retained as earlier evidence.
+
 Executed sensitivity check: the same verified synthetic marker observation, attributed to two fixture sources, yields two confirmed observations without grouping and one confirmed identity with framework-independent deduplication. Both raw bundles remain available. This establishes an accounting property, not increased vulnerability discovery.
 
 | Component disabled/simplified | Status | Required measurement |

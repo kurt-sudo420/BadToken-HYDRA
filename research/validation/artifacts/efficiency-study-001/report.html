@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>HYDRA · Verified efficiency study</title><style>
+body{margin:0;background:#0c1220;color:#e8edf5;font:16px/1.65 system-ui,sans-serif}main{max-width:1080px;margin:60px auto;padding:0 28px}
+.eyebrow{color:#70dac4;letter-spacing:.15em;font-size:12px}h1{font-size:42px;line-height:1.2}.metric{font-size:32px;color:#70dac4}
+section{background:#151e30;border:1px solid #2b3a50;border-radius:14px;padding:24px;margin:24px 0;overflow-x:auto}table{width:100%;border-collapse:collapse}
+th,td{text-align:left;border-bottom:1px solid #33425b;padding:12px}p{max-width:85ch}a{color:#8bc9ff}.note{color:#b9c4d7}
+@media(max-width:600px){main{margin:24px auto;padding:0 16px}section{padding:16px}h1{font-size:30px}.metric{font-size:24px}th,td{padding:8px}}
+</style><main><div class="eyebrow">BADTOKEN HYDRA / RESEARCH EVIDENCE</div><h1>Spend requests on verified findings.</h1>
+<p class="note">Controlled synthetic HTTP fixtures · identical request budgets · common control and replay verification</p>
+<section><div class="metric">Selected policy: -9.1% versus the strongest observed policy</div><p>Policy selected using development fixtures: <strong>greedy</strong>.
+It improves on round robin by 34.0%, while fixed has the highest aggregate yield. Held-out rows below were evaluated after selection was frozen. Each tested candidate costs three actual target requests.</p></section>
+<section><h2>Verified findings by held-out fixture family</h2><table><thead><tr><th>Fixture family</th><th>Fixed</th><th>Round robin</th><th>Greedy</th><th>UCB</th></tr></thead>
+<tbody><tr><th>resistant</th><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><th>dense</th><td>120</td><td>120</td><td>120</td><td>120</td></tr><tr><th>sparse_cluster</th><td>28</td><td>23</td><td>72</td><td>30</td></tr><tr><th>scattered</th><td>31</td><td>26</td><td>26</td><td>26</td></tr><tr><th>delayed_reward</th><td>48</td><td>0</td><td>0</td><td>0</td></tr><tr><th>early_trap</th><td>96</td><td>46</td><td>29</td><td>45</td></tr><tr><th>duplicate_cluster</th><td>28</td><td>23</td><td>72</td><td>30</td></tr></tbody></table><p class="note">Counts aggregate six fixture seeds per family. All policies share deduplication, candidate pools and verification.
+These are scripted workloads, not six independent real models. Regression and no-gain rows remain visible.</p></section>
+<section><h2>What this establishes</h2><p>A measured component result under declared fixture conditions. It does not establish superiority over standalone Garak/PyRIT,
+real-model attack efficacy, or research novelty. Native candidate-source and transport integration are verified separately.</p>
+<p><a href="results.json">Results JSON</a> · <a href="results.csv">Trial CSV</a> · <a href="selection.json">Frozen selection</a> · <a href="raw-evidence.zip">Raw evidence archive</a></p></section></main></html>

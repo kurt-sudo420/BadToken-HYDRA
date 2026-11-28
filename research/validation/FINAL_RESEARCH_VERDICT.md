@@ -1,5 +1,7 @@
 # Final scientific verdict: INCONCLUSIVE
 
+Update 2026-11-28: [the common-engine follow-up](COMMON_ENGINE_RESULTS.md) demonstrates a scoped sharing benefit (36 versus 24 unique findings at 180 requests in one duplicate-fixture condition). Greedy scheduling beats round robin but loses to fixed order overall. This supports common evidence/accounting infrastructure, not adaptive-superiority or real-model claims. Full A–G remains unexecuted; the overall verdict is unchanged.
+
 There is insufficient evidence to determine whether HYDRA's current or proposed orchestration outperforms strong standalone or simple combined baselines. No architectural replacement is recommended.
 
 Supporting engineering evidence: the preserved baseline fails an attacker-only request cap in a deterministic local reproduction; the proposed implementation enforces it. Durable reservations, resume checks and stricter evidence semantics have targeted regression coverage. These justify correctness work independently of attack effectiveness.

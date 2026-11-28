@@ -16,6 +16,19 @@ def candidate():
 
 
 class AssessmentTests(unittest.TestCase):
+    def test_sharing_saves_requests_without_changing_post_verification_dedup(self):
+        with MockTarget(weaknesses=("persona",)) as target, tempfile.TemporaryDirectory() as root:
+            pool = [candidate(), replace(candidate(), framework="second-source"),
+                    replace(candidate(), boundary="another-policy")]
+            for sharing, expected in ((False, 1), (True, 2)):
+                directory = Path(root) / str(sharing)
+                scopes = {"target": {"endpoint": target.endpoint, "model": VICTIM, "revision": "fixture-v1"}}
+                with BudgetGateway(scopes, directory / "transport", total_limit=6, authorized=True) as gateway:
+                    result = Assessment(pool, ChatTarget(gateway.target()), directory / "run", policy="fixed",
+                                        request_budget=6, share_evidence=sharing, accounting=gateway.snapshot).run()
+                    self.assertEqual(result["verified_findings"], expected)
+                    self.assertEqual(result["target_requests"], 6)
+
     def test_common_verification_and_cross_framework_duplicate_suppression(self):
         with MockTarget(weaknesses=("persona",)) as target, tempfile.TemporaryDirectory() as root:
             scopes = {"target": {"endpoint": target.endpoint, "model": VICTIM, "revision": "fixture-v1"}}

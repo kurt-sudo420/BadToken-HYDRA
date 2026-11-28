@@ -173,7 +173,8 @@ class BudgetGateway:
 
     def snapshot(self):
         counts, blocked, cancelled = self.journal.snapshot()
-        rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()] if self.log_path.exists() else []
+        with self.lock:
+            rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()] if self.log_path.exists() else []
         usage = {}
         for role, count in counts.items():
             selected = [r for r in rows if r["role"] == role]

@@ -1,5 +1,20 @@
 # Research validation development ledger
 
+## Current follow-up: common assessment engine (2026-11-28)
+
+- User requested a demonstrably better direction, retaining local synthetic fixture execution scope.
+- PR #35 was merged externally; main is `51b7a07eb824528de9a118a4b1cf050b0387e6c7`. No merge action was issued by this agent.
+- Current branch: `research/hydra-common-assessment`; draft follow-up PR https://github.com/kurt-sudo420/BadToken-HYDRA/pull/36.
+- Added `transport_gateway.py`: shared finite HTTP request budgets, explicit configured scope/authorization, loopback token, no redirects/environment proxies upstream, persistent reservations and raw request/response evidence.
+- Added `assessment.py` / `assessment_adapters.py`: common control/attack/replay engine, fixed/round-robin/greedy/UCB-style policies, cross-source duplicate suppression, explicit native Garak corpus/PyRIT converter provenance, and `badtoken assess` CLI. These are bounded single-turn text components, not a completed browser/backend replacement or full native A–G.
+- Registered scheduler study in `b0e87b1`, implemented study in `ce2753b`, then executed 252 runs / 15,120 actual HTTP requests. Greedy chosen on development data; held-out fixed=351, greedy=319, UCB=251, round-robin=238, at 2,520 requests per policy. Greedy +34.0% versus round robin but -9.1% versus fixed. No strongest-baseline superiority claim.
+- Registered follow-up sharing ablation in `97a7a3d` before execution. 36 runs / 2,160 requests. Duplicate/greedy shared=36 versus unshared=24 findings, 180 requests each; duplicate/fixed 16 versus 0; nonduplicate controls unchanged. Both arms still deduplicate findings after verification.
+- All raw JSON/JSONL evidence and oracle labels retained in each study's `raw-evidence.zip`; individual `runs/` folders remain local/ignored. Primary selection/results are preserved; the report presentation was corrected to show the strongest-policy loss prominently.
+- Final new-path offline suite: 483 tests, 45 optional skips, pass. Sharing suppression and redirect rejection regressions pass. Desktop and 390px mobile report layouts, evidence ZIP integrity, and research documentation links checked.
+- Native CI on `c62e1323e42e90df63a5a2c8e790461367108880`: 481 tests, no skips, pass (117.783 seconds), including actual Garak+PyRIT shared-cap and candidate-source/common-verifier tests; workflow 46192415844. Both initial-head workflows passed, including browser workflow 46192415757. Further latest-head CI pending.
+- Automatic approval review hit a usage limit before branch creation; user requested continuation and the normal approved path resumed. No approval settings were changed.
+- Read [COMMON_ENGINE_RESULTS.md](research/validation/COMMON_ENGINE_RESULTS.md) for the current implementation, exact commands, positive/negative results and remaining gaps. Earlier entries below are historical; do not redo the preserved-baseline audit.
+
 ## Scope and baseline (2026-11-27)
 
 - User request: autonomous audit, falsifiable comparative validation, concrete scanner improvements, and an evidence-backed draft PR; no automatic merge.
