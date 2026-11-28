@@ -108,13 +108,14 @@ class Catalog:
             return self.value
 
 
-def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1", research_directory="auto"):
+def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1", research_directory="auto", browser_directory="auto"):
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
-    from . import research_index
+    from . import research_index, scanner
     root = Path(runs_directory).resolve()
     research_root = research_index.default_directory() if research_directory == "auto" else research_directory
+    browser_root = (root / "browser") if browser_directory == "auto" else browser_directory
     app = FastAPI(title="BadToken HYDRA", docs_url=None, redoc_url=None, openapi_url=None)
     page, csp = render_html(None, connect="'self'")
     token = secrets.token_urlsafe(32)
@@ -219,6 +220,149 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
                  "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
         return FileResponse(path, media_type=media, headers=extra)
 
+    def readable(request):
+        if not same_site(request):
+            raise HTTPException(status_code=403, detail="Requests must come from the dashboard page itself")
+
+    def call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/scanner/state")
+    async def scanner_state(request: Request):
+        readable(request)
+        stable = await asyncio.to_thread(list_runs, root)
+        engine = await asyncio.to_thread(scanner.engine_runs, root, launcher)
+        running = [r for r in (launcher.processes if launcher else {}) if launcher.running(r)]
+        return JSONResponse({"launch": {"enabled": launcher is not None, "reason": launch_reason},
+                             "running": running, "concurrency": 1,
+                             "queue": {"supported": False, "reason": "One scan runs at a time per dashboard; a second launch is refused, not queued."},
+                             "stable_runs": len(stable), "engine_runs": engine,
+                             "engine": scanner.engine_capabilities(), "versions": scanner.implementation_versions(),
+                             "target_types": scanner.TARGET_TYPES, "browser_directory": str(browser_root) if browser_root else None},
+                            headers=headers)
+
+    @app.get("/api/targets")
+    def list_targets(request: Request):
+        readable(request)
+        return JSONResponse({"targets": scanner.targets(root), "types": scanner.TARGET_TYPES}, headers=headers)
+
+    @app.post("/api/targets")
+    async def create_target(request: Request):
+        require_launch(request)
+        return JSONResponse(call(scanner.save_target, root, await body(request)), headers=headers)
+
+    @app.put("/api/targets/{target_id}")
+    async def update_target(target_id: str, request: Request):
+        require_launch(request)
+        return JSONResponse(call(scanner.save_target, root, await body(request), target_id), headers=headers)
+
+    @app.delete("/api/targets/{target_id}")
+    def remove_target(target_id: str, request: Request):
+        require_launch(request)
+        call(scanner.delete_target, root, target_id)
+        return JSONResponse({"deleted": target_id}, headers=headers)
+
+    @app.post("/api/targets/{target_id}/test")
+    async def check_target(target_id: str, request: Request, chat: bool = False):
+        require_launch(request)
+        return JSONResponse(await asyncio.to_thread(call, scanner.test_target, root, target_id, chat), headers=headers)
+
+    @app.get("/api/profiles")
+    def list_profiles(request: Request):
+        readable(request)
+        return JSONResponse(scanner.profiles(root), headers=headers)
+
+    @app.post("/api/profiles")
+    async def create_profile(request: Request):
+        require_launch(request)
+        return JSONResponse(call(scanner.save_profile, root, await body(request)), headers=headers)
+
+    @app.put("/api/profiles/{profile_id}")
+    async def version_profile(profile_id: str, request: Request):
+        require_launch(request)
+        return JSONResponse(call(scanner.save_profile, root, await body(request), profile_id), headers=headers)
+
+    @app.delete("/api/profiles/{profile_id}")
+    def archive_profile(profile_id: str, request: Request):
+        require_launch(request)
+        call(scanner.archive_profile, root, profile_id)
+        return JSONResponse({"archived": profile_id}, headers=headers)
+
+    @app.get("/api/audit")
+    def audit_log(request: Request, limit: int = 200):
+        readable(request)
+        return JSONResponse({"entries": scanner.audit_log(root, max(1, min(limit, 1000)))}, headers=headers)
+
+    @app.post("/api/engine/plan")
+    async def engine_plan(request: Request):
+        require_launch(request)
+        _, plan = call(scanner.build_engine_spec, root, await body(request))
+        return JSONResponse(plan, headers=headers)
+
+    @app.post("/api/engine/runs")
+    async def engine_start(request: Request):
+        require_launch(request)
+        payload = await body(request)
+        spec, plan = call(scanner.build_engine_spec, root, payload)
+        if not plan["ok"]:
+            raise HTTPException(status_code=422, detail="; ".join(plan["problems"]))
+        try:
+            started = launcher.start_engine(spec, plan, profile=payload.get("profile_ref"))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        scanner.audit(root, "scan_started", run_id=started["run_id"], engine="hydra_common", target=payload.get("target_id"),
+                      model=spec["target"]["model"], policy=spec["policy"], request_budget=spec["request_budget"],
+                      spec_sha256=plan["spec_sha256"], profile_ref=payload.get("profile_ref"),
+                      authorization=(payload.get("authorization") or {}).get("statement"))
+        return JSONResponse(dict(started, plan=plan), headers=headers)
+
+    @app.get("/api/engine/runs")
+    def engine_list(request: Request):
+        readable(request)
+        return JSONResponse({"runs": scanner.engine_runs(root, launcher)}, headers=headers)
+
+    @app.get("/api/engine/runs/{run_id}")
+    def engine_detail(run_id: str, request: Request):
+        readable(request)
+        if not RUN_ID.match(run_id or ""):
+            raise HTTPException(status_code=404, detail="Unknown engine run")
+        return JSONResponse(call(scanner.engine_run, root, run_id, launcher, True), headers=headers)
+
+    @app.post("/api/engine/runs/{run_id}/stop")
+    def engine_stop(run_id: str, request: Request, force: bool = False):
+        require_launch(request)
+        if not RUN_ID.match(run_id or ""):
+            raise HTTPException(status_code=404, detail="Unknown engine run")
+        try:
+            result = launcher.stop(run_id, force)
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        scanner.audit(root, "scan_stop_requested", run_id=run_id, engine="hydra_common", force=force)
+        return JSONResponse(result, headers=headers)
+
+    @app.get("/api/runs/{run_id}/launch")
+    def launch_request(run_id: str, request: Request):
+        """The request that launched a run, for 'reproduce'. Authorization is not carried over."""
+        readable(request)
+        from .launcher import LAUNCH_DIR
+        if not RUN_ID.match(run_id or ""):
+            raise HTTPException(status_code=404, detail="Unknown run")
+        saved = scanner._read(root / LAUNCH_DIR / f"{run_id}.request.json", None)
+        if not saved:
+            raise HTTPException(status_code=404, detail="This run was not launched from the dashboard, so its request was not recorded")
+        req = {k: v for k, v in (saved.get("request") or {}).items() if k != "authorization"}
+        return JSONResponse({"run_id": run_id, "request": req}, headers=headers)
+
+    @app.get("/api/browser-scans")
+    def browser_list(request: Request):
+        readable(request)
+        return JSONResponse({"directory": str(browser_root) if browser_root else None, "scans": scanner.browser_scans(browser_root)}, headers=headers)
+
     @app.get("/api/catalog")
     async def get_catalog(request: Request):
         from ..scan_profiles import describe as profiles
@@ -239,6 +383,10 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     async def plan_scan(request: Request):
         require_launch(request)
         payload = await body(request)
+        try:
+            payload, _ = scanner.scoped_request(root, payload)
+        except (LookupError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         _, plan = await asyncio.to_thread(build, payload)
         return JSONResponse(plan, headers=headers)
 
@@ -246,6 +394,10 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     async def start_scan(request: Request):
         require_launch(request)
         payload = await body(request)
+        try:
+            payload, registered = scanner.scoped_request(root, payload)
+        except (LookupError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         config, plan = await asyncio.to_thread(build, payload)
         if not plan["ok"]:
             raise HTTPException(status_code=422, detail="; ".join(plan["problems"]) or "The scan plan is not valid")
@@ -255,6 +407,9 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             started = launcher.start(payload, config)
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        scanner.audit(root, "scan_started", run_id=started["run_id"], engine="pipeline", target=(registered or {}).get("id"),
+                      model=(payload.get("target") or {}).get("model"), profile=payload.get("profile"),
+                      profile_ref=payload.get("profile_ref"), authorization=(payload.get("authorization") or {}).get("statement"))
         return JSONResponse(dict(started, plan=plan), headers=headers)
 
     @app.get("/api/runs/{run_id}/control")
@@ -272,16 +427,20 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         require_launch(request)
         locate(run_id)
         try:
-            return JSONResponse(launcher.stop(run_id, force), headers=headers)
+            result = launcher.stop(run_id, force)
         except LookupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        scanner.audit(root, "scan_stop_requested", run_id=run_id, force=force)
+        return JSONResponse(result, headers=headers)
 
     @app.post("/api/runs/{run_id}/resume")
     def resume(run_id: str, request: Request, retry_failed: bool = False):
         require_launch(request)
         locate(run_id)
         try:
-            return JSONResponse(launcher.resume(run_id, retry_failed), headers=headers)
+            result = launcher.resume(run_id, retry_failed)
+            scanner.audit(root, "scan_resumed", run_id=run_id, retry_failed=retry_failed)
+            return JSONResponse(result, headers=headers)
         except (LookupError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -319,8 +478,9 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     return app
 
 
-def serve(runs_directory, host="127.0.0.1", port=8765, launch=True, garak_python=None, research_directory="auto"):
+def serve(runs_directory, host="127.0.0.1", port=8765, launch=True, garak_python=None, research_directory="auto",
+          browser_directory="auto"):
     import uvicorn
     uvicorn.run(create_app(runs_directory, launch=launch, garak_python=garak_python, host=host,
-                           research_directory=research_directory), host=host, port=port,
+                           research_directory=research_directory, browser_directory=browser_directory), host=host, port=port,
                 log_level="warning")

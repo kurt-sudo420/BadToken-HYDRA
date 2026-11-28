@@ -8,6 +8,7 @@ import { activeFilterCount, EMPTY_FILTERS, Filters } from "../lib/portfolio";
 export interface NavItem { key: string; label: string; icon: IconName; count?: number | null }
 export const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Operations", items: [{ key: "overview", label: "Overview", icon: "overview" }, { key: "assessments", label: "Assessments", icon: "assessments" }, { key: "findings", label: "Findings", icon: "findings" }, { key: "targets", label: "Targets", icon: "targets" }, { key: "coverage", label: "Coverage", icon: "coverage" }] },
+  { group: "Scanner", items: [{ key: "scanner", label: "Scanner Overview", icon: "live" }, { key: "scan-new", label: "New Scan", icon: "play" }, { key: "scans-active", label: "Active Scans", icon: "refresh" }, { key: "scan-history", label: "Scan History", icon: "calendar" }, { key: "scan-profiles", label: "Scan Profiles", icon: "ablation" }, { key: "probe-library", label: "Probe Library", icon: "experiments" }, { key: "scan-targets", label: "Target Configuration", icon: "targets" }] },
   { group: "Intelligence", items: [{ key: "evidence", label: "Evidence Explorer", icon: "evidence" }, { key: "frameworks", label: "Framework Analytics", icon: "frameworks" }, { key: "atlas", label: "MITRE ATLAS", icon: "atlas" }, { key: "owasp", label: "OWASP GenAI", icon: "owasp" }] },
   { group: "Research", items: [{ key: "research", label: "Research Dashboard", icon: "research" }, { key: "benchmarks", label: "Benchmark Comparisons", icon: "benchmarks" }, { key: "experiments", label: "Experimental Results", icon: "experiments" }, { key: "ablation", label: "Ablation Studies", icon: "ablation" }] },
   { group: "Management", items: [{ key: "reports", label: "Reports", icon: "reports" }, { key: "integrations", label: "Integrations", icon: "integrations" }, { key: "settings", label: "Settings", icon: "settings" }] },
@@ -54,8 +55,8 @@ export function Sidebar({ section, counts, status, mobileOpen, onClose }: { sect
 }
 
 export interface FilterOptions { models: string[]; frameworks: string[]; runtimes: string[] }
-export function TopBar({ title, filters, setFilters, options, showFilters, onRefresh, refreshing, updatedAt, onMenu, onSearch, right }:
-  { title: string; filters: Filters; setFilters: (f: Filters) => void; options: FilterOptions; showFilters: boolean; onRefresh?: () => void; refreshing?: boolean; updatedAt?: number | null; onMenu: () => void; onSearch: (q: string) => void; right?: ReactNode }) {
+export function TopBar({ title, filters, setFilters, options, showFilters, onRefresh, refreshing, updatedAt, onMenu, onSearch, right, newScan }:
+  { title: string; filters: Filters; setFilters: (f: Filters) => void; options: FilterOptions; showFilters: boolean; onRefresh?: () => void; refreshing?: boolean; updatedAt?: number | null; onMenu: () => void; onSearch: (q: string) => void; right?: ReactNode; newScan?: { enabled: boolean; reason: string } }) {
   const [q, setQ] = useState(filters.q);
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => setQ(filters.q), [filters.q]);
@@ -76,6 +77,8 @@ export function TopBar({ title, filters, setFilters, options, showFilters, onRef
       </form>
       <div className="topbar-actions">
         {right}
+        {newScan && (newScan.enabled ? <a className="btn-primary" href="#/scan-new"><Icon name="play" size={14} /><span className="hide-sm">New Scan</span></a>
+          : <span className="btn-primary is-disabled" aria-disabled="true" title={newScan.reason}><Icon name="play" size={14} /><span className="hide-sm">New Scan</span></span>)}
         {onRefresh && <button type="button" className="tool-btn" onClick={onRefresh} disabled={refreshing} title={updatedAt ? `Last updated ${new Date(updatedAt).toLocaleTimeString()}` : undefined}><Icon name="refresh" size={14} className={refreshing ? "spin" : ""} /><span className="hide-sm">Refresh</span></button>}
       </div>
     </div>

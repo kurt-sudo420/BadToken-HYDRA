@@ -8,7 +8,7 @@ import { launchToken, post } from "./Scan";
 interface Control { launched_here: boolean; process_running?: boolean; can_stop: boolean; can_resume: boolean; reason?: string | null }
 
 /** Stop and resume for scans this dashboard can control. Offline reports and other sessions show nothing. */
-function RunControls({ runId, status, conn, onResumed }: { runId: string; status: string; conn: Conn; onResumed: () => void }) {
+export function RunControls({ runId, status, conn, onResumed }: { runId: string; status: string; conn: Conn; onResumed: () => void }) {
   const [control, setControl] = useState<Control | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   const refresh = () => { fetch(`/api/runs/${encodeURIComponent(runId)}/control`).then((r) => (r.ok ? r.json() : null)).then(setControl).catch(() => setControl(null)); };
@@ -35,7 +35,7 @@ const n = (v: unknown) => (typeof v === "number" ? v : 0);
 const s = (v: unknown) => (typeof v === "string" ? v : "");
 
 /** Fold the event log into monitor state. Progress counts completed work only, never attack success. */
-function fold(events: HEvent[]) {
+export function fold(events: HEvent[]) {
   const stages: { name: string; status: string; started: string; finished?: string; error?: string }[] = [];
   const probes = new Map<string, { done: number; total: number }>();
   const evals: { probe: string; detector: string; failed: number; evaluated: number }[] = [];

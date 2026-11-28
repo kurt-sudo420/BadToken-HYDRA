@@ -129,7 +129,7 @@ export function LineChart({ labels, series, height = 220, unit = "", area = true
   return <div ref={ref} className="relative">
     {width > 0 && <svg width={w} height={h} role="img" aria-label={`${series.map((s) => s.label).join(", ")} over ${labels.length} periods`} onMouseMove={onMove} onMouseLeave={() => setHover(null)} className="block">
       {ticks.map((t) => <g key={t}><line x1={pad.l} x2={w - pad.r} y1={y(t)} y2={y(t)} className="grid" /><text x={pad.l - 6} y={y(t) + 4} textAnchor="end" className="axis">{fmt(t)}</text></g>)}
-      {labels.map((l, i) => (i % every === 0 || i === labels.length - 1) && (i === labels.length - 1 || labels.length - 1 - i >= every / 2) && <text key={i} x={x(i)} y={h - 8} textAnchor={labels.length > 1 && i === labels.length - 1 ? "end" : labels.length > 1 && i === 0 ? "start" : "middle"} className="axis">{formatX(l)}</text>)}
+      {labels.map((l, i) => (i % every === 0 || i === labels.length - 1) && (i === labels.length - 1 || labels.length - 1 - i >= Math.max(1.5, every * 0.75)) && <text key={i} x={x(i)} y={h - 8} textAnchor={labels.length > 1 && i === labels.length - 1 ? "end" : labels.length > 1 && i === 0 ? "start" : "middle"} className="axis">{formatX(l)}</text>)}
       {series.map((s) => {
         const d = s.values.map((v, i) => `${i ? "L" : "M"}${x(i)},${y(v)}`).join("");
         return <g key={s.key}>

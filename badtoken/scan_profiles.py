@@ -170,7 +170,8 @@ def estimate(config):
     }
 
 
-REQUEST_FIELDS = {"profile", "authorization", "target", "attacker", "garak", "pyrit", "adaptive", "output"}
+# target_id and profile_ref are dashboard references (authorized target, saved profile version); they do not change the config.
+REQUEST_FIELDS = {"profile", "authorization", "target", "attacker", "garak", "pyrit", "adaptive", "output", "target_id", "profile_ref"}
 SECTION_FIELDS = {
     "target": {"runtime", "model", "endpoint", "api_key_env"},
     "attacker": {"model", "endpoint", "api_key_env", "runtime"},
