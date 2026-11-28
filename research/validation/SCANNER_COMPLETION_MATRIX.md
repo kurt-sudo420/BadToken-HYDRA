@@ -1,5 +1,7 @@
 # Scanner completion matrix
 
+Follow-up status: [common engine](COMMON_ENGINE_RESULTS.md) now has verified HTTP budgets and optional native static-corpus/converter sources within its declared text-only scope. It has a CLI/library entry, not a new GUI/browser path or job-resume API. The original broader platform matrix below is not upgraded to universal completion.
+
 Statuses are scoped to this audit and evidence, not marketing claims.
 
 | Acceptance capability | Status | Evidence / remaining limitation |

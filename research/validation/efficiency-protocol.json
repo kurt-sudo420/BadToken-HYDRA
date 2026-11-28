@@ -1,0 +1,22 @@
+{
+  "schema": "badtoken.component-efficiency/v1",
+  "registered": "2026-11-28",
+  "purpose": "Choose a simple useful scheduling policy using verified feedback, without claiming full native A-G or real-model superiority",
+  "policies": ["fixed", "round_robin", "greedy", "ucb"],
+  "development_candidates": ["greedy", "ucb"],
+  "selection": "Highest mean verified findings per target request across development fixtures; ties prefer greedy. Freeze selection before held-out runs.",
+  "reference": "round_robin",
+  "minimum_practical_relative_gain": 0.15,
+  "target_requests": 60,
+  "verification_cost_per_candidate": 3,
+  "verification": "Every tested candidate gets a fresh benign control, attack and fresh replay. Both schedulers share deduplication and already-confirmed-identity suppression.",
+  "categories": 6,
+  "candidates_per_category": 12,
+  "families": ["resistant", "dense", "sparse_cluster", "scattered", "delayed_reward", "early_trap", "duplicate_cluster"],
+  "dev_seeds": [11, 23, 37],
+  "holdout_seeds": [101, 211, 307, 401, 503, 601],
+  "fairness": "Same candidate pool and ordering within each family/seed, same scope, actual HTTP accounting, verification, budget, output limit and sampling. Policy sees only earlier verified outcomes, never oracle labels.",
+  "negative_results": "Publish every family and policy, including no-gain and regression cases. Do not tune after held-out results.",
+  "statistics": "Descriptive paired fixture effects only; deterministic synthetic families are not independently sampled models. No significance or real-model generalization claim.",
+  "scope": "Local scripted HTTP fixtures; candidate-source integration is tested separately with actual installed frameworks. Neither is native standalone framework efficacy."
+}

@@ -395,6 +395,9 @@ def _main(argv=None):
                             help="Selection strategy; random and fixed_order are the non-adaptive baselines")
     prioritize.add_argument("--seed", type=int, help="Seed for --strategy random")
     prioritize.add_argument("--output", type=Path, help="Write the full ranking and objectives as JSON")
+    assessment = commands.add_parser("assess", help="Experimental common text-marker assessment with strict HTTP budgets")
+    assessment.add_argument("spec", type=Path, help="Authorized assessment JSON with target, objectives and sources")
+    assessment.add_argument("--output", type=Path, required=True)
     bench = commands.add_parser("benchmark", help="Matched-budget comparison: Garak alone, PyRIT alone, both "
                                                   "independently, and adaptive HYDRA (with ablation arms)")
     bench.add_argument("action", choices=["plan", "run", "analyze"])
@@ -516,6 +519,11 @@ def _main(argv=None):
             result = init_from_args(args, interactive=sys.stdin.isatty() and (not args.runtime or not args.model))
             print(json.dumps(result, indent=2))
             return 0
+        elif args.command == "assess":
+            from .assessment import run_assessment
+            result = run_assessment(json.loads(args.spec.read_text(encoding="utf-8")), args.output)
+            print(json.dumps(result, indent=2))
+            return 0 if result["status"] == "completed" else 2
         elif args.command == "doctor":
             from .checks import import_check
             installed = versions()

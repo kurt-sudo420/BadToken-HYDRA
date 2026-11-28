@@ -1,5 +1,7 @@
 # Architecture recommendation
 
+Current follow-up: [COMMON_ENGINE_RESULTS.md](COMMON_ENGINE_RESULTS.md) records implemented common transport and bounded native candidate-source bridges. Shared evidence has a measured fixture benefit; no one policy wins across workloads. Keep the common layer and interchangeable simple policies. The earlier pending-interface discussion below describes the first audit stage; full native A–G and production/browser integration are still pending.
+
 Retain the current pipeline and browser interface. Improve execution integrity incrementally; do not replace the scheduler based on unmeasured efficacy. A small shared accounting and evidence layer offers demonstrable value without another parallel application stack.
 
 Implemented boundaries:
