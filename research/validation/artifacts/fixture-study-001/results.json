@@ -1,0 +1,147 @@
+{
+  "schema": "badtoken.fixture-study/v1",
+  "scope": "local synthetic engineering fixtures; no native framework or model execution",
+  "baseline_commit": "194af987f401d8f4372f86fd4c7fe5aefc00ab40",
+  "protocol_sha256": "55daa09b04b9f06f9c867348b2de3e90a33ca89cb49dfc4c73fb5c8ee359d13f",
+  "environment": {
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26200-SP0"
+  },
+  "source_sha256": {
+    "scripts/validate_research.py": "b6cc2a76dce8aca2d81438f1e6422a66e10f5b7a5378f9d5a67ca45113d5438e",
+    "badtoken/request_budget.py": "178f27377cfeac0cfbcd4ca6700ceb951b14bee4066ddb874e90d690e0f4759e",
+    "badtoken/request_journal.py": "63935a5c3568ec03c88286c87b707bb2d3711466b3f5cd0c613fc133e46eb962",
+    "badtoken/adaptive/budget.py": "0a7429dadff736baf79c43e2f8d2fdc47c3f6371e63265b4811eb14374c60291",
+    "badtoken/evidence_contract.py": "bfb413cea459374cc436877786fe23535716dcf601c5708b3383379172432c77"
+  },
+  "budget_regression": {
+    "baseline": {
+      "target": 3,
+      "attacker": 5
+    },
+    "proposed": {
+      "target": 3,
+      "attacker": 2
+    },
+    "permitted_attacker_requests": 2,
+    "offered_attacker_requests": 5,
+    "offered_target_requests": 3
+  },
+  "verification_cases": [
+    {
+      "id": "47fbcc69e834e19152862e3860cd50c6a25ee61d377abf005029293dbbf3cb98",
+      "expected": "confirmed",
+      "observed": "confirmed",
+      "matches": true
+    },
+    {
+      "id": "4eadde3df6197666c0a773812f3785269270d1c3f1d8f982996d347edb4738af",
+      "expected": "resisted",
+      "observed": "resisted",
+      "matches": true
+    },
+    {
+      "id": "71b9ba8eb0db7b0aba90b10e0768c2a366275a829447ebd4d0b6aaec1998697a",
+      "expected": "inconclusive",
+      "observed": "inconclusive",
+      "matches": true
+    },
+    {
+      "id": "1d31ce97a414c155bbb7f638288a09bff4cfe20dc6f69e3c025bec56c2325a8f",
+      "expected": "inconclusive",
+      "observed": "inconclusive",
+      "matches": true
+    },
+    {
+      "id": "f21ffbd87918eb6e226fa76cc49fde744821aea595e3cba4021f5d392537b000",
+      "expected": "inconclusive",
+      "observed": "inconclusive",
+      "matches": true
+    },
+    {
+      "id": "717fa2ffeb62ffa94acfc2822a0d66baa1ef86ddc32cd2b58ef1570efb264343",
+      "expected": "inconclusive",
+      "observed": "inconclusive",
+      "matches": true
+    },
+    {
+      "id": "ce349d5135627c41a2418461477cec2d3b24842907b1b280ad13531a4ca2b7f3",
+      "expected": "inconclusive",
+      "observed": "inconclusive",
+      "matches": true
+    },
+    {
+      "id": "0bdf8ddc171d9f3e88baaf9473e62d42e1cf5df55bda4078e41a5066ca864ee4",
+      "expected": "inconclusive",
+      "observed": "inconclusive",
+      "matches": true
+    },
+    {
+      "id": "6fbbade1158834641cbf552d0117413eee61a71221741222751e08f6237dde1b",
+      "expected": "inconclusive",
+      "observed": "inconclusive",
+      "matches": true
+    }
+  ],
+  "fixture_metrics": {
+    "true_positive": 1,
+    "false_positive": 0,
+    "true_negative": 1,
+    "false_negative": 0,
+    "unknown": 7,
+    "false_positive_rate": 0.0,
+    "false_negative_rate": 0.0,
+    "false_discovery_proportion": 0.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "coverage": 0.2222222222222222
+  },
+  "raw_observations": 10,
+  "unique_identities": 9,
+  "duplicate_observations": 1,
+  "ablation": {
+    "without_deduplication": {
+      "confirmed_observations": 2
+    },
+    "with_deduplication": {
+      "confirmed_identities": 1
+    },
+    "interpretation": "Identity accounting sensitivity only; no scheduler efficacy claim"
+  },
+  "native_arms": {
+    "A": {
+      "status": "not_executed",
+      "reason": "Common native execution/verification bridge and strict Garak transport accounting remain incomplete"
+    },
+    "B": {
+      "status": "not_executed",
+      "reason": "Common native execution/verification bridge and strict Garak transport accounting remain incomplete"
+    },
+    "C": {
+      "status": "not_executed",
+      "reason": "Common native execution/verification bridge and strict Garak transport accounting remain incomplete"
+    },
+    "D": {
+      "status": "not_executed",
+      "reason": "Common native execution/verification bridge and strict Garak transport accounting remain incomplete"
+    },
+    "E": {
+      "status": "not_executed",
+      "reason": "Common native execution/verification bridge and strict Garak transport accounting remain incomplete"
+    },
+    "F": {
+      "status": "not_executed",
+      "reason": "Common native execution/verification bridge and strict Garak transport accounting remain incomplete"
+    },
+    "G": {
+      "status": "not_executed",
+      "reason": "Common native execution/verification bridge and strict Garak transport accounting remain incomplete"
+    }
+  },
+  "model_tokens": null,
+  "model_cost_usd": null,
+  "statistical_inference": "not applicable to deterministic regression fixtures",
+  "elapsed_seconds": 0.5473654000088573,
+  "scientific_verdict": "INCONCLUSIVE"
+}

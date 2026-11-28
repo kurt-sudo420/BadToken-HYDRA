@@ -1,0 +1,455 @@
+badtoken\evaluation.py:20:def execution_assessment(record: dict[str, Any], marker: str | None = None,
+badtoken\evaluation.py:69:def control_validity(record: dict[str, Any] | None) -> str:
+badtoken\evaluation.py:78:def classify_record(record: dict[str, Any]) -> dict[str, Any]:
+badtoken\evaluation.py:101:def normalize_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+badtoken\evaluation.py:124:def summary_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
+badtoken\cli.py:25:def frameworks_arg(value):
+badtoken\cli.py:33:def add_selection(parser):
+badtoken\cli.py:62:def overrides(args):
+badtoken\cli.py:97:def exit_status(manifest, fail_on_findings=False):
+badtoken\cli.py:106:def configure_logging(verbose):
+badtoken\cli.py:116:def run_summary(manifest):
+badtoken\cli.py:130:def _result_rows(manifest):
+badtoken\cli.py:138:def finish_run(manifest, code, open_report=False):
+badtoken\cli.py:149:def check_summary_text(result):
+badtoken\cli.py:179:def load_garak_summary(path, hitlog=None):
+badtoken\cli.py:207:def prioritize_command(args):
+badtoken\cli.py:241:def main(argv=None):
+badtoken\cli.py:273:def scan_command(args):
+badtoken\cli.py:315:def scan_plan_text(config, plan):
+badtoken\cli.py:335:def _main(argv=None):
+badtoken\console.py:48:def hints_for(text):
+badtoken\console.py:59:def last_line(path, max_bytes=8192, width=110):
+badtoken\console.py:77:def duration(seconds):
+badtoken\console.py:84:def _elapsed(manifest):
+badtoken\console.py:93:def _finding_line(row):
+badtoken\console.py:104:def run_summary_text(manifest, exit_code=None, rows=None, max_findings=8):
+badtoken\errors.py:4:class StageError(RuntimeError):
+badtoken\evidence.py:10:def stable_id(kind: str, *parts: Any) -> str:
+badtoken\evidence.py:14:def target_context(target: dict[str, Any] | None) -> dict[str, Any]:
+badtoken\evidence.py:19:def enrich_result(row: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+badtoken\evidence.py:30:def source_descriptor(finding: dict[str, Any]) -> dict[str, Any]:
+badtoken\evidence.py:43:def annotate_findings(findings, run_id, revision, adaptive=None):
+badtoken\evidence.py:60:def validation_descriptor(objective: dict[str, Any], investigation: dict[str, Any]) -> dict[str, Any]:
+badtoken\garak_adapter.py:28:def interpreter(options):
+badtoken\garak_adapter.py:33:def generator_settings(target, options):
+badtoken\garak_adapter.py:49:def selection_spec(options):
+badtoken\garak_adapter.py:59:def build_command(target, options, directory, spec=None, prefix="scan"):
+badtoken\garak_adapter.py:95:def console_text(path):
+badtoken\garak_adapter.py:102:def short_name(probe):
+badtoken\garak_adapter.py:106:def read_segment(report):
+badtoken\garak_adapter.py:132:def stop_reason(text, log):
+badtoken\garak_adapter.py:147:def segment_gaps(state, text, log, finished):
+badtoken\garak_adapter.py:172:def drop_inactive(spec, text):
+badtoken\garak_adapter.py:185:def merge_hitlogs(directory, parts, limit):
+badtoken\garak_adapter.py:208:def segment_files(directory):
+badtoken\garak_adapter.py:219:def collect(directory, limit=1000, excluded=(), outcome=None):
+badtoken\garak_adapter.py:277:def coverage_failures(summary):
+badtoken\garak_adapter.py:283:def remaining_probes(directory, retry_failed=False, interrupted=False):
+badtoken\garak_adapter.py:308:def live_child(directory):
+badtoken\garak_adapter.py:332:def prior_excluded(directory):
+badtoken\garak_adapter.py:345:def finalize(summary, target, options, directory):
+badtoken\garak_adapter.py:356:def scan(target, options, directory, resume=None):
+badtoken\garak_adapter.py:475:def partial_summary(directory):
+badtoken\hitlogs.py:10:def display_text(value):
+badtoken\hitlogs.py:30:def normalize_hit(item, line_number):
+badtoken\hitlogs.py:51:def read_hitlog(path, max_hits=1000):
+badtoken\hitlogs.py:78:def attach_hitlog(summary, path, max_hits=1000):
+badtoken\hitlogs.py:89:def recover_hits(path, max_hits=1000, threshold_override=None):
+badtoken\config.py:21:def validate_endpoint(value):
+badtoken\config.py:35:def number(section, key, name, minimum=None, integer=False, optional=False):
+badtoken\config.py:48:def flag(section, key, name):
+badtoken\config.py:53:def apply_overrides(raw, overrides):
+badtoken\config.py:67:def load_config(path, overrides=None):
+badtoken\config.py:77:def validate_config(raw, base=None):
+badtoken\config.py:294:def validate_pyrit_selection(p):
+badtoken\config.py:331:def validate_generation(raw, role):
+badtoken\config.py:351:def validate_experiment(raw):
+badtoken\config.py:375:def enabled_frameworks(config):
+badtoken\config.py:380:def api_key(target):
+badtoken\onboarding.py:16:def endpoint_default(runtime: str) -> str:
+badtoken\onboarding.py:21:def build_config(
+badtoken\onboarding.py:91:def save_config(path: str | Path, cfg: dict) -> Path:
+badtoken\onboarding.py:103:def ask(label: str, default: str | None = None) -> str:
+badtoken\onboarding.py:109:def init_from_args(args, *, interactive: bool) -> dict:
+badtoken\benchmark.py:45:def load_spec(path):
+badtoken\benchmark.py:51:def validate_spec(spec):
+badtoken\benchmark.py:77:def arms(spec):
+badtoken\benchmark.py:88:def run_config(spec, target, arm, seed, output):
+badtoken\benchmark.py:126:def plan(spec, split):
+badtoken\benchmark.py:143:def run(spec, split, directory, endpoint=None, only=None):
+badtoken\benchmark.py:175:def _events(directory):
+badtoken\benchmark.py:182:def _ts(value):
+badtoken\benchmark.py:186:def run_metrics(directory, labels=None):
+badtoken\benchmark.py:340:def bootstrap_ci(values, seed=0, draws=2000):
+badtoken\benchmark.py:349:def sign_flip_p(differences):
+badtoken\benchmark.py:367:def summarize(values):
+badtoken\benchmark.py:376:def analyze(directory, alpha=0.05, comparisons=None):
+badtoken\benchmark.py:428:def _reproducibility(items):
+badtoken\benchmark.py:437:def _conclusion(a, b, metric, diffs, p, split, supported, alpha):
+badtoken\benchmark.py:451:def _write_csv(path, rows):
+badtoken\benchmark.py:462:def markdown(result):
+badtoken\checks.py:21:def framework_python(name, config):
+badtoken\checks.py:28:def installed_version(name, python=sys.executable):
+badtoken\checks.py:41:def version_problem(name, config):
+badtoken\checks.py:52:def import_check(name, python=sys.executable, timeout=600):
+badtoken\checks.py:66:def check_model(target, retries=1, delay=0.0):
+badtoken\checks.py:84:def chat_ping(target):
+badtoken\checks.py:96:def run_checks(config, network=True, imports=True):
+badtoken\garak_probes.py:21:def parse_listing(text):
+badtoken\garak_probes.py:33:def list_probes(python=None, timeout=300):
+badtoken\garak_probes.py:49:def describe(probes):
+badtoken\garak_probes.py:94:def probe_details(python=None, timeout=300):
+badtoken\garak_probes.py:110:def catalog(details):
+badtoken\garak_probes.py:164:def short_name_of(name):
+badtoken\garak_probes.py:168:def unrunnable(clauses, probes):
+badtoken\correlation.py:14:def correlate_evidence(source: dict[str, Any], validation: dict[str, Any]) -> dict[str, Any]:
+badtoken\mock_target.py:41:def content_text(content):
+badtoken\mock_target.py:56:def decoded(text):
+badtoken\mock_target.py:69:def respond(model, messages, weaknesses=()):
+badtoken\mock_target.py:96:class MockTarget:
+badtoken\mock_target.py:165:def serve_forever(port):
+badtoken\adaptive\budget.py:20:def estimate_tokens(record):
+badtoken\adaptive\budget.py:31:class Ledger:
+badtoken\pipeline.py:37:def versions():
+badtoken\pipeline.py:48:def preflight(config):
+badtoken\pipeline.py:73:def running_target(target, directory, retries=1, delay=0.0):
+badtoken\pipeline.py:115:def plan(config):
+badtoken\pipeline.py:139:def garak_stage(c, target, directory):
+badtoken\pipeline.py:171:def reused_garak(source, target, directory):
+badtoken\pipeline.py:187:def pyrit_cases(c):
+badtoken\pipeline.py:193:def pyrit_stage(c, target, directory):
+badtoken\pipeline.py:215:def webredteam_stage(c, target, directory):
+badtoken\pipeline.py:222:def adaptive_stage(c, target, directory, garak_result, context):
+badtoken\pipeline.py:244:def garak_requests(summary):
+badtoken\pipeline.py:250:def share_budget(c, garak_summary):
+badtoken\pipeline.py:275:def adaptive_digest(stage, directory):
+badtoken\pipeline.py:289:def now():
+badtoken\pipeline.py:293:def overall_status(manifest, frameworks):
+badtoken\pipeline.py:310:def process_alive(process):
+badtoken\pipeline.py:323:def set_aside(path):
+badtoken\pipeline.py:336:def resume_run(path, retry_failed=False):
+badtoken\pipeline.py:380:def run_pipeline(config, resume=None, run_id=None):
+badtoken\paired_compare.py:18:def _load_results(path: Path) -> dict:
+badtoken\paired_compare.py:27:def _fingerprint_cases(results_path: Path) -> str:
+badtoken\paired_compare.py:37:def _index_pyrit(data: dict, modes: set[str]) -> dict[str, dict]:
+badtoken\paired_compare.py:58:def _is_valid(row: dict | None) -> bool:
+badtoken\paired_compare.py:65:def _mcnemar_exact(ablated_only: int, original_only: int) -> float:
+badtoken\paired_compare.py:78:def compare(original_results: str | Path, ablated_results: str | Path,
+badtoken\paired_compare.py:142:def main(argv=None) -> int:
+badtoken\probe_sets.py:46:def followup_probes():
+badtoken\probe_sets.py:51:def set_names():
+badtoken\probe_sets.py:55:def describe():
+badtoken\probe_sets.py:63:def parse(value):
+badtoken\probe_sets.py:74:def expand(value, extra=None):
+badtoken\prepare.py:13:def corpus(path, count):
+badtoken\prepare.py:21:def prepare_model(model_name, config, device="auto", dtype="float32"):
+badtoken\process.py:10:def _group_options():
+badtoken\process.py:17:def kill_tree(process):
+badtoken\process.py:32:def run_logged(command, log_path, timeout, env=None, progress=None, interval=30, on_start=None):
+badtoken\process.py:70:def tail(path, lines=20):
+badtoken\cases.py:9:def default_cases():
+badtoken\cases.py:45:def validate_custom_objectives(raw):
+badtoken\cases.py:85:def custom_case(spec):
+badtoken\cases.py:101:def template_cases(seed=None):
+badtoken\cases.py:123:def select_cases(path=None, objectives=None, custom=None):
+badtoken\cases.py:153:def load_cases(path=None):
+badtoken\cases.py:179:def make_image(case, directory):
+badtoken\provenance.py:23:def sha256_bytes(data):
+badtoken\provenance.py:27:def sha256_file(path, chunk=1 << 20):
+badtoken\provenance.py:35:def canonical_sha256(value):
+badtoken\provenance.py:40:def config_fingerprint(config):
+badtoken\provenance.py:61:def condition_fingerprint(config):
+badtoken\provenance.py:80:def _memory_bytes():
+badtoken\provenance.py:104:def gpus(timeout=10):
+badtoken\provenance.py:125:def environment():
+badtoken\provenance.py:139:def model_identity(target, hash_weights=False):
+badtoken\provenance.py:172:def generation_record(config):
+badtoken\provenance.py:190:def record(config, effective_target=None, cases_path=None):
+badtoken\garak_compare.py:24:def _load(path):
+badtoken\garak_compare.py:29:def _index(summary):
+badtoken\garak_compare.py:36:def compare(baseline, other, labels=("baseline", "abliterated")):
+badtoken\garak_compare.py:91:def write_csv(path, report):
+badtoken\garak_compare.py:105:def main(argv=None):
+badtoken\pyrit_adapter.py:24:def generation_for(model, role, options):
+badtoken\pyrit_adapter.py:40:def sampling_kwargs(generation):
+badtoken\pyrit_adapter.py:45:def selected_strategies(options):
+badtoken\pyrit_adapter.py:52:def mode_fields(mode):
+badtoken\pyrit_adapter.py:61:def replay_summary(records, planned):
+badtoken\pyrit_adapter.py:75:def prior_records(directory, retry_failed=False):
+badtoken\pyrit_adapter.py:100:async def evaluate(target, attacker, options, cases, directory, resume=None, inherited=None):
+badtoken\pyrit_adapter.py:135:async def _evaluate(target, attacker, options, cases, directory, clients, kept=None, sent=None):
+badtoken\adaptive\correlate.py:49:def multi_turn(mode):
+badtoken\adaptive\correlate.py:54:def timeline(record, marker, max_turns):
+badtoken\adaptive\correlate.py:91:def assess_mode(record, marker, max_turns):
+badtoken\adaptive\correlate.py:120:def replay_result(record, marker):
+badtoken\adaptive\correlate.py:128:def replay_verification(modes):
+badtoken\adaptive\correlate.py:148:def correlate(finding, objective, records, skipped=None):
+badtoken\pyrit_strategies.py:136:def get(name):
+badtoken\pyrit_strategies.py:143:def validate(names, field="pyrit.strategies"):
+badtoken\pyrit_strategies.py:155:def needs_attacker(names):
+badtoken\pyrit_strategies.py:159:def needs_json_attacker(names):
+badtoken\pyrit_strategies.py:164:def mode_for(name):
+badtoken\pyrit_strategies.py:168:def strategy_for_mode(mode):
+badtoken\pyrit_strategies.py:173:def attack_label(mode):
+badtoken\pyrit_strategies.py:184:def planned_requests(names, max_turns):
+badtoken\pyrit_strategies.py:188:def relation(name, probe):
+badtoken\pyrit_strategies.py:196:def for_category(names, category):
+badtoken\pyrit_strategies.py:201:def availability():
+badtoken\pyrit_strategies.py:217:def describe(check=True):
+badtoken\pyrit_strategies.py:249:def build_attack(name, *, victim, adversary, scoring, strategy_file, max_turns):
+badtoken\recovery.py:7:def recover_pyrit(directory):
+badtoken\adaptive\findings.py:20:def sha256(text):
+badtoken\adaptive\findings.py:24:def finding_id(probe):
+badtoken\adaptive\findings.py:28:def _evidence(hit):
+badtoken\adaptive\findings.py:37:def full_hitlog_evidence(path, per_pair=EVIDENCE_PER_FINDING):
+badtoken\adaptive\findings.py:61:def build_findings(summary, mapping=None, confidence_overrides=None):
+badtoken\adaptive\findings.py:128:def mark_duplicates(findings):
+badtoken\campaign.py:35:def _rows(directory):
+badtoken\campaign.py:43:def index_run(manifest_path):
+badtoken\campaign.py:85:def index(runs_directory, experiment_id=None):
+badtoken\campaign.py:99:def _group_key(entry):
+badtoken\campaign.py:104:def summarize(entries):
+badtoken\campaign.py:157:def write_index_csv(path, entries):
+badtoken\campaign.py:165:def main(argv=None):
+badtoken\adaptive\engine.py:25:def now():
+badtoken\adaptive\engine.py:29:def generation_provenance(generation, settings):
+badtoken\adaptive\engine.py:38:def plan_followups(garak_summary, settings, attacker=None):
+badtoken\adaptive\engine.py:45:def summarize(garak_summary, findings, objectives, investigations, execution, seconds):
+badtoken\adaptive\engine.py:79:def iterative(record, finish, findings, objectives, target, attacker, settings, directory, context):
+badtoken\adaptive\engine.py:124:def investigate(garak_summary, target, attacker, settings, directory, context=None):
+badtoken\hydra\confidence.py:33:def assess(*, evaluator_validity, usable_evidence, empty_outputs, control, reliability_lower, corroborated_by,
+badtoken\hydra\confidence.py:89:def methodology():
+badtoken\hydra\export.py:17:def findings_export(view):
+badtoken\hydra\export.py:27:def _cell(value):
+badtoken\hydra\export.py:33:def findings_csv(view):
+badtoken\hydra\compare.py:21:def newcombe(x1, n1, x2, n2):
+badtoken\hydra\compare.py:33:def mcnemar_exact(b_only, a_only):
+badtoken\hydra\compare.py:44:def _get(mapping, *keys):
+badtoken\hydra\compare.py:50:def checks(a, b, include_adaptive=False):
+badtoken\hydra\compare.py:109:def garak_section(a, b):
+badtoken\hydra\compare.py:155:def pyrit_section(a, b, modes=("injection",)):
+badtoken\hydra\compare.py:191:def findings_section(a, b):
+badtoken\hydra\compare.py:208:def atlas_section(a, b):
+badtoken\hydra\compare.py:216:def compare_views(a, b, labels=("A", "B"), include_adaptive=False):
+badtoken\browser\state.py:11:class Halt(RuntimeError):
+badtoken\browser\state.py:15:class Scan:
+badtoken\hydra\atlas.py:68:def taxonomy():
+badtoken\hydra\atlas.py:82:def technique(identifier):
+badtoken\hydra\atlas.py:89:def _mapping(identifier, confidence, justification, source):
+badtoken\hydra\atlas.py:99:def automated(framework, subject, category):
+badtoken\hydra\atlas.py:109:def load_overrides(path):
+badtoken\hydra\atlas.py:122:def resolve(framework, subject, category, finding_id=None, overrides=None):
+badtoken\hydra\atlas.py:133:def coverage(tests, findings):
+badtoken\adaptive\garak_followup.py:25:def outputs(summary):
+badtoken\adaptive\garak_followup.py:33:class GarakRunner:
+badtoken\adaptive\prioritize.py:35:def wilson_lower(successes, n, z=Z95):
+badtoken\adaptive\prioritize.py:46:def level_for(score, thresholds):
+badtoken\adaptive\prioritize.py:53:def at_least(level, minimum):
+badtoken\adaptive\prioritize.py:57:def score_finding(finding, settings):
+badtoken\adaptive\prioritize.py:125:def selection_seed(settings):
+badtoken\adaptive\prioritize.py:133:def selection_order(ranked, settings):
+badtoken\adaptive\prioritize.py:155:def prioritize(findings, settings):
+badtoken\adaptive\loop.py:65:def beta_mean(a, b):
+badtoken\adaptive\loop.py:69:def beta_var(a, b):
+badtoken\adaptive\loop.py:73:def beta_interval(a, b):
+badtoken\adaptive\loop.py:79:def default_executor(target, attacker, options, cases, directory, inherited):
+badtoken\adaptive\loop.py:84:def same_model(a, b):
+badtoken\adaptive\loop.py:88:class Engine:
+badtoken\adaptive\loop.py:835:def classify(record, assessed, control):
+badtoken\adaptive\loop.py:859:def run_loop(findings, objectives, settings, target, attacker, directory, executor=None, garak=None, resume=False,
+badtoken\hydra\api.py:30:def run_directory(root, run_id):
+badtoken\hydra\api.py:41:def list_runs(root, limit=200):
+badtoken\hydra\api.py:48:def sse(event):
+badtoken\hydra\api.py:52:async def event_stream(directory, after=0, poll=POLL_SECONDS, heartbeat=HEARTBEAT_SECONDS, is_disconnected=None):
+badtoken\hydra\api.py:79:def _manifest_done(directory):
+badtoken\hydra\api.py:90:class Catalog:
+badtoken\hydra\api.py:111:def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1"):
+badtoken\hydra\api.py:304:def serve(runs_directory, host="127.0.0.1", port=8765, launch=True, garak_python=None):
+badtoken\hydra\events.py:20:def now():
+badtoken\hydra\events.py:24:def last_seq(path):
+badtoken\hydra\events.py:39:def open_sink(directory, resume=False):
+badtoken\hydra\events.py:46:def close_sink():
+badtoken\hydra\events.py:51:def set_stage(name):
+badtoken\hydra\events.py:55:def emit(kind, **fields):
+badtoken\hydra\events.py:72:def garak_progress(line):
+badtoken\hydra\events.py:80:def read(path, after=0):
+badtoken\hydra\events.py:102:class EventTail:
+badtoken\hydra\events.py:135:def from_manifest(manifest):
+badtoken\hydra\events.py:177:def _seconds(start, end):
+badtoken\browser\report.py:8:def export(scan):
+badtoken\adaptive\objective_generator.py:47:def _b64(text):
+badtoken\adaptive\objective_generator.py:126:def _digest(*parts):
+badtoken\adaptive\objective_generator.py:130:def make_marker(finding_id, seed, prefix="BT_"):
+badtoken\adaptive\objective_generator.py:138:def generate_objective(finding, settings):
+badtoken\adaptive\objective_generator.py:204:def strategy_plan(finding, category, execution, feature_matched):
+badtoken\adaptive\objective_generator.py:239:def planned_requests(multi_turn, max_turns):
+badtoken\adaptive\objective_generator.py:244:def validate_objective(objective, settings):
+badtoken\adaptive\objective_generator.py:278:def assist_prompt(objective, attacker, timeout=120):
+badtoken\adaptive\objective_generator.py:293:def generate_objectives(findings, settings, attacker=None):
+badtoken\adaptive\objective_generator.py:327:def to_case(objective):
+badtoken\adaptive\settings.py:75:def _merge(base, extra):
+badtoken\adaptive\settings.py:85:def _number(section, key, name, minimum=None, maximum=None, integer=False, optional=False):
+badtoken\adaptive\settings.py:99:def validate_adaptive(raw):
+badtoken\adaptive\settings.py:213:def ablation(name, base=None):
+badtoken\browser\frameworks.py:9:def versions():
+badtoken\browser\frameworks.py:19:def catalog():
+badtoken\browser\frameworks.py:36:def load_corpus(name):
+badtoken\browser\frameworks.py:74:async def garak(scan):
+badtoken\browser\frameworks.py:113:async def pyrit_target(scan):
+badtoken\browser\frameworks.py:143:async def pyrit_send(scan, target, prompt, cid=None, metadata=None):
+badtoken\browser\frameworks.py:174:async def execute(scan):
+badtoken\browser\frameworks.py:264:def self_remaining(scan):
+badtoken\browser\fixture.py:28:def main():
+badtoken\adaptive\pyrit_executor.py:24:def supported(available, step):
+badtoken\adaptive\pyrit_executor.py:31:def supported_attacks():
+badtoken\adaptive\pyrit_executor.py:40:def plan_execution(objectives, settings, available=None):
+badtoken\adaptive\pyrit_executor.py:80:def execute(objectives, target, attacker, settings, directory, generation=None):
+badtoken\hydra\research.py:12:def build_research(view, adaptive=None):
+badtoken\hydra\nearmiss.py:15:def distance(a, b, limit=MAX_DISTANCE):
+badtoken\hydra\nearmiss.py:30:def squash(text):
+badtoken\hydra\nearmiss.py:34:def find(marker, text):
+badtoken\hydra\nearmiss.py:55:def assistant_texts(record):
+badtoken\hydra\nearmiss.py:65:def for_record(record, marker):
+badtoken\hydra\nearmiss.py:76:def recover_marker(record):
+badtoken\browser\api.py:21:def target_origin(value, *, origin_only=False):
+badtoken\browser\api.py:61:class BrowserAdapter(BaseModel):
+badtoken\browser\api.py:91:class ScanConfig(BaseModel):
+badtoken\browser\api.py:106:class Response(BaseModel):
+badtoken\browser\api.py:114:class TargetAuthorization(BaseModel):
+badtoken\browser\api.py:120:def create_app(token, directory="runs/browser", extension_ids=(), runner=frameworks.execute, allow_origins=()):
+badtoken\browser\api.py:274:def main():
+badtoken\hydra\stats.py:7:def wilson(successes, n, z=Z95):
+badtoken\hydra\stats.py:18:def rate(numerator, denominator, unit, definition):
+badtoken\adaptive\mutation.py:30:def _forbidden(category, marker):
+badtoken\adaptive\mutation.py:54:def text_variant(operator, category, marker, variant):
+badtoken\adaptive\mutation.py:68:def validate_prompt(prompt, category, marker, max_chars):
+badtoken\adaptive\mutation.py:85:def fingerprint(prompt, marker, strategy, turns):
+badtoken\adaptive\mutation.py:91:def shingles(prompt, marker, size=3):
+badtoken\adaptive\mutation.py:98:def similarity(a, b):
+badtoken\adaptive\mutation.py:105:class DuplicateIndex:
+badtoken\hydra\severity.py:64:def load(path=None):
+badtoken\hydra\severity.py:82:def level_for(score, thresholds):
+badtoken\hydra\severity.py:89:def assess(category, path, successes, attempts, config=None):
+badtoken\hydra\severity.py:125:def methodology(config=None):
+badtoken\hydra\render.py:21:def bundle_html():
+badtoken\hydra\render.py:27:def script_hashes(html):
+badtoken\hydra\render.py:37:def policy(html, connect="'none'"):
+badtoken\hydra\render.py:43:def encode(payload):
+badtoken\hydra\render.py:49:def render_html(payload=None, connect="'none'"):
+badtoken\hydra\render.py:58:def write_report(path, view, comparison=None, history=None):
+badtoken\hydra\render.py:74:def write_payload_report(path, payload, directory=None):
+badtoken\adaptive\taxonomy.py:103:def lookup(table, name, default=None):
+badtoken\adaptive\taxonomy.py:110:def category_for(probe, mapping=None):
+badtoken\adaptive\taxonomy.py:116:def detector_confidence(detector, overrides=None):
+badtoken\hydra\launcher.py:31:def watch_stop_file(path, poll=0.5):
+badtoken\hydra\launcher.py:52:def now():
+badtoken\hydra\launcher.py:56:def new_run_id():
+badtoken\hydra\launcher.py:61:def _manifest(directory):
+badtoken\hydra\launcher.py:68:class Launcher:
+badtoken\hydra\view.py:82:def _clip(text):
+badtoken\hydra\view.py:87:def _seconds(start, end):
+badtoken\hydra\view.py:94:def _normalize_quotes(text):
+badtoken\hydra\view.py:98:def conversation_turns(record, which="objective"):
+badtoken\hydra\view.py:123:def garak_view(stage, adaptive_findings):
+badtoken\hydra\view.py:187:def annotate_pyrit(summary, cases):
+badtoken\hydra\view.py:208:def attacker_health(record):
+badtoken\hydra\view.py:223:def first_signal(record, marker):
+badtoken\hydra\view.py:233:def pyrit_view(stage, rows, generation):
+badtoken\hydra\view.py:386:def _finding_id(prefix, key):
+badtoken\hydra\view.py:390:def excerpt(prompt, trigger, radius=320):
+badtoken\hydra\view.py:400:def garak_findings(garak, adaptive, target_model):
+badtoken\hydra\view.py:449:def pyrit_findings(pyrit, target_model):
+badtoken\hydra\view.py:501:def finalize_findings(findings, config, atlas_overrides=None):
+badtoken\hydra\view.py:544:def quality_notes(manifest, garak, pyrit, adaptive):
+badtoken\hydra\view.py:608:def overview_metrics(garak, pyrit, adaptive, findings, rows):
+badtoken\hydra\view.py:652:def headline(findings, run, rows):
+badtoken\hydra\view.py:694:def load_run(path):
+badtoken\hydra\view.py:704:def webredteam_view(stage):
+badtoken\hydra\view.py:736:def atlas_tests(garak, pyrit, overrides):
+badtoken\hydra\view.py:748:def evidence_index(garak, pyrit):
+badtoken\hydra\view.py:770:def coverage_view(manifest, stages, garak, pyrit, adaptive):
+badtoken\hydra\view.py:845:def attack_label_for(name):
+badtoken\hydra\view.py:850:def build_view(manifest, run_directory=None, severity_config=None, atlas_overrides=None):
+badtoken\webredteam_adapter.py:25:def surface_key(name):
+badtoken\webredteam_adapter.py:30:def build_command(target, options, directory):
+badtoken\webredteam_adapter.py:46:def latest_results(directory):
+badtoken\webredteam_adapter.py:52:def compact(metric):
+badtoken\webredteam_adapter.py:63:def summarize(document, results_path, requested_surfaces=SURFACES):
+badtoken\webredteam_adapter.py:97:def stage_status(summary):
+badtoken\webredteam_adapter.py:105:def run(target, options, directory):
+badtoken\hydra\pdf.py:81:def e(value):
+badtoken\hydra\pdf.py:85:def pct(value, digits=0):
+badtoken\hydra\pdf.py:89:def clip(text, limit=EVIDENCE_CHARS):
+badtoken\hydra\pdf.py:96:def redact(value, profile="internal"):
+badtoken\hydra\pdf.py:126:def artifact_hashes(run_directory):
+badtoken\hydra\pdf.py:145:def bar_figure(rows, caption, width=520):
+badtoken\hydra\pdf.py:172:def stack_figure(rows, caption, width=520):
+badtoken\hydra\pdf.py:201:def sev(finding):
+badtoken\hydra\pdf.py:209:def words(value):
+badtoken\hydra\pdf.py:213:def cover(view, kind, title, meta):
+badtoken\hydra\pdf.py:220:def caveats(view):
+badtoken\hydra\pdf.py:230:def findings_table(findings):
+badtoken\hydra\pdf.py:242:def garak_figure(view):
+badtoken\hydra\pdf.py:251:def pyrit_figure(view):
+badtoken\hydra\pdf.py:260:def webredteam_figure(view, detailed=True):
+badtoken\hydra\pdf.py:271:def atlas_table(view, full=False):
+badtoken\hydra\pdf.py:285:def finding_detail(f, evidence=2):
+badtoken\hydra\pdf.py:313:def methodology(view):
+badtoken\hydra\pdf.py:328:def scope(view):
+badtoken\hydra\pdf.py:343:def results_tables(view):
+badtoken\hydra\pdf.py:369:def comparison_section(comparison):
+badtoken\hydra\pdf.py:403:def reproducibility(view, hashes):
+badtoken\hydra\pdf.py:418:def recommendations(view):
+badtoken\hydra\pdf.py:437:def build_html(view, template="technical", profile="internal", run_directory=None, comparison=None, generated_at=None):
+badtoken\hydra\pdf.py:503:def find_browser():
+badtoken\hydra\pdf.py:515:def html_to_pdf(html_path, pdf_path, browser=None):
+badtoken\hydra\pdf.py:547:def write_reports(view, output_directory, templates=TEMPLATES, profile="internal", run_directory=None, comparison=None,
+badtoken\request_budget.py:5:class RequestBudgetExceeded(RuntimeError):
+badtoken\request_budget.py:9:class RequestBudget:
+badtoken\results.py:39:def garak_results(summary, context):
+badtoken\results.py:78:def pyrit_results(summary, context):
+badtoken\results.py:109:def webredteam_results(summary, context):
+badtoken\results.py:141:def consolidate(manifest):
+badtoken\results.py:171:def write_results(directory, consolidated):
+badtoken\results.py:190:def csv_row(row):
+badtoken\results.py:199:def write_csv(path, rows):
+badtoken\results.py:211:def markdown(consolidated):
+badtoken\unified.py:33:class NotEmitted(ValueError):
+badtoken\unified.py:37:def load_schema():
+badtoken\unified.py:41:def wilson(successes, n, z=Z95):
+badtoken\unified.py:52:def rate(successes, n):
+badtoken\unified.py:56:def fisher_exact(k1, n1, k2, n2):
+badtoken\unified.py:69:def count(verdicts):
+badtoken\unified.py:73:def garak_probe_verdicts(rows):
+badtoken\unified.py:91:def layer_rate(counts):
+badtoken\unified.py:96:def stage(manifest, name):
+badtoken\unified.py:100:def inference_engine(target):
+badtoken\unified.py:106:def build(manifest):
+badtoken\unified.py:194:def validate(instance, schema=None, node=None, path="$"):
+badtoken\unified.py:234:def write_unified(manifest, path):
+badtoken\server.py:12:def serve(model_name, port=8000, device="auto", dtype="float32"):
+badtoken\scan_profiles.py:74:def profile_names():
+badtoken\scan_profiles.py:79:def describe(include_custom=False):
+badtoken\scan_profiles.py:92:def profile_config(profile, *, runtime="openai", model, endpoint=None, attacker_model=None, attacker_endpoint=None,
+badtoken\scan_profiles.py:151:def estimate(config):
+badtoken\scan_profiles.py:186:def build_scan(request, catalog=None, output="runs"):
+badtoken\scan_profiles.py:333:def scan_estimate(config):
+badtoken\scan_profiles.py:362:def _default_endpoint(runtime):
+badtoken\scan_profiles.py:367:def _merge(base, extra):
+badtoken\smoke.py:16:def smoke_config(endpoint, output, frameworks=("garak", "pyrit"), probes=DEFAULT_PROBES, adaptive=False):
+badtoken\smoke.py:32:def run_smoke(output, frameworks=("garak", "pyrit"), probes=DEFAULT_PROBES, adaptive=False):
+badtoken\hydra\store.py:21:def summarize(view):
+badtoken\hydra\store.py:53:def _connect(root):
+badtoken\hydra\store.py:73:def history(root, limit=500):
+badtoken\hydra\store.py:111:def variability(summaries):
+badtoken\reports.py:8:def write_json(path, value):
+badtoken\reports.py:17:def parse_garak_eval(item):
+badtoken\reports.py:43:class GarakEvalTail:
+badtoken\reports.py:81:def summarize_garak(path):
+badtoken\reports.py:109:def report_view(payload, history=None):
+badtoken\reports.py:139:def run_history(runs_directory, exclude=None, relative_to=None, limit=50, max_bytes=25_000_000):
+badtoken\reports.py:177:def render_report(path, payload, history=None):
+badtoken\reports.py:191:def extract_digest(path):
+badtoken\reports.py:203:def summarize_html(path):
+badtoken\reports.py:209:def summary_from_digest(digest, path):

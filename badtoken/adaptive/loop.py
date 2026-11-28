@@ -102,6 +102,7 @@ class Engine:
         self.notes = []
         self.strategies = self._usable_strategies()
         self.ledger = Ledger(settings["budget"], self.execution["request_budget"], clock)
+        self.journal_accounted = {"target": 0, "attacker": 0}
         self.attempts, self.decisions, self.garak_runs = [], [], []
         self.controls = {}
         self.dups = DuplicateIndex(self.loop["near_duplicate_threshold"])
@@ -508,6 +509,7 @@ class Engine:
                    "images": False, "max_turns": candidate["turns"], "case_timeout": self.execution["case_timeout"],
                    "timeout": min(x for x in (self.execution["timeout"], remaining_time) if x is not None),
                    "request_budget": self.ledger.request_cap(), "max_tokens": self.execution["max_tokens"],
+                   "request_role_limits": self.ledger.request_role_limits(),
                    "max_requests_per_minute": self.execution["max_requests_per_minute"],
                    **{f"{role}_generation": value for role, value in self.generation.items() if value is not None}}
         directory = self.directory / "attempts" / attempt_id
@@ -520,7 +522,11 @@ class Engine:
         except KeyboardInterrupt:
             raise
         except Exception as exc:
-            charged = self.ledger.charge({}, 0, estimate=estimate)
+            from ..request_journal import RequestJournal
+            journal = directory / "request_budget.sqlite3"
+            used = RequestJournal.read_counts(journal) if journal.is_file() else {}
+            charged = self.ledger.charge(used, 0, estimate=estimate)
+            self.journal_accounted = self._journal_reservations()
             return self._record_attempt(candidate, objective, attempt_id, prompt, None, None, mutation_cost,
                                         outcome="error", reason=f"{type(exc).__name__}: {exc}", charged=charged)
         records = summary.get("records", [])
@@ -530,6 +536,7 @@ class Engine:
         charged = self.ledger.charge(
             {k: accounting.get(k, 0) + (mutation_cost.get(k, 0)) for k in ("target", "attacker")}, tokens,
             estimate=estimate + mutation_cost.get("attacker", 0))
+        self.journal_accounted = self._journal_reservations()
         control_record = by_mode.get("control")
         if control is None and control_record is not None:
             validity = control_validity(control_record) if control_record.get("status") == "completed" else "error"
@@ -668,11 +675,21 @@ class Engine:
 
     # ---------------------------------------------------------- persistence
 
+    def _journal_reservations(self):
+        from ..request_journal import RequestJournal
+        reserved = {"target": 0, "attacker": 0}
+        for path in (self.directory / "attempts").glob("*/request_budget.sqlite3"):
+            counts = RequestJournal.read_counts(path)
+            for role in reserved:
+                reserved[role] += counts.get(role, 0)
+        return reserved
+
     def _checkpoint(self, running=None, interrupted=False):
         state = {"schema": SCHEMA, "seed": self.seed, "attempts": [dict(a, record=None) for a in self.attempts],
                  "decisions": self.decisions, "garak_runs": self.garak_runs, "ledger": self.ledger.snapshot(),
                  "controls": {k: {"validity": v["validity"], "attempt": v["attempt"]} for k, v in self.controls.items()},
-                 "running": running["index"] if running else None, "interrupted": interrupted}
+                 "running": running["index"] if running else None, "interrupted": interrupted,
+                 "journal_reservations_accounted": self.journal_accounted}
         write_json(self.directory / "engine_state.json", state)
 
     def _restore(self, state):
@@ -698,7 +715,14 @@ class Engine:
         self.garak_runs = list(state.get("garak_runs", []))
         self.decisions = [d for d in state.get("decisions", []) if d.get("result") and d["result"].get("outcome")
                           != "interrupted" and d["action"].get("kind") != "stop"]
-        spent = (state.get("ledger") or {}).get("spent") or {}
+        spent = dict((state.get("ledger") or {}).get("spent") or {})
+        # A killed action may have reserved requests after the last checkpoint.
+        # Keep those reservations even when no response/results file was written.
+        reserved = self._journal_reservations()
+        accounted = state.get("journal_reservations_accounted") or {}
+        for role, count in reserved.items():
+            spent[f"{role}_requests"] = spent.get(f"{role}_requests", 0) + max(0, count - accounted.get(role, 0))
+        self.journal_accounted = reserved
         self.ledger = Ledger(self.settings["budget"], self.execution["request_budget"], self.clock, spent)
         self.notes.append(f"Resumed from a checkpoint with {len(self.attempts)} attempt(s); nothing was resent.")
 

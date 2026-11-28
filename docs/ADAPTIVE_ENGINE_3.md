@@ -1,5 +1,7 @@
 # Adaptive Engine 3.0 and the matched-budget benchmark
 
+> Research qualification: the legacy A–D benchmark below is exploratory. Garak candidates do not receive the same verification as other arms, and evaluated outputs are not exact transport counts. It cannot establish architectural superiority. See [the validation audit](../research/validation/ARCHITECTURE_AUDIT.md) and [preregistered protocol](../research/validation/protocol.json). The current analyzer excludes incomplete runs and disables confirmatory claims.
+
 This document describes the iterative engine (`adaptive_pipeline.engine = "iterative"`), how it decides, what it records, and how to test whether it improves on running Garak and PyRIT independently. The static engine, which ranks findings once and runs every planned follow-up, remains the default for config files. The dashboard's New scan defaults to the iterative engine.
 
 ## 1. Audit of the earlier engine
