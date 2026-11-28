@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test:research": "node --test tests/research.test.cjs"
+    "test:research": "node --test tests/research.test.cjs tests/dashboard.test.cjs"
   },
   "dependencies": {
     "react": "18.3.1",

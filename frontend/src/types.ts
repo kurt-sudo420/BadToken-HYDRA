@@ -84,9 +84,14 @@ export interface Comparison {
 }
 export interface RunBrief { id: string; model: string; revision: string | null; status: string; experiment: string | null; condition: string | null; role: string | null; trial: number | null }
 export interface FBrief { id: string; state: string; severity: string | null; score: number | null }
-export interface RunSummary { run_id: string; index_error?: string; status?: string; started_at?: string; model?: string; experiment?: string | null; condition?: string | null; trial?: number | null; duration_seconds?: number | null;
-  garak?: Record<string, [number, number]> | null; pyrit?: { cases: [number, number]; attempts: [number, number]; planned: number; families: Record<string, [number, number]> } | null;
-  findings?: number; confirmed?: number; severity?: Record<string, number>; atlas_observed?: string[]; inconclusive?: number; not_evaluated?: number; caveats?: string[] }
+export interface FindingBrief { id: string; title: string; framework: string; subject: string; family: string | null; category: string | null; state: string;
+  confidence: number; severity: string | null; severity_score: number | null; severity_status: string; observed: [number, number]; unit: string | null; atlas: string[]; model_revision?: string | null }
+export interface RunSummary { run_id: string; index_error?: string; status?: string; started_at?: string; finished_at?: string | null; model?: string; revision?: string | null; experiment?: string | null; condition?: string | null; role?: string | null; trial?: number | null; duration_seconds?: number | null;
+  frameworks?: string[]; garak?: Record<string, [number, number]> | null; pyrit?: { cases: [number, number]; attempts: [number, number]; planned: number; families: Record<string, [number, number]> } | null;
+  webredteam?: Record<string, [number, number]> | null; states?: Record<string, number>;
+  findings?: number; confirmed?: number; severity?: Record<string, number>; atlas_observed?: string[]; inconclusive?: number; not_evaluated?: number; caveats?: string[];
+  // hydra.run_summary/v1, index schema 3
+  runtime?: string | null; atlas_exercised?: string[]; authorization?: boolean; engine_target_requests?: number | null; findings_index?: FindingBrief[] }
 export interface History { runs: RunSummary[]; groups: { experiment: string | null; condition: string | null; model: string | null; runs: number; trials: string[]; garak: Record<string, { n: number; min: number; max: number; mean: number }>; pyrit_cases: { n: number; min: number; max: number; mean: number } | null }[] }
 
 // Scan builder (badtoken/hydra/api.py: /api/catalog, /api/scans/plan, /api/scans).

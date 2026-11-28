@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Conn } from "../App";
+import type { Conn } from "../data";
 import type { HEvent, View } from "../types";
 import { liveOutcome, uniqueEvents } from "../liveMetrics";
 import { Empty, Legend, Mono, Note, Panel, RateBar, Segment, StackBar, Tip, Verdict, clock, duration, words } from "../ui";

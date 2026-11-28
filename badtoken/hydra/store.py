@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .view import build_view, load_run
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SUMMARY_SCHEMA = "hydra.run_summary/v1"
 _lock = threading.Lock()
 
@@ -47,7 +47,30 @@ def summarize(view):
         "inconclusive": sum(v.get("inconclusive", 0) for v in view["verdicts"].values()),
         "not_evaluated": sum(v.get("not_evaluated", 0) for v in view["verdicts"].values()),
         "caveats": [q["id"] for q in view["quality"] if q["level"] != "info"],
+        # v3: what the cross-run dashboard pages read without loading every view.
+        "runtime": view["run"]["target"].get("runtime"),
+        "atlas_exercised": [t["id"] for t in view["atlas"]["techniques"] if t["status"] != "not_tested"],
+        "authorization": bool(((view.get("coverage") or {}).get("authorization") or {}).get("confirmed")),
+        "engine_target_requests": _engine_requests(view),
+        "findings_index": [_finding_brief(f) for f in view["findings"]],
     }
+
+
+def _engine_requests(view):
+    """Target requests the adaptive engine's ledger recorded; None when no engine ran (never estimated)."""
+    engine = (view.get("adaptive") or {}).get("engine") or {}
+    spent = (engine.get("budget") or {}).get("spent") or {}
+    value = spent.get("target_requests")
+    return value if isinstance(value, (int, float)) else None
+
+
+def _finding_brief(f):
+    return {"id": f["id"], "title": f["title"], "framework": f["framework"], "subject": f["subject"],
+            "family": f.get("attack_family"), "category": f.get("category"), "state": f["validation_status"],
+            "confidence": f["confidence"]["score"], "severity": f["severity"]["level"], "severity_score": f["severity"]["score"],
+            "severity_status": f["severity"]["status"], "observed": [f["attack_stats"]["numerator"], f["attack_stats"]["denominator"]],
+            "unit": f["attack_stats"].get("unit"), "atlas": [t["id"] for t in f["atlas"]["techniques"]],
+            "model_revision": f.get("model_revision")}
 
 
 def _connect(root):
