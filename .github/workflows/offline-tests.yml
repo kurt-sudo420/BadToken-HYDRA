@@ -13,7 +13,7 @@ permissions:
 jobs:
   research-fixtures:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,11 +23,15 @@ jobs:
           python-version: '3.12'
       - name: Reproduce preserved-baseline budget and evidence fixtures
         run: python scripts/validate_research.py --output research-fixture-ci
+      - name: Exercise common-verifier scheduling on development fixtures
+        run: python scripts/benchmark_efficiency.py --split dev --output efficiency-fixture-ci
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: research-fixture-evidence
-          path: research-fixture-ci
+          path: |
+            research-fixture-ci
+            efficiency-fixture-ci
           retention-days: 30
 
   unittest:
