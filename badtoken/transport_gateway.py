@@ -121,7 +121,8 @@ class BudgetGateway:
                 request_id, started = uuid.uuid4().hex, time.monotonic()
                 status, response = owner.forward(role, payload)
                 row = {"id": request_id, "role": role, "request": payload, "response": response,
-                       "status_code": status, "elapsed_seconds": time.monotonic() - started}
+                       "status_code": status, "elapsed_seconds": time.monotonic() - started,
+                       "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
                 with owner.lock, owner.log_path.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(row, ensure_ascii=False) + "\n")
                     handle.flush()

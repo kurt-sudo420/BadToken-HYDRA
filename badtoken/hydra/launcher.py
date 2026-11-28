@@ -130,6 +130,37 @@ class Launcher:
                                + tail(log_path))
         return {"run_id": run_id, "pid": process.pid, "log": str(log_path)}
 
+    def start_engine(self, spec, plan, profile=None, wait=10.0):
+        """Launch the experimental common engine (`badtoken assess`) as its own process.
+
+        Same lifecycle as a pipeline scan: one scan at a time, stop through the stop file (evidence
+        written so far is kept), and a launch record holding the authorization and the exact spec.
+        """
+        from .scanner import ENGINE_DIR, implementation_versions
+        if any(self.running(run_id) for run_id in self.processes):
+            raise RuntimeError("A scan started from this dashboard is still running; stop it or wait for it to "
+                               "finish before starting another (two scans would contend for one target)")
+        run_id = new_run_id()
+        spec_path = self.root / LAUNCH_DIR / f"{run_id}.spec.json"
+        write_json(spec_path, spec)
+        write_json(self.root / LAUNCH_DIR / f"{run_id}.engine.json",
+                   {"spec": spec, "plan": plan, "profile": profile, "versions": implementation_versions()})
+        output = self.root / ENGINE_DIR / run_id
+        output.parent.mkdir(parents=True, exist_ok=True)
+        process, log_path = self._spawn(run_id, [self.python, "-m", "badtoken", "assess", str(spec_path),
+                                                  "--output", str(output)], "assess")
+        write_json(self._record_path(run_id), {
+            "run_id": run_id, "created_at": now(), "pid": process.pid, "command": "assess", "engine": "hydra_common",
+            "request": str(spec_path), "log": str(log_path), "authorization": plan.get("authorization"),
+            "events": [{"at": now(), "action": "start"}]})
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline and process.poll() is None and not output.exists():
+            time.sleep(0.1)
+        if process.poll() not in (None, 0) and not output.exists():
+            from ..process import tail
+            raise RuntimeError(f"The engine exited before starting (status {process.returncode}):" + chr(10) + tail(log_path))
+        return {"run_id": run_id, "pid": process.pid, "engine": "hydra_common"}
+
     def stop(self, run_id, force=False):
         """Interrupt a running scan. The pipeline records it as interrupted and keeps its evidence.
 

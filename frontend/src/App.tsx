@@ -23,6 +23,14 @@ import { Ablation } from "./pages/Ablation";
 import { Reports } from "./pages/Reports";
 import { Integrations } from "./pages/Integrations";
 import { Settings } from "./pages/Settings";
+import { ScannerOverview } from "./pages/scanner/ScannerOverview";
+import { NewScan } from "./pages/scanner/NewScan";
+import { ActiveScans } from "./pages/scanner/ActiveScans";
+import { ScanHistory } from "./pages/scanner/ScanHistory";
+import { ScanProfiles } from "./pages/scanner/Profiles";
+import { ProbeLibrary } from "./pages/scanner/ProbeLibrary";
+import { ScanTargets } from "./pages/scanner/Targets";
+import { EngineResult } from "./pages/scanner/EngineResult";
 
 declare const __APP_VERSION__: string;
 type Embedded = { mode: "report"; view: View; comparison?: Comparison; history?: History } | null;
@@ -126,9 +134,10 @@ export default function App() {
   // Re-read summaries when the set of runs or any run's status changes.
   const runSignature = runs.map((r) => `${r.run_id}:${r.status}`).join("|");
   useEffect(() => { if (!report && runSignature) loadHistory(); }, [report, runSignature, loadHistory]);
+  const live = !report;
   const researchNeeded = RESEARCH.has(section);
   useEffect(() => { if (researchNeeded && research == null && researchState === "loading") loadResearch(); }, [researchNeeded, research, researchState, loadResearch]);
-  const catalogNeeded = ["integrations", "settings", "assessments", "coverage"].includes(section);
+  const catalogNeeded = ["integrations", "settings", "assessments", "coverage", "scanner", "scan-new", "probe-library", "scan-targets", "scan-profiles", "scan-history", "scans-active"].includes(section) || live;
   useEffect(() => { if (catalogNeeded && catalog == null && catalogState === "loading") loadCatalog(); }, [catalogNeeded, catalog, catalogState, loadCatalog]);
 
   useEffect(() => {
@@ -182,10 +191,10 @@ export default function App() {
     runtimes: [...new Set(summaries.map((s) => s.runtime ?? "unrecorded"))].sort(),
   }), [summaries]);
   const isRun = RUN_SECTIONS.has(section) || (section === "findings" && !!arg);
-  const active = isRun ? "assessments" : section;
+  const active = isRun ? (section === "scan" ? "scan-new" : "assessments") : section === "engine-run" ? "scan-history" : section;
   const counts = { assessments: summaries.length || null, findings: summaries.length ? obs.length : null };
-  const title = isRun ? "Assessment workspace" : navLabel(section) ?? "HYDRA";
-  const known = NAV.some((g) => g.items.some((i) => i.key === section)) || RUN_SECTIONS.has(section);
+  const title = isRun ? "Assessment workspace" : section === "engine-run" ? "Scan results" : navLabel(section) ?? "HYDRA";
+  const known = NAV.some((g) => g.items.some((i) => i.key === section)) || RUN_SECTIONS.has(section) || section === "engine-run";
 
   const page = (() => {
     if (section === "findings" && arg) return <RunWorkspace tab="finding" arg={decodeURIComponent(arg)} onResumed={() => setStreamKey((k) => k + 1)} />;
@@ -207,6 +216,14 @@ export default function App() {
       case "reports": return <Reports />;
       case "integrations": return <Integrations />;
       case "settings": return <Settings />;
+      case "scanner": return <ScannerOverview />;
+      case "scan-new": return <NewScan query={new URLSearchParams(query)} />;
+      case "scans-active": return <ActiveScans query={new URLSearchParams(query)} />;
+      case "scan-history": return <ScanHistory />;
+      case "scan-profiles": return <ScanProfiles />;
+      case "probe-library": return <ProbeLibrary />;
+      case "scan-targets": return <ScanTargets />;
+      case "engine-run": return arg ? <EngineResult id={decodeURIComponent(arg)} /> : null;
       default: return null;
     }
   })();
@@ -221,7 +238,8 @@ export default function App() {
           <TopBar title={title} filters={filters} setFilters={setFilters} options={options} showFilters={PORTFOLIO.has(section) && !isRun} onMenu={() => setMenuOpen(true)}
             onRefresh={report ? undefined : refresh} refreshing={refreshing} updatedAt={updatedAt}
             onSearch={(q) => { location.hash = `#/findings?${serializeFilters({ ...filters, q })}`; }}
-            right={report ? <span className="tag tag-warn" title="This page is a saved report. Data is embedded and does not update.">Offline report</span> : undefined} />
+            right={report ? <span className="tag tag-warn" title="This page is a saved report. Data is embedded and does not update.">Offline report</span> : undefined}
+            newScan={report ? undefined : { enabled: !!catalog?.launch.enabled, reason: catalog?.launch.reason ?? (catalogState === "error" ? catalogError ?? "Scanner unavailable" : "Checking whether this server can launch scans") }} />
           <main id="main" ref={mainRef} tabIndex={-1} className="content">
             {known ? page : <div className="state">This page does not exist. <a href="#/overview">Go to the overview</a></div>}
           </main>

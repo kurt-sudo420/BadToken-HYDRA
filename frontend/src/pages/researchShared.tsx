@@ -37,7 +37,7 @@ export function ImportPanel() {
     <summary><Icon name="upload" size={14} /> Import experiment results {d.imported.length > 0 && <Tag tone="warn">{d.imported.length} imported</Tag>}</summary>
     <div className="import-body">
       <p className="m-0 muted">Validate a <code>results.json</code> from a local or Chimera HPC run (schemas <code>badtoken.component-efficiency/v1</code>, <code>badtoken.sharing-ablation/v1</code>). Imported results stay in this browser tab only, are labeled <EvidenceClass value="imported" />, and never enter reports or server data.</p>
-      <input ref={input} type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
+      <input ref={input} type="file" accept="application/json,.json" className="sr-only" aria-label="Import experiment results file" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
       <button type="button" className="tool-btn" onClick={() => input.current?.click()}><Icon name="upload" size={14} />Choose results.json</button>
       {error && <p role="alert" className="text-crit-ink m-0">{error}</p>}
       {d.imported.length > 0 && <ul className="drawer-list">{d.imported.map((s) => <li key={s.id}>{s.title} <button type="button" className="link-btn" onClick={() => d.removeImport(s.id)}>Remove</button></li>)}</ul>}

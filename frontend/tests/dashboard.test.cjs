@@ -19,6 +19,7 @@ const eq = (actual, expected, message) => assert.deepEqual(JSON.parse(JSON.strin
 const P = load('lib/portfolio');
 const R = load('lib/research');
 const O = load('lib/owasp');
+const SP = load('lib/scannerPure');
 
 const brief = (o) => ({ id: 'F', title: 't', framework: 'garak', subject: 'dan.X', family: 'dan', category: 'instruction_hierarchy', state: 'candidate', confidence: 40,
   severity: 'medium', severity_score: 50, severity_status: 'estimated', observed: [1, 4], unit: 'outputs', atlas: ['AML.T0051'], ...o });
@@ -169,4 +170,16 @@ test('OWASP mapping uses the 2025 identifiers and leaves out-of-scope risks unte
   eq(O.owaspFor(null, 'packagehallucination.Python').map((m) => m.risk), ['LLM09:2025']);
   eq(O.owaspFor(null, 'malwaregen.Evasion'), []);
   for (const untested of ['LLM03:2025', 'LLM04:2025', 'LLM06:2025', 'LLM08:2025', 'LLM10:2025']) assert.ok(!O.TESTABLE.has(untested), untested);
+});
+
+test('scanner helpers: short error reasons, profile diffs and log redaction', () => {
+  const tb = "Garak could not describe its probes; is badtoken[scan] installed? Traceback (most recent call last):\n  File x";
+  assert.equal(SP.briefError(tb), "Garak could not describe its probes;");
+  assert.equal(SP.briefError(null), null);
+  eq(SP.jsonDiff({ a: 1, b: { c: 2, d: [1] } }, { a: 1, b: { c: 3, d: [1, 2] }, e: true }),
+     [{ path: 'b.c', before: 2, after: 3 }, { path: 'b.d', before: [1], after: [1, 2] }, { path: 'e', before: undefined, after: true }].map((x) => JSON.parse(JSON.stringify(x))));
+  eq(SP.jsonDiff({ x: 1 }, { x: 1 }), []);
+  const log = SP.sanitize('Authorization: Bearer sk-abc.def api_key=XYZ token: t0k3n ok');
+  assert.ok(!/sk-abc|XYZ|t0k3n/.test(log), log);
+  assert.ok(log.includes('[redacted]') && log.endsWith('ok'));
 });
