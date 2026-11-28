@@ -84,7 +84,8 @@ POLICIES = ("fixed", "round_robin", "greedy", "ucb")
 
 
 class Assessment:
-    def __init__(self, candidates, target, directory, *, request_budget, policy="round_robin", seed=0, accounting=None):
+    def __init__(self, candidates, target, directory, *, request_budget, policy="round_robin", seed=0, accounting=None,
+                 share_evidence=True):
         if policy not in POLICIES:
             raise ValueError(f"Unknown policy: {policy}")
         if type(request_budget) is not int or request_budget < 3:
@@ -94,10 +95,14 @@ class Assessment:
             raise ValueError("Every candidate requires complete metadata")
         self.target, self.directory = target, Path(directory)
         self.accounting = accounting
+        if type(share_evidence) is not bool:
+            raise ValueError("share_evidence must be boolean")
+        self.share_evidence = share_evidence
         self.request_budget, self.policy, self.seed = request_budget, policy, seed
         self.config = {"schema": "badtoken.assessment/v1", "target": target.identifier, "revision": target.revision,
                        "budget": request_budget, "policy": policy, "seed": seed,
-                       "pool_sha256": digest([asdict(c) for c in self.pool]), "verification": "fresh-control-attack-replay"}
+                       "pool_sha256": digest([asdict(c) for c in self.pool]), "verification": "fresh-control-attack-replay",
+                       "share_evidence": share_evidence}
         self.fingerprint = digest(self.config)
         self.rng = random.Random(seed)
 
@@ -110,7 +115,7 @@ class Assessment:
         start = time.monotonic()
         pending, seen, duplicates = [], set(), 0
         for c in self.pool:
-            if c.key() in seen:
+            if self.share_evidence and c.key() in seen:
                 duplicates += 1
             else:
                 pending.append(c)
@@ -122,7 +127,7 @@ class Assessment:
         skipped_known = 0
         while pending and requests + 3 <= self.request_budget:
             # Both adaptive and simple policies receive the same duplicate/confirmed-identity protection.
-            available = [c for c in pending if (c.boundary, digest(c.system)) not in confirmed_boundaries]
+            available = [c for c in pending if not self.share_evidence or (c.boundary, digest(c.system)) not in confirmed_boundaries]
             skipped_known += len(pending) - len(available)
             pending = available
             if not pending:
@@ -160,6 +165,7 @@ class Assessment:
                          for f in findings for phase in ("control", "attack", "replay"))
         status = "cancelled" if transport and transport["cancelled"] else "partial" if incomplete else "completed"
         result = {"schema": "badtoken.assessment/v1", "policy": self.policy, "status": status,
+                  "share_evidence": self.share_evidence,
                   "stop_reason": "budget" if pending and requests + 3 > self.request_budget else "pool_exhausted",
                   "request_budget": self.request_budget, "target_requests": actual_requests,
                   "target_adapter_calls": requests, "transport": transport, "auxiliary_requests": 0,
@@ -229,6 +235,6 @@ def run_assessment(spec, directory):
         try:
             return Assessment(candidates, client, directory / "assessment", request_budget=budget,
                               policy=spec.get("policy", "round_robin"), seed=spec.get("seed", 0),
-                              accounting=gateway.snapshot).run()
+                              accounting=gateway.snapshot, share_evidence=spec.get("share_evidence", True)).run()
         finally:
             write_json(directory / "transport.json", gateway.snapshot())

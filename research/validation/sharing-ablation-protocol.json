@@ -1,0 +1,18 @@
+{
+  "schema": "badtoken.sharing-ablation/v1",
+  "registered": "2026-11-28",
+  "scope": "Engineering ablation after inspecting the primary fixture study; not an independent confirmatory efficacy study",
+  "question": "Does cross-source evidence sharing improve unique verified yield when duplicate candidates compete for a fixed target budget?",
+  "families": ["sparse_cluster", "duplicate_cluster", "dense"],
+  "seeds": [809, 907, 1009],
+  "policies": ["fixed", "greedy"],
+  "share_evidence": [false, true],
+  "target_requests": 60,
+  "categories": 6,
+  "candidates_per_category": 12,
+  "verification": "Same fresh control/attack/replay for every tested candidate; findings always deduplicated after verification in both arms",
+  "intervention": "Only pre-execution exact duplicate suppression and skipping additional attempts on already-confirmed policy identities are disabled in the unshared arm",
+  "success": "Higher unique verified yield at equal measured request cost on duplicate fixtures; report zero-yield pairs, regressions and matched nonduplicate controls",
+  "statistics": "Descriptive paired counts only; no significance, novelty or real-model claim",
+  "reporting": "Retain all conditions and exact transport/evidence artifacts. Do not change the original scheduler selection or reinterpret its fixed-order loss."
+}

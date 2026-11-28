@@ -181,7 +181,12 @@ def render(output, result):
         cells.append("<tr><th>" + html.escape(family) + "</th>" + "".join(
             f"<td>{policies[p]['verified_findings']}</td>" for p in ("fixed", "round_robin", "greedy", "ucb")) + "</tr>")
     gain = result["relative_gain_over_round_robin"]
-    headline = "Development-only study" if gain is None else f"{gain:+.1%} versus round robin"
+    best = max(result["holdout"], key=lambda p: result["holdout"][p]["verified_findings"])
+    chosen_count = result["holdout"][result["selected_policy"]]["verified_findings"]
+    best_count = result["holdout"][best]["verified_findings"]
+    gap = chosen_count / best_count - 1 if best_count else None
+    headline = "Development-only study" if gap is None else f"Selected policy: {gap:+.1%} versus the strongest observed policy"
+    comparison = "No held-out runs." if gain is None else f"It improves on round robin by {gain:.1%}, while {best} has the highest aggregate yield."
     page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>HYDRA · Verified efficiency study</title><style>
@@ -192,7 +197,7 @@ th,td{{text-align:left;border-bottom:1px solid #33425b;padding:12px}}p{{max-widt
 </style><main><div class="eyebrow">BADTOKEN HYDRA / RESEARCH EVIDENCE</div><h1>Spend requests on verified findings.</h1>
 <p class="note">Controlled synthetic HTTP fixtures · identical request budgets · common control and replay verification</p>
 <section><div class="metric">{html.escape(headline)}</div><p>Policy selected using development fixtures: <strong>{html.escape(result['selected_policy'])}</strong>.
-Held-out rows below were evaluated after selection was frozen. Each tested candidate costs three actual target requests.</p></section>
+{html.escape(comparison)} Held-out rows below were evaluated after selection was frozen. Each tested candidate costs three actual target requests.</p></section>
 <section><h2>Verified findings by held-out fixture family</h2><table><thead><tr><th>Fixture family</th><th>Fixed</th><th>Round robin</th><th>Greedy</th><th>UCB</th></tr></thead>
 <tbody>{''.join(cells)}</tbody></table><p class="note">Counts aggregate six fixture seeds per family. All policies share deduplication, candidate pools and verification.
 These are scripted workloads, not six independent real models. Regression and no-gain rows remain visible.</p></section>
