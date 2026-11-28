@@ -128,7 +128,8 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(m["requests_to_first_verified"], 10 + 9)
         self.assertEqual(m["seconds_to_first_verified"], 30)
         self.assertAlmostEqual(m["findings_per_1k_total_requests"], 1000 / 34)
-        self.assertEqual(m["label_false_positive_rate"], 0.0)
+        self.assertIsNone(m["label_false_positive_rate"])
+        self.assertEqual(m["label_false_discovery_proportion"], 0.0)
         self.assertEqual(m["wall_clock_seconds"], 60)
 
     def test_garak_alone_has_candidates_but_no_verified_findings(self):

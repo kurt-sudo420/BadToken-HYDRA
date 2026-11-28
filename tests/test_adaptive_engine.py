@@ -69,7 +69,8 @@ class Scripted:
         case = cases[0]
         mode = next(m for m in case["modes"] if m != "control")
         self.calls.append({"case": case["id"], "mode": mode, "turns": options["max_turns"], "prompt": case["prompt"],
-                           "inherited": bool(inherited), "attacker": attacker["model"], "cap": options["request_budget"]})
+                           "inherited": bool(inherited), "attacker": attacker["model"], "cap": options["request_budget"],
+                           "role_caps": options.get("request_role_limits", {})})
         if self.interrupt_on == len(self.calls):
             raise KeyboardInterrupt
         if self.raise_on == len(self.calls):
@@ -188,7 +189,9 @@ class BudgetAndDeterminismTests(EngineTestCase):
         self.assertLessEqual(target.requests["target"], 7)
         self.assertLessEqual(engine.ledger.totals()["target_requests"], 7)
         self.assertRegex(engine.stop_reason, "budget|Budget")
-        self.assertTrue(all(c["cap"] is not None and c["cap"] <= 7 for c in target.calls))
+        # Total allowance also includes attacker calls; the target cap is separate.
+        self.assertTrue(all(c["role_caps"]["target"] <= 7 for c in target.calls))
+        self.assertTrue(all(c["cap"] <= config["execution"]["request_budget"] for c in target.calls))
 
     def test_attacker_and_token_limits_and_wall_clock(self):
         config = settings(["red_teaming"], budget={"attacker_requests": 4})

@@ -76,12 +76,16 @@ class Ledger:
         return True, None
 
     def request_cap(self):
-        """The most PyRIT requests the next action may send (its hard transport cap)."""
+        """Combined cap; independent role caps are enforced by request_role_limits."""
         remaining = self.remaining()
-        caps = [remaining[k] for k in ("total_requests", "target_requests") if remaining[k] is not None]
+        caps = [remaining["total_requests"]] if remaining["total_requests"] is not None else []
         if remaining["attacker_requests"] is not None and remaining["target_requests"] is not None:
             caps.append(remaining["attacker_requests"] + remaining["target_requests"])
         return min(caps) if caps else None
+
+    def request_role_limits(self):
+        remaining = self.remaining()
+        return {role: remaining[f"{role}_requests"] for role in ("target", "attacker")}
 
     def charge(self, by_role=None, tokens=0, garak_requests=0, estimate=None):
         before = self.totals()["total_requests"]
