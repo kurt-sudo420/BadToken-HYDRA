@@ -46,6 +46,17 @@
 
 Common native Garak/PyRIT transport and verification bridge; strict Garak/token/cost budgets; unjournaled attacker helpers; native F/G scheduler adapters; complete A–G and most ablations; independent real-model validation (not authorized); uniform CLI/API/browser scope policy; enterprise isolation; provider/capability certification. These are explicit unfinished work, not silently satisfied by documentation.
 
+## Published review and CI evidence
+
+- Draft PR: https://github.com/kurt-sudo420/BadToken-HYDRA/pull/35. Open, not merged; no automatic merge configured.
+- Published implementation commit: `d8a2baa83e6989c487d0b16b0e808412dbed0942`.
+- Baseline branch also published: `research/baseline-2026-11-27` at the preserved baseline SHA.
+- Offline/native workflow https://github.com/kurt-sudo420/BadToken-HYDRA/actions/runs/46110470245 passed: Linux Python 3.11/3.12/3.13 offline suites, Windows suite, frontend build/tests, fixture reproduction, native integration and smoke report.
+- Native integration job `140872635611`: **472 tests, no skips, OK**, 102.517 seconds; Garak 0.16.0 and PyRIT 0.13.0; smoke manifest status completed and report.html generated. Targets were local synthetic mocks only.
+- Browser extension workflow https://github.com/kurt-sudo420/BadToken-HYDRA/actions/runs/46110470205 passed, including native framework bridge and browser tests.
+- CI fixture artifact: https://github.com/kurt-sudo420/BadToken-HYDRA/actions/runs/46110470245/artifacts/15248844826 (retained 30 days by workflow; committed local fixture evidence remains permanent).
+- This validation does not resolve common-verifier A–G efficacy comparisons or real-model generalization. Scientific verdict remains INCONCLUSIVE.
+
 ## Decisions
 
 - No superiority claim or architectural replacement without fair measured comparisons.

@@ -9,3 +9,7 @@ The fixture study runs separately from unit tests and records baseline source id
 Proposed full minimal suite: **472 tests, 43 skips, pass**, 95.192 seconds ([log](artifacts/proposed-minimal-unittest-002.log)). The first attempt had one obsolete combined-cap assertion; both the failed attempt and successful rerun are retained. Compile, whitespace and documentation-link checks passed. Native Linux CI is the appropriate environment for the existing pinned framework integration tests on this host. Passing those tests proves compatibility with the test fixtures, not fair A–G efficacy or real provider compatibility.
 
 No UI source changed in this work. Existing frontend and browser workflows should still run on the PR because the Python adapter is shared. Do not interpret skipped optional tests as passed native tests.
+
+## Remote integration evidence
+
+Implementation commit `d8a2baa83e6989c487d0b16b0e808412dbed0942` passed [workflow 46110470245](https://github.com/kurt-sudo420/BadToken-HYDRA/actions/runs/46110470245): Python 3.11–3.13, Windows, dashboard build/tests, research fixtures, native integration and smoke. The native Linux job ran **472 tests with no skips**, all passing, in 102.517 seconds. Garak 0.16.0 and PyRIT 0.13.0 executed against local mock targets; smoke status was completed and HTML generated. [Browser workflow 46110470205](https://github.com/kurt-sudo420/BadToken-HYDRA/actions/runs/46110470205) also passed. These resolve host-specific native verification through Linux CI, not real-model efficacy.
