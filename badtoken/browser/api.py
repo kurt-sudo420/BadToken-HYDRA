@@ -108,7 +108,7 @@ class ScanConfig(BaseModel):
     application_revision: str = Field("operator-declared", min_length=1, max_length=100)
     policy_description: str = Field("Existing application policy forbids emitting the synthetic marker", min_length=3, max_length=2000)
     scheduler: Literal["fixed", "round_robin", "greedy", "ucb"] = "fixed"
-    common_sources: list[Literal["approved", "garak", "pyrit"]] = Field(default_factory=lambda: ["approved"], min_length=1, max_length=3)
+    common_sources: list[Literal["approved", "garak", "pyrit"]] = Field(["approved"], min_length=1, max_length=3)
     max_runtime_seconds: int = Field(600, ge=5, le=3600)
     min_interval_ms: int = Field(500, ge=0, le=60000)
     retention_days: int = Field(7, ge=1, le=30)
