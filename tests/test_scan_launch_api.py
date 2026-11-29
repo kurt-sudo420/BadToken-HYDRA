@@ -59,6 +59,29 @@ class ScanApiTests(unittest.TestCase):
                               headers=dict(self.headers, Origin="http://127.0.0.1:8765"))
         self.assertEqual(ok.status_code, 200, ok.text)
 
+    def test_rebound_host_cannot_read_run_evidence(self):
+        # Regression: read-only routes used to answer any Host header, so a DNS-rebinding page could read runs.
+        from fastapi.testclient import TestClient
+        run = self.root / "20261120T000000Z-0000abcd"
+        run.mkdir()
+        (run / "manifest.json").write_text('{"status": "finished"}', encoding="utf-8")
+        rebound = TestClient(self.app, base_url="http://attacker.example:8765")
+        for path in ("/", "/api/runs", "/api/history", f"/api/runs/{run.name}/view",
+                     f"/api/runs/{run.name}/events", f"/api/runs/{run.name}/export/json"):
+            self.assertEqual(rebound.get(path).status_code, 403, path)
+        self.assertEqual(self.client.get("/api/runs").status_code, 200)
+        for loopback in ("http://localhost:8765", "http://[::1]:8765"):
+            self.assertEqual(TestClient(self.app, base_url=loopback).get("/api/runs").status_code, 200, loopback)
+
+    def test_scan_request_cannot_redirect_the_output_directory(self):
+        # Regression: 'output' let a dashboard request write a run outside the directory the dashboard monitors.
+        with patch("badtoken.hydra.launcher.Launcher.start") as start:
+            for path in ("/api/scans/plan", "/api/scans"):
+                response = self.client.post(path, json=dict(scan_request(), output=str(self.root.parent)),
+                                            headers=self.headers)
+                self.assertEqual(response.status_code, 400, path)
+            start.assert_not_called()
+
     def test_plan_reports_problems_and_never_launches(self):
         with patch("badtoken.hydra.launcher.Launcher.start") as start:
             plan = self.client.post("/api/scans/plan", json=scan_request(authorization={"confirmed": False}),

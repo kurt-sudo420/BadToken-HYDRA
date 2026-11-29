@@ -443,7 +443,7 @@ class ApiTests(unittest.TestCase):
         from badtoken.hydra.render import BUNDLE
         if not BUNDLE.is_file():
             self.skipTest("dashboard bundle not built")
-        client = TestClient(create_app(self.root))
+        client = TestClient(create_app(self.root), base_url="http://127.0.0.1:8765")
         page = client.get("/")
         self.assertEqual(page.status_code, 200)
         self.assertIn("connect-src 'self'", page.headers["content-security-policy"])
