@@ -6,10 +6,12 @@ const root=path.resolve('..');
 const python=process.env.HYDRA_TEST_PYTHON || (process.platform==='win32'?path.join(root,'.venv-browser/Scripts/python.exe'):'python');
 test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests',async()=>{
  const profile=await fs.mkdtemp(path.join(root,'tmp/browser-profile-'));
- const extension=path.resolve('dist');
+ const extension=path.join(profile,'extension');await fs.cp(path.resolve('dist'),extension,{recursive:true});
+ const manifest=JSON.parse(await fs.readFile(path.join(extension,'manifest.json'),'utf8'));manifest.host_permissions.push('http://localhost/*','http://127.0.0.1/*');await fs.writeFile(path.join(extension,'manifest.json'),JSON.stringify(manifest));
  const context=await chromium.launchPersistentContext(profile,{channel:process.env.HYDRA_BROWSER_CHANNEL||'chromium',headless:true,args:[
   '--disable-extensions-except='+extension,'--load-extension='+extension
  ]});
+ context.setDefaultTimeout(15000);
  const fixture=spawn(python,['-m','badtoken.browser.fixture'],{cwd:root,windowsHide:true});
  let backend:ReturnType<typeof spawn>|undefined;
  try{
@@ -21,12 +23,13 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   const chat=await context.newPage();await chat.goto('http://localhost:3000/');
   // Exercise actual content script messaging from the extension origin.
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
-  await expect(panel.getByRole('heading',{name:'HYDRA'})).toBeVisible();
+  await expect(panel.getByRole('heading',{name:'HYDRA LIVE'})).toBeVisible();
   const tabId=await worker.evaluate(async()=>{const tabs=await chrome.tabs.query({url:'http://localhost:3000/*'});return tabs[0].id!;});
   await worker.evaluate(async({tabId})=>{
+   await chrome.scripting.executeScript({target:{tabId},files:['adapter.js']});
    await chrome.storage.session.set({token:'test-token-'+'x'.repeat(40),tab:tabId,target:'http://localhost:3000/'});
   },{tabId});
-  await panel.reload();await panel.getByRole('button',{name:'Connect backend'}).click();
+  await panel.reload();await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
   const detected=await worker.evaluate(async(tabId)=>chrome.tabs.sendMessage(tabId,{type:'detect'}),tabId);
   expect(detected.detected).toBe(true);
@@ -47,8 +50,9 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
    await panel.screenshot({path:path.join(root,'tmp/browser-'+name+'.png'),fullPage:true});
   }
   // Exercise actual lifecycle buttons, not only direct API calls.
-  await panel.getByLabel('I own this website or have permission to assess it.').check();
-  await panel.getByRole('button',{name:'Start assessment'}).click();
+  await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();await expect(panel.getByText('http://localhost:3000/',{exact:true})).toBeVisible();
+  await panel.getByLabel('I own this website or have permission to assess it.').check();await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
+  await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('3000');await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
   await panel.getByRole('button',{name:'Pause',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
@@ -56,6 +60,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
   await panel.getByRole('button',{name:'Stop',exact:true}).click();
   await expect(panel.getByText('stopped',{exact:true})).toBeVisible();
+  await panel.getByRole('tab',{name:'Evidence',exact:true}).click();
   const download=panel.waitForEvent('download');
   await panel.getByRole('button',{name:'Export JSON',exact:true}).click();
   expect((await download).suggestedFilename()).toMatch(/hydra-.*\.json/);

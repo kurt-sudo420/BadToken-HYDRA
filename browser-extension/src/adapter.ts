@@ -11,6 +11,7 @@ type Scope = Document|ShadowRoot;
  global.__hydraBrowserAdapter=true;
  const defaults:Adapter={kind:'hydra',input:'[data-hydra="input"]',send:'[data-hydra="send"]',
   response:'[data-hydra="response"]',reset:'[data-hydra="reset"]',busy:'',frame:'',completion:'marker',idle_ms:2000,timeout_ms:80000};
+ const pageId=crypto.randomUUID();
  const completed=new Map<string,Promise<unknown>>();
  let active=false,conversation='',cancelled=false,boundOrigin='';
  const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -126,7 +127,7 @@ type Scope = Document|ShadowRoot;
   try{
    authorized(job.target);
    const saved=(await chrome.storage.local.get(ledgerKey))[ledgerKey];
-   if(saved)return saved.response??{request_id:job.id,text:'',error:'Delivery uncertain after navigation; request will not be replayed'};
+   if(saved)return {request_id:job.id,text:'',error:'Delivery uncertain after navigation; request will not be replayed'};
    const a=config(job.adapter);detect(a,job.target);let scope=scopeFor(a);
    if(editorValue(one(scope,a.input)).trim())throw new Error('Existing user draft; refusing to overwrite');
    if(busy(scope,a))throw new Error('Chatbot already generating; wait for completion');
@@ -149,7 +150,7 @@ type Scope = Document|ShadowRoot;
    if(editorValue(input)!==job.prompt)throw new Error('Editor did not accept the prompt');
    const send=one(scope,a.send);
    if((send as HTMLButtonElement).disabled||send.getAttribute('aria-disabled')==='true')throw new Error('Send button disabled');
-   await chrome.storage.local.set({[ledgerKey]:{submitted:true}});
+   await chrome.storage.local.set({[ledgerKey]:{submitted:true,time:Date.now()}});
    if(cancelled)throw new Error('Cancelled before submission');
    send.click();const deadline=Date.now()+a.timeout_ms;
    let previous='',stableSince=Date.now(),seenBusy=busy(scope,a);
@@ -168,9 +169,9 @@ type Scope = Document|ShadowRoot;
     if(complete){
      if(!text.trim())throw new Error('Completed response was empty');
      const result={request_id:job.id,text,metadata:{adapter:a.kind==='hydra'?'hydra-dom-v1':'generic-dom-v1',
-      elapsed_ms:Date.now()-started,conversation,url:location.href,completion:a.completion==='marker'?'explicit-dom-marker':'busy-and-text-stability',
+      elapsed_ms:Date.now()-started,conversation,url:location.origin+location.pathname,completion:a.completion==='marker'?'explicit-dom-marker':'busy-and-text-stability',
       heuristic:a.completion==='idle',busy_observed:seenBusy,frame:a.frame??null}};
-     await chrome.storage.local.set({[ledgerKey]:{response:result}});return result;
+     await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});return result;
     }await sleep(50);
    }
    throw new Error(a.completion==='idle'&&!seenBusy?'Generating indicator was never observed; configure the busy selector or use explicit completion markers':'Timed out awaiting completed response');
@@ -178,6 +179,7 @@ type Scope = Document|ShadowRoot;
  }
  chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(sender.id!==chrome.runtime.id)return;
+  if(message.type==='identity'){respond({page_id:pageId});return;}
   if(message.type==='discover'){try{respond(discover());}catch(error){respond({detected:false,error:String(error)});}return;}
   if(message.type==='detect'){try{respond(detect(message.adapter,message.target));}catch(error){respond({error:String(error)});}return;}
   if(message.type==='cancel'){cancelled=true;respond({ok:true});return;}

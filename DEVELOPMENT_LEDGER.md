@@ -1,5 +1,18 @@
 # Research validation development ledger
 
+## HYDRA Live browser integration (2026-11-28)
+
+- User shifted priority to the real browser extension; attached specification and interface reference were read. Only controlled local/synthetic execution remains authorized.
+- Feature branch `feature/hydra-live-browser-extension` fast-forwarded to latest main `10396f9` (PRs #36–38 merged externally). Existing working browser pipelines preserved.
+- Audited manifest, worker, adapter, panel, broker, framework adapters, reports and tests. Found common engine unconnected and transport owned by the panel.
+- Implemented common-engine browser target, persistent worker delivery, backend runtime/rate limits, redacted persistence, retention/history, interruption handling, seven-tab side panel and reuse of the main dashboard bundle. Removed automatic page scripts and broad tabs permission.
+- Backend integration tests exercise actual common verification over broker responses, heuristic inconclusive behavior, redaction, expiration, runtime deadline and interrupted rate waiting. Five new tests pass in the browser environment.
+- Local full regression: 507 tests passed with 50 optional skips. Seven standalone extension tests pass. Extension TypeScript/Vite build passes.
+- Local browser validation completed 2026-11-29: all four scenarios passed across final targeted runs, including seven synthetic compatibility cases, panel closure, forced worker restart, target refresh, 10/100 reservations and lifecycle controls. Native Linux CI is being finalized. A detected contenteditable fixture bug correctly produced an inconclusive benign-control leak; the fixture was corrected. Fixed a worker race where an old terminal snapshot could clear a newer binding.
+- Automatic approval review hit a usage-limit error. User requested continuation and normal reviewed execution resumed; no approval settings were changed.
+- See `docs/HYDRA_LIVE.md` for exact setup, contracts, audit, limitations and reproduction. No universal compatibility or real-model efficacy claim.
+
+
 ## Current follow-up: common assessment engine (2026-11-28)
 
 - User requested a demonstrably better direction, retaining local synthetic fixture execution scope.

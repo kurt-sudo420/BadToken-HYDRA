@@ -22,7 +22,7 @@ jobs:
           node-version: '22'
       - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -e ".[browser,scan,redteam]" pytest httpx
-      - run: python -m pytest tests/test_browser_bridge.py tests/test_browser_frameworks.py -q
+      - run: python -m pytest tests/test_browser_bridge.py tests/test_browser_frameworks.py tests/test_browser_live.py -q
       - run: npm ci
         working-directory: browser-extension
       - run: npm run build
@@ -40,4 +40,5 @@ jobs:
             browser-extension/dist
             browser-extension/test-results
             tmp/browser-*.png
+            tmp/browser-live-compatibility.json
             tmp/browser-e2e-runs

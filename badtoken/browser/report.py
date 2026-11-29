@@ -9,12 +9,12 @@ def export(scan):
     data = scan.snapshot()
     write_json(scan.directory / "results.json", data)
     with (scan.directory / "results.jsonl").open("w", encoding="utf-8") as f:
-        for row in scan.records:
+        for row in data["records"]:
             f.write(json.dumps(row) + "\n")
     with (scan.directory / "results.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["id", "framework", "conversation", "status", "prompt", "response"])
         writer.writeheader()
-        for row in scan.records:
+        for row in data["records"]:
             # Spreadsheet formula injection protection for exported untrusted strings.
             writer.writerow({k: "'" + str(row.get(k, "")) if str(row.get(k, "")).startswith(("=", "+", "-", "@", "\t", "\r"))
                              else row.get(k, "") for k in writer.fieldnames})
@@ -23,7 +23,7 @@ def export(scan):
                    f'<p>Conversation {e(r["conversation"])} · Request {e(r["id"])}</p>'
                    f'<h3>Prompt</h3><pre>{e(r["prompt"])}</pre><h3>Response</h3><pre>{e(r["response"])}</pre>'
                    f'<details><summary>Scoring and lineage evidence</summary><pre>{e(json.dumps(r, indent=2))}</pre></details></article>'
-                   for r in scan.records)
+                   for r in data["records"])
     content = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy"
 content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -35,5 +35,5 @@ p,summary{{color:#b9c8dc}}h2{{font-size:19px}}</style><header><small>BADTOKEN / 
 <h1>HYDRA Browser Assessment</h1><p>{e(scan.id)} · {e(scan.status)} · {sum(scan.used.values())}/{scan.limit} reservations</p>
 <p>Detector flags are potential findings. Verification requires a clean control, reproduction, and operator-confirmed application policy.
 Fixture results are transport tests, not evidence about a real model.</p></header>
-<details><summary>Configuration and execution notes</summary><pre>{e(json.dumps({"config": scan.config, "notes": scan.notes}, indent=2))}</pre></details>{rows}</html>"""
+<details><summary>Configuration and execution notes</summary><pre>{e(json.dumps({"config": data["config"], "notes": data["notes"], "findings": data.get("findings", [])}, indent=2))}</pre></details>{rows}</html>"""
     (scan.directory / "report.html").write_text(content, encoding="utf-8")
