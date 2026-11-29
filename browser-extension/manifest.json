@@ -29,5 +29,8 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:8766 ws://127.0.0.1:8766"
-  }
+  },
+  "optional_permissions": [
+    "tabs"
+  ]
 }
