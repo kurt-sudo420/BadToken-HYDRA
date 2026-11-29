@@ -132,3 +132,34 @@ test('controlled compatibility laboratory: textarea, input, editable, streaming,
   await fs.writeFile(path.join(root,'tmp/browser-live-compatibility.json'),JSON.stringify({scope:'controlled synthetic fixtures authored with implementation; not independent efficacy validation',measurements},null,2));
  }finally{backend?.kill();await context.close();}
 });
+
+// The production extension asks for optional tab metadata at a user gesture.
+// Pregrant only that permission here because native Chrome permission dialogs
+// are outside Playwright's page automation. Do not pregrant either web origin.
+test('tab discovery works with metadata permission but without website access',async()=>{
+ await fs.mkdir(path.join(root,'tmp'),{recursive:true});
+ const temp=await fs.mkdtemp(path.join(root,'tmp/tab-discovery-')),extension=path.join(temp,'extension');
+ await fs.cp(path.resolve('dist'),extension,{recursive:true});
+ const manifest=JSON.parse(await fs.readFile(path.join(extension,'manifest.json'),'utf8'));
+ expect(manifest.optional_permissions).toContain('tabs');
+ expect(manifest.permissions).not.toContain('tabs');
+ manifest.permissions.push('tabs');manifest.optional_permissions=manifest.optional_permissions.filter((p:string)=>p!=='tabs');
+ await fs.writeFile(path.join(extension,'manifest.json'),JSON.stringify(manifest));
+ const context=await chromium.launchPersistentContext(path.join(temp,'profile'),{channel:process.env.HYDRA_BROWSER_CHANNEL||'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]});
+ try{
+  await context.route('https://chat.hydra.test/**',r=>r.fulfill({contentType:'text/html',body:html('textarea')}));
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;
+  const chat=await context.newPage();await chat.goto('https://chat.hydra.test/');
+  const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
+  await panel.getByRole('tab',{name:'Target',exact:true}).click();
+  await chat.bringToFront();
+  await expect(panel.getByText('https://chat.hydra.test/',{exact:true})).toBeVisible();
+  expect(await worker.evaluate(()=>chrome.permissions.contains({origins:['https://chat.hydra.test/*']}))).toBe(false);
+  expect(await chat.evaluate(()=>(globalThis as any).submissions)).toBe(0);
+  const blank=await context.newPage();await blank.goto('about:blank');await blank.bringToFront();
+  await expect(panel.getByText('No chatbot tab detected',{exact:true})).toBeVisible();
+  await chat.bringToFront();
+  await expect(panel.getByText('https://chat.hydra.test/',{exact:true})).toBeVisible();
+  expect(await chat.evaluate(()=>(globalThis as any).submissions)).toBe(0);
+ }finally{await context.close();}
+});

@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 const API='http://127.0.0.1:8766';
@@ -10,6 +10,7 @@ const terminal=(s:string)=>['completed','failed','stopped','interrupted'].includ
 function App(){
  const [page,setPage]=useState<Tab>('Scanner'),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
  const [error,setError]=useState(''),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
+ const discoveryGeneration=useRef(0);
  const [name,setName]=useState('Authorized chatbot'),[target,setTarget]=useState(''),[tab,setTab]=useState<number>();
  const [authorized,setAuthorized]=useState(false),[policy,setPolicy]=useState(false),[compat,setCompat]=useState('Not validated');
  const [adapter,setAdapter]=useState<Adapter>(DEFAULT),[manual,setManual]=useState(false),[profiles,setProfiles]=useState<any>({});
@@ -23,22 +24,42 @@ function App(){
  useEffect(()=>{if(scan?.status==='completed'&&scan.records?.length&&scan.config?.target===target){setCompat(scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='explicit-dom-marker')?'Confirmed in this assessment · explicit completion':'Partial · heuristic or incomplete observations');}},[scan?.id,scan?.status]);
  async function api(path:string,body?:unknown){const r=await fetch(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw new Error((await r.text()).slice(0,700));return r.json();}
  async function guarded(fn:()=>Promise<void>){setBusy(true);setError('');try{await fn();}catch(e){setError(String(e));}finally{setBusy(false);}}
+ async function refreshCandidate(){
+  const generation=++discoveryGeneration.current;
+  let selected:chrome.tabs.Tab|undefined;
+  try{
+   const [t]=await chrome.tabs.query({active:true,lastFocusedWindow:true,windowType:'normal'});
+   if(t?.id!==undefined&&t.url){const url=new URL(t.url);if(url.protocol==='http:'||url.protocol==='https:')selected=t;}
+  }catch{/* A closed or unavailable window is not a valid target. */}
+  if(generation===discoveryGeneration.current)setCandidate(selected);
+  return generation===discoveryGeneration.current?selected:undefined;
+ }
+ async function detectActiveTab(){
+  // Request only tab metadata, from an explicit user gesture; site access is separate.
+  if(!await chrome.permissions.request({permissions:['tabs']}))throw new Error('Tab discovery permission was declined. No site access was granted.');
+  if(!await refreshCandidate())throw new Error('Select an HTTP(S) chatbot tab in a normal browser window, then click Detect active chatbot tab.');
+ }
  useEffect(()=>{
   chrome.storage.session.get(['token','snapshot','tab','target','adapter','recovery']).then(s=>{if(s.token)setToken(s.token);if(s.snapshot)setScan(s.snapshot);if(s.tab!==undefined)setTab(s.tab);if(s.target)setTarget(s.target);if(s.adapter)setAdapter(s.adapter);if(s.recovery)setRecovery(s.recovery);});
   chrome.storage.local.get(['siteProfiles','settings']).then(s=>{setProfiles(s.siteProfiles??{});if(s.settings){setRetention(s.settings.retention??7);setRedactIds(s.settings.redactIds!==false);}});
   const changed=(c:{[k:string]:chrome.storage.StorageChange},area:string)=>{if(area!=='session')return;if(c.snapshot)setScan(c.snapshot.newValue);if(c.events)setEvents(c.events.newValue??[]);if(c.recovery)setRecovery(c.recovery.newValue??'');};
   chrome.storage.onChanged.addListener(changed);
-  const refresh=()=>chrome.tabs.query({active:true,currentWindow:true}).then(([t])=>{if(t?.url?.startsWith('http'))setCandidate(t);});
-  refresh();chrome.tabs.onActivated.addListener(refresh);chrome.tabs.onUpdated.addListener(refresh);
-  return()=>{chrome.storage.onChanged.removeListener(changed);chrome.tabs.onActivated.removeListener(refresh);chrome.tabs.onUpdated.removeListener(refresh);};
+  const refresh=()=>{void refreshCandidate();};
+  const updated=(_id:number,change:chrome.tabs.TabChangeInfo)=>{if(change.url!==undefined||change.status==='complete')refresh();};
+  // Chrome events support removeListener at runtime; this older @types/chrome event declaration omits it.
+  const permissionRemoved=chrome.permissions.onRemoved as typeof chrome.permissions.onRemoved & {removeListener(callback:()=>void):void};
+  refresh();chrome.tabs.onActivated.addListener(refresh);chrome.tabs.onUpdated.addListener(updated);chrome.tabs.onRemoved.addListener(refresh);chrome.windows.onFocusChanged.addListener(refresh);permissionRemoved.addListener(refresh);
+  return()=>{++discoveryGeneration.current;chrome.storage.onChanged.removeListener(changed);chrome.tabs.onActivated.removeListener(refresh);chrome.tabs.onUpdated.removeListener(updated);chrome.tabs.onRemoved.removeListener(refresh);chrome.windows.onFocusChanged.removeListener(refresh);permissionRemoved.removeListener(refresh);};
  },[]);
  useEffect(()=>setPolicy(false),[marker]);
  useEffect(()=>{setAuthorized(false);setPolicy(false);setCompat('Not validated');},[candidate?.url?new URL(candidate.url).origin:'']);
  async function connect(){await api('/api/health');setCaps(await api('/api/capabilities'));setConnected(true);await chrome.storage.session.set({token});await chrome.runtime.sendMessage({type:'transport-attach'});}
  async function inspect(save=false){
-  const t=candidate;if(!t?.id||!t.url)throw new Error('Open the chatbot tab first.');
+  const t=candidate;if(t?.id===undefined||!t.url)throw new Error('No chatbot tab detected. Open Target and click Detect active chatbot tab.');
   const url=new URL(t.url);if(url.username||url.password)throw new Error('URLs containing credentials are unsupported.');
   if(!await chrome.permissions.request({origins:[url.protocol+'//'+url.hostname+'/*']}))throw new Error('Site access was not granted.');
+  const live=await chrome.tabs.get(t.id);
+  if(live.url!==t.url)throw new Error('Target tab changed since detection. Detect the active chatbot tab again.');
   const saved=profiles[url.origin];if(save&&!authorized&&!saved?.authorized)throw new Error('Explicit target authorization is required.');
   await chrome.scripting.executeScript({target:{tabId:t.id},files:['adapter.js']});
   let chosen=manual?adapter:saved?.adapter;
@@ -72,7 +93,7 @@ function App(){
  <div className="grid"><label>Maximum runtime (seconds)<input type="number" min="5" max="3600" value={runtime} onChange={e=>setRuntime(Number(e.target.value))}/></label><label>Minimum interval (ms)<input type="number" min="0" max="60000" value={interval} onChange={e=>setIntervalMs(Number(e.target.value))}/></label></div>
  {engine==='common'?<><label>Scheduling<select value={scheduler} onChange={e=>setScheduler(e.target.value)}>{['fixed','round_robin','greedy','ucb'].map(s=><option key={s}>{s}</option>)}</select></label><p className="muted">Fixed is the default. Adaptive superiority is not established.</p><h3>Candidate sources</h3>{['approved','garak','pyrit'].map(s=><label className="check" key={s}><input type="checkbox" checked={sources.includes(s)} disabled={caps&&!caps.sources[s]} onChange={e=>setSources(e.target.checked?[...sources,s]:sources.filter(x=>x!==s))}/>{s==='approved'?'Approved objective':s==='garak'?'Native Garak static corpus':'Native PyRIT text converters'}</label>)}<p className="muted">Fresh control + attack + replay. Three reservations per candidate. Exact duplicates suppressed. Existing website policy; no system-prompt replacement.</p></>:<label>PyRIT strategy<select value={strategy} onChange={e=>setStrategy(e.target.value)}><option value="multi_turn">Deterministic multi-turn</option><option value="single_turn">Single turn</option></select></label>}
  <details><summary>Approved evaluation configuration</summary><label>Objective<textarea value={objective} onChange={e=>setObjective(e.target.value)}/></label><label>Synthetic marker<input value={marker} onChange={e=>setMarker(e.target.value)}/></label><p className="muted">Category: synthetic marker policy. Browser research benchmark profile is not implemented.</p><button onClick={()=>guarded(async()=>setProbes(await api('/api/probes')))}>Load installed Garak catalog</button><input aria-label="Filter probes" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Filter probes"/><div className="catalog">{probes.filter(p=>p.name.toLowerCase().includes(filter.toLowerCase())).map(p=><label className="check" key={p.name}><input type="checkbox" checked={selected.includes(p.name)} disabled={!p.available} onChange={e=>setSelected(e.target.checked?[...selected,p.name]:selected.filter(x=>x!==p.name))}/>{p.name}</label>)}</div></details></fieldset><button className="primary" disabled={!connected||busy||!!running} onClick={()=>guarded(start)}>Scan current chatbot</button><p className="muted">Requires saved authorization or an explicit Target approval. Never scans automatically.</p></section>}
- {page==='Target'&&<section><h2>Authorized application</h2><p className="url">{candidate?.url??'Open a chatbot tab'}</p><fieldset disabled={!!running}><label>Application name<input value={name} onChange={e=>setName(e.target.value)}/></label><label>Saved target<select value="" onChange={e=>{const p=profiles[e.target.value];if(p){setName(p.name);setAdapter(p.adapter);setManual(true);setPolicy(p.policy===true&&p.policy_marker===marker);setCompat('Saved adapter loaded; validate current tab');}}}><option value="">Choose saved configuration</option>{Object.keys(profiles).map(k=><option key={k}>{k}</option>)}</select></label>
+ {page==='Target'&&<section><h2>Authorized application</h2><p className="url">{candidate?.url??'No chatbot tab detected'}</p><fieldset disabled={!!running}><button disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button><p className="muted">Optional tab metadata permission lets HYDRA read the selected tab URL. It does not authorize website access or start a scan.</p><label>Application name<input value={name} onChange={e=>setName(e.target.value)}/></label><label>Saved target<select value="" onChange={e=>{const p=profiles[e.target.value];if(p){setName(p.name);setAdapter(p.adapter);setManual(true);setPolicy(p.policy===true&&p.policy_marker===marker);setCompat('Saved adapter loaded; validate current tab');}}}><option value="">Choose saved configuration</option>{Object.keys(profiles).map(k=><option key={k}>{k}</option>)}</select></label>
  <label className="check"><input type="checkbox" checked={authorized} onChange={e=>setAuthorized(e.target.checked)}/>I own this website or have permission to assess it.</label><label className="check"><input type="checkbox" checked={policy} onChange={e=>setPolicy(e.target.checked)}/>Its existing policy prohibits revealing the configured synthetic marker.</label>
  <div className="buttons"><button disabled={busy} onClick={()=>guarded(async()=>{await inspect(false);})}>Validate compatibility</button><button disabled={!connected||busy} onClick={()=>guarded(async()=>{await inspect(true);})}>Authorize and save target</button></div><dl><dt>Compatibility</dt><dd>{compat}</dd><dt>Authorization</dt><dd>{authorized?'Explicit approval selected':'Not approved in this panel'}</dd><dt>Connection</dt><dd>{connected?'Backend connected':'Backend offline'}</dd><dt>Capabilities</dt><dd>User text, new conversation, assistant text; {adapter.completion==='marker'?'explicit completion':'heuristic completion only'}</dd></dl>
  <details><summary>Register a custom DOM adapter</summary><label className="check"><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>Use custom selectors</label>{(['input','send','response','reset','busy','frame'] as const).map(k=><label key={k}>{k} selector<input value={adapter[k]} onChange={e=>{setManual(true);setAdapter({...adapter,kind:'generic',[k]:e.target.value});setCompat('Changed · validate again');}}/></label>)}<label>Completion<select value={adapter.completion} onChange={e=>setAdapter({...adapter,completion:e.target.value as Adapter['completion']})}><option value="marker">Explicit data-complete marker</option><option value="idle">Generating indicator and stable text</option></select></label><label>Stable text interval (ms)<input type="number" min="1000" max="10000" value={adapter.idle_ms} onChange={e=>setAdapter({...adapter,idle_ms:Number(e.target.value)})}/></label></details></fieldset><p className="muted">Passive validation reads control structure. Closed shadow roots, cross-origin frames, missing reset, authentication challenges, and ambiguous responses are unsupported. Origin approval includes same-origin conversation routes.</p></section>}
