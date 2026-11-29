@@ -1,6 +1,6 @@
 # Repository audit — 2026-11-29
 
-Branch `refactor/repository-audit`, based on `e508642` (`feature/adaptive-engine-3`).
+Branch `refactor/repository-audit`, based on `main` at `de23671`.
 Scope: the BadToken HYDRA Python package, dashboard API and frontend, browser
 extension, CI, and documentation. This was a targeted engineering pass, not a
 rewrite. Every change is a separate commit, and the offline suite passed after
@@ -8,8 +8,8 @@ each one.
 
 ## 1. Executive summary
 
-The repository was already in good shape. Offline tests passed (455, 26
-skipped), coverage was 80%, mypy found 4 errors, all false positives or
+The repository was already in good shape. On `main`, offline tests passed (507, 28
+skipped), coverage was 81%, mypy found 4 errors, all false positives or
 missing narrowing, and the frontend bundle rebuilds byte-for-byte. The security
 design is deliberate: shell-free subprocesses, per-server tokens, origin
 checks, a field whitelist on scan requests, no `innerHTML` (enforced by
@@ -87,7 +87,6 @@ experimental comparability with no measured benefit.
 | `Z95` defined once in `hydra/stats.py` | Identical literal |
 | 5 legacy extension files removed from the extension root; `runner.test.cjs` loads `legacy/` | Byte-identical (`cmp`); `npm test` 7/7 before and after |
 | `boundary-check-extension.zip` removed | No references in code, docs or CI |
-| `benchmark.py:381`: unused loop key renamed to `_key` rather than iterating `.values()` | Preserves the `sorted(items())` row order |
 
 ## 8. Performance
 
@@ -104,39 +103,36 @@ and `mypy` (dev only). The package still has zero required dependencies.
 
 ## 10. Test results
 
-Environment: Windows 11, Python 3.12.10, Node 24.20.0. Offline suite with `BADTOKEN_TEST_INTEGRATIONS=0`, as in CI.
+Environment: Windows 11, Python 3.12.10, Node 24.20.0. "Before" is `origin/main` at `de23671`; "after" is this branch. Offline suite with `BADTOKEN_TEST_INTEGRATIONS=0`, as in CI.
 
-| Metric | Before (`e508642`) | After |
+| Metric | Before (`main`, `de23671`) | After |
 | --- | --- | --- |
-| Tracked files | 261 | 255 |
-| Python source files (`badtoken/`) | 72 | 72 |
-| Python source lines (`badtoken/`) | 14,178 | 14,184 |
-| Test lines (`tests/`) | 7,169 | 7,189 |
-| Offline tests run | 455 | 457 (+2 regression) |
-| Passed / failed / skipped | 429 / 0 / 26 | 431 / 0 / 26 |
-| Line coverage (`badtoken`) | 80% (8,657 statements) | 80% (8,658 statements) |
-| Ruff, configured rules (E9, F, B) | 32 | 0 |
-| Ruff, user-level config (broad) | 215 | not re-measured (see section 13) |
-| Mypy errors | 4 | 0 |
-| Frontend `test:research` / build | 5/5 pass / success | 5/5 pass / success; bundle byte-identical to committed |
-| Extension `npm test` / build | 7/7 pass / success | 7/7 pass / success |
+| Tracked files | 481 | 476 |
+| Python source files (`badtoken/`) | 82 | 82 |
+| Python source lines (`badtoken/`) | 16,476 | 16,481 |
+| Test lines (`tests/`) | 8,166 | 8,185 |
+| Offline tests run | 507 | 509 (+2 regression) |
+| Passed / failed / skipped | 479 / 0 / 28 | 481 / 0 / 28 |
+| Line coverage (`badtoken`) | 81% (10,270 statements) | 81% (10,270 statements) |
+| Ruff, configured rules (E9, F, B) | 21 | 0 |
+| Mypy errors (pydantic plugin) | 4 | 0 |
+| Frontend `test:research` / build | not measured on `main` | 21/21 pass / success; bundle byte-identical to committed |
+| Extension `npm test` / build | not measured on `main` | 7/7 pass / success |
 | Confirmed duplicate implementations | Wilson ×2, `Z95` ×3, legacy extension ×2 (+zip) | Wilson ×1, `Z95` ×1, legacy extension ×1 |
-| CLI: `--help`, `scan --list-profiles`, `probes --help` | exit 0 | exit 0 |
-| CLI: `doctor` (no Garak/PyRIT installed) | exit 2, reports both missing | same (expected) |
+| CLI: `--help`, `scan --list-profiles`, `probes --help` | not measured on `main` | exit 0 |
 
-Skipped tests (26): 20 need `BADTOKEN_TEST_INTEGRATIONS=1` with native
-Garak/PyRIT, 3 need an optional dependency that is not installed, 2 need
-`jsonschema`, and 1 needs a POSIX `SIGTERM`, which Windows cannot deliver to
-a console process.
+Skipped offline tests (28) need native Garak/PyRIT (`BADTOKEN_TEST_INTEGRATIONS=1`), an optional dependency, or a POSIX `SIGTERM`, which Windows cannot deliver to a console process.
 
-**Native integration (real Garak 0.16.0 + PyRIT 0.13.0, torch 2.15.0+cpu), after the changes:** a separate venv with `.[scan,redteam,images,dashboard]`, as in the CI `integration` job, and `BADTOKEN_TEST_INTEGRATIONS=1`. `badtoken doctor` imports both frameworks. **457 tests run, 456 pass, 0 fail, 1 skipped** (the Windows `SIGTERM` case). These tests drive the real frameworks against the built-in deterministic mock target. They are not real-model experiments, and no external model was contacted. Smart App Control did not block torch 2.15.0 in this session.
+**Native integration (real Garak 0.16.0 + PyRIT 0.13.0, torch 2.15.0+cpu), after the changes:** a separate venv with `.[scan,redteam,images,dashboard]`, as in the CI `integration` job, and `BADTOKEN_TEST_INTEGRATIONS=1`. `badtoken doctor` imports both frameworks. **509 tests run, 508 pass, 0 fail, 1 skipped** (the Windows `SIGTERM` case). These tests drive the real frameworks against the built-in deterministic mock target. They are not real-model experiments, and no external model was contacted.
+
+An earlier pass of this audit was measured on `e508642` (`feature/adaptive-engine-3`, 455 tests). The branch was then rebased onto `main` and every number above was re-measured. The rebase needed two follow-ups: a loopback `Host` in a research-dashboard test added on `main`, and two unused imports plus one mypy error in code merged from `main`.
 
 Not run locally: Linux (covered by the CI matrix: Ubuntu 3.11–3.13), Playwright browser tests (`npm run test:browser`), and any real-model run.
 
 ## 11. Research integrity verification
 
 - Not modified: `reports/`, `campaigns/`, `examples/` (including benchmark specs and seeds), `runs/`, `benchmarks/`, `VALIDATION.md` and every historical document under `docs/`.
-- Unchanged: scoring, verification, severity (HSSS), budget accounting, decision logic and the Garak/PyRIT result mappings. The only edits in `adaptive/` and `benchmark.py` remove unused names. Iteration order is preserved: `dict.values()` and `dict.items()` iterate in the same order, and the sorted iteration in `benchmark.py` was deliberately kept.
+- Unchanged: scoring, verification, severity (HSSS), budget accounting, decision logic and the Garak/PyRIT result mappings. The only edits in `adaptive/` and `benchmark.py` remove unused names. Iteration order is preserved: `dict.values()` and `dict.items()` iterate in the same order.
 - The one change to statistical code (Wilson consolidation) was shown to be output-identical across 4.5 million inputs.
 - The dashboard bundle rebuilds byte-for-byte, so the shipped report UI matches its source.
 
