@@ -75,6 +75,13 @@ the newest run; if the tunnel drops, the browser reconnects and resumes from
 the last event it saw, so no progress history is lost. If port 8765 is taken on
 a shared node, pick another with `--port`.
 
+On a loopback bind the server answers only requests whose `Host` header is
+`127.0.0.1`, `localhost` or `[::1]`, so a web page that rebinds its own domain
+to your machine cannot read run evidence. The SSH tunnel above is unaffected;
+a reverse proxy in front of the dashboard must preserve a loopback `Host`.
+Scan requests from the dashboard always write into the served runs directory
+and are refused if they name another `output`.
+
 To just read a finished run, copy `hydra.html` down. It is one file and needs
 no server or network.
 
