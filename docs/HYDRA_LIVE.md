@@ -77,6 +77,8 @@ The common engine's Garak/PyRIT sources are actual installed static corpora and 
 
 ## Target adapters and authorization
 
+If Target shows **No chatbot tab detected**, select your authorized HTTP(S) chatbot tab in a normal browser window and click **Detect active chatbot tab**. Chrome may ask for optional `tabs` permission. This permits reading tab metadata (including URLs), not page contents; HYDRA queries only the active tab of the last-focused normal browser window. Declining this permission does not grant site access. Site-specific access, compatibility validation and explicit authorization remain separate. No scan or message submission occurs during discovery. You may revoke tab metadata permission through Chrome's extension controls.
+
 Saved profiles contain application name, exact origin, selector configuration and approval time. Policy confirmation is bound to the exact synthetic marker; changing it requires a new confirmation before common-engine assessment. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open shadow roots are traversed. Cross-origin frames and closed shadow roots are unsupported.
 
 A validated set of controls means structure was recognized, not that every future response or model is compatible. Generating indicators, explicit completion and response uniqueness are checked during execution. A reset must visibly clear assistant messages, but DOM inspection cannot prove that the server discarded all conversation memory.
