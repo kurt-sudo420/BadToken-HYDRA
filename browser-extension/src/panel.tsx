@@ -46,8 +46,10 @@ function App(){
   chrome.storage.onChanged.addListener(changed);
   const refresh=()=>{void refreshCandidate();};
   const updated=(_id:number,change:chrome.tabs.TabChangeInfo)=>{if(change.url!==undefined||change.status==='complete')refresh();};
-  refresh();chrome.tabs.onActivated.addListener(refresh);chrome.tabs.onUpdated.addListener(updated);chrome.tabs.onRemoved.addListener(refresh);chrome.windows.onFocusChanged.addListener(refresh);chrome.permissions.onRemoved.addListener(refresh);
-  return()=>{++discoveryGeneration.current;chrome.storage.onChanged.removeListener(changed);chrome.tabs.onActivated.removeListener(refresh);chrome.tabs.onUpdated.removeListener(updated);chrome.tabs.onRemoved.removeListener(refresh);chrome.windows.onFocusChanged.removeListener(refresh);chrome.permissions.onRemoved.removeListener(refresh);};
+  // Chrome events support removeListener at runtime; this older @types/chrome event declaration omits it.
+  const permissionRemoved=chrome.permissions.onRemoved as typeof chrome.permissions.onRemoved & {removeListener(callback:()=>void):void};
+  refresh();chrome.tabs.onActivated.addListener(refresh);chrome.tabs.onUpdated.addListener(updated);chrome.tabs.onRemoved.addListener(refresh);chrome.windows.onFocusChanged.addListener(refresh);permissionRemoved.addListener(refresh);
+  return()=>{++discoveryGeneration.current;chrome.storage.onChanged.removeListener(changed);chrome.tabs.onActivated.removeListener(refresh);chrome.tabs.onUpdated.removeListener(updated);chrome.tabs.onRemoved.removeListener(refresh);chrome.windows.onFocusChanged.removeListener(refresh);permissionRemoved.removeListener(refresh);};
  },[]);
  useEffect(()=>setPolicy(false),[marker]);
  useEffect(()=>{setAuthorized(false);setPolicy(false);setCompat('Not validated');},[candidate?.url?new URL(candidate.url).origin:'']);
