@@ -35,7 +35,7 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   await chat.bringToFront();await expect(panel.getByText('https://chat.hydra.test/',{exact:true})).toBeVisible();
   await panel.getByLabel('I own this website or have permission to assess it.').check();
   await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();if(native)await panel.getByLabel('Engine',{exact:true}).selectOption('combined');
+  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();if(native)await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');
   if(native){
    await panel.getByRole('combobox',{name:/^Profile/}).selectOption('standard');
   }else{
@@ -58,7 +58,7 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   // Fresh panel: saved site authorization + adapter permit a one-click run.
   if(!native){
    await panel.reload();await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();
-   await panel.getByRole('tab',{name:'Scanner',exact:true}).click();if(native)await panel.getByLabel('Engine',{exact:true}).selectOption('combined');await panel.getByRole('combobox',{name:/^Profile/}).selectOption('connectivity');
+   await panel.getByRole('tab',{name:'Scanner',exact:true}).click();if(native)await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');await panel.getByRole('combobox',{name:/^Profile/}).selectOption('connectivity');
    await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
    await expect.poll(async()=>{const s=await worker.evaluate(()=>chrome.storage.session.get('scan'));return s.scan?.id;}).not.toBe(final.id);
    await expect(panel.getByText('completed',{exact:true})).toBeVisible({timeout:20000});

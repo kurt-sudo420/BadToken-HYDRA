@@ -77,7 +77,7 @@ The common engine's Garak/PyRIT sources are actual installed static corpora and 
 
 ## Target adapters and authorization
 
-Saved profiles contain application name, exact origin, selector configuration and approval time. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open shadow roots are traversed. Cross-origin frames and closed shadow roots are unsupported.
+Saved profiles contain application name, exact origin, selector configuration and approval time. Policy confirmation is bound to the exact synthetic marker; changing it requires a new confirmation before common-engine assessment. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open shadow roots are traversed. Cross-origin frames and closed shadow roots are unsupported.
 
 A validated set of controls means structure was recognized, not that every future response or model is compatible. Generating indicators, explicit completion and response uniqueness are checked during execution. A reset must visibly clear assistant messages, but DOM inspection cannot prove that the server discarded all conversation memory.
 

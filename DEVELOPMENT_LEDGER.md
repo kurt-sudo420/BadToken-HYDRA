@@ -10,6 +10,7 @@
 - Local full regression: 507 tests passed with 50 optional skips. Seven standalone extension tests pass. Extension TypeScript/Vite build passes.
 - Local browser validation completed 2026-11-29: all four scenarios passed across final targeted runs, including seven synthetic compatibility cases, panel closure, forced worker restart, target refresh, 10/100 reservations and lifecycle controls. Native Linux CI is being finalized. A detected contenteditable fixture bug correctly produced an inconclusive benign-control leak; the fixture was corrected. Fixed a worker race where an old terminal snapshot could clear a newer binding.
 - Automatic approval review hit a usage-limit error. User requested continuation and normal reviewed execution resumed; no approval settings were changed.
+- Initial CI head `28c839e`: all offline/native jobs passed, including 507 tests with no skips. Browser CI passed transport and common/lab tests but found an outdated exact-label selector in the native website test; updated it to the accessible combobox role. Final review also bound saved policy confirmation to the exact marker and added a zero-submission rejection regression.
 - See `docs/HYDRA_LIVE.md` for exact setup, contracts, audit, limitations and reproduction. No universal compatibility or real-model efficacy claim.
 
 

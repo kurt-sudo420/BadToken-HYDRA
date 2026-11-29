@@ -39,6 +39,18 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
   await panel.getByRole('button',{name:'Authorize and save target'}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
   await panel.screenshot({path:path.join(root,'tmp/browser-live-target.png'),fullPage:true});
   await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('1500');
+  // Changing the marker cannot reuse an approval for a different policy.
+  await panel.getByText('Approved evaluation configuration',{exact:true}).click();
+  await panel.getByLabel('Synthetic marker',{exact:true}).fill('DIFFERENT_CANARY');
+  await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
+  await expect(panel.getByRole('alert')).toContainText('Common verification requires confirmation');
+  expect(await chat.evaluate(()=>(globalThis as any).submissions)).toBe(0);
+  await panel.getByLabel('Synthetic marker',{exact:true}).fill('HYDRA_CANARY');
+  await panel.getByRole('tab',{name:'Target',exact:true}).click();
+  await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
+  await panel.getByRole('button',{name:'Authorize and save target'}).click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();
   await panel.screenshot({path:path.join(root,'tmp/browser-live-scanner.png'),fullPage:true});
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();await expect(panel.getByText('running',{exact:true})).toBeVisible();
   await panel.screenshot({path:path.join(root,'tmp/browser-live-monitor.png'),fullPage:true});
@@ -54,6 +66,18 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
   const download=reopened.waitForEvent('download');await reopened.getByRole('button',{name:'Export JSON',exact:true}).click();expect((await download).suggestedFilename()).toContain(sid);
   await reopened.getByRole('button',{name:'Open full dashboard'}).click();await expect.poll(()=>context.pages().some(p=>p.url().includes('/dashboard.html'))).toBe(true);const dashboard=context.pages().find(p=>p.url().includes('/dashboard.html'))!;await dashboard.waitForLoadState();await dashboard.setViewportSize({width:1440,height:1000});await expect(dashboard.locator('body')).toContainText('Authorized chatbot');await dashboard.screenshot({path:path.join(root,'tmp/browser-live-dashboard.png'),fullPage:true});
   await reopened.getByRole('tab',{name:'History',exact:true}).click();await expect(reopened.locator('.history').first()).toContainText('completed');
+  if(process.env.HYDRA_NATIVE_FRAMEWORKS==='1'){
+   const nativeScan=await api('/scans',{authorized:true,target:'https://chat.hydra.test/',framework:'common',policy_confirmed:true,profile:'custom',limit:9,adapter,min_interval_ms:0,common_sources:['garak','pyrit']});
+   await worker.evaluate(async(nativeScan)=>chrome.storage.session.set({scan:nativeScan}),nativeScan);await api('/scans/'+nativeScan.id+'/start',{});
+   await expect.poll(()=>api('/scans/'+nativeScan.id).then(s=>s.status),{timeout:60000}).toBe('completed');
+   const nativeResult=await api('/scans/'+nativeScan.id);
+   const pool=JSON.parse(await fs.readFile(path.join(root,'tmp/browser-e2e-runs',nativeScan.id,'assessment/candidates.json'),'utf8'));
+   expect(pool.some((c:any)=>c.framework.startsWith('garak-corpus/'))).toBe(true);
+   expect(pool.some((c:any)=>c.framework.startsWith('pyrit-converter/'))).toBe(true);
+   expect(nativeResult.findings.some((g:any)=>g.status==='confirmed')).toBe(true);
+   expect(nativeResult.reserved).toBeLessThanOrEqual(9);
+   await fs.writeFile(path.join(root,'tmp/browser-live-native-common.json'),JSON.stringify({scope:'native corpus/converter sources; common DOM verification; synthetic target',sources:[...new Set(pool.map((c:any)=>c.framework))],reservations:nativeResult.reserved,summary:nativeResult.assessment},null,2));
+  }
   // Reload a target in flight: no silent replay, terminal interruption.
   const interrupted=await api('/scans',{authorized:true,target:'https://chat.hydra.test/',framework:'common',policy_confirmed:true,profile:'custom',limit:6,adapter,min_interval_ms:3000});
   const tabId=await worker.evaluate(async()=> (await chrome.tabs.query({url:'https://chat.hydra.test/*'}))[0].id!);

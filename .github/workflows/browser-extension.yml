@@ -40,5 +40,5 @@ jobs:
             browser-extension/dist
             browser-extension/test-results
             tmp/browser-*.png
-            tmp/browser-live-compatibility.json
+            tmp/browser-live-*.json
             tmp/browser-e2e-runs
