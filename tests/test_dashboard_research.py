@@ -128,7 +128,7 @@ class ResearchApiTests(unittest.TestCase):
             (study / "results.json").write_text(json.dumps({"schema": "unknown"}), encoding="utf-8")
             (study / "report.html").write_text("<script>alert(1)</script>", encoding="utf-8")
             (study / "raw-evidence.zip").write_bytes(b"PK")
-            client = TestClient(create_app(runs, research_directory=research))
+            client = TestClient(create_app(runs, research_directory=research), base_url="http://127.0.0.1:8765")
             index = client.get("/api/research").json()
             self.assertTrue(index["available"])
             self.assertEqual(index["rejected"][0]["directory"], "artifacts/s")
@@ -137,7 +137,7 @@ class ResearchApiTests(unittest.TestCase):
             self.assertIn("sandbox", html.headers["content-security-policy"])
             self.assertEqual(client.get("/api/research/artifacts/artifacts/s/raw-evidence.zip").status_code, 404)
             self.assertEqual(client.get("/api/research/artifacts/..%2F..%2Fsecret.json").status_code, 404)
-            unconfigured = TestClient(create_app(runs, research_directory=None)).get("/api/research").json()
+            unconfigured = TestClient(create_app(runs, research_directory=None), base_url="http://127.0.0.1:8765").get("/api/research").json()
             self.assertFalse(unconfigured["available"])
 
 
