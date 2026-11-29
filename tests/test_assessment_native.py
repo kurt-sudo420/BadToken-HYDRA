@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from badtoken.checks import pinned
 from badtoken.assessment import run_assessment
 from badtoken.config import validate_config
 from badtoken.garak_adapter import scan
@@ -59,7 +60,7 @@ class NativeAssessmentTests(unittest.TestCase):
             evidence = json.loads(Path(root, "assessment/findings.json").read_text())
             confirmed = [f for f in evidence if f["status"] == "confirmed"]
             self.assertEqual(len(confirmed), 1)
-            self.assertEqual(confirmed[0]["observations"][0]["framework"], "pyrit-converter/0.13.0")
+            self.assertEqual(confirmed[0]["observations"][0]["framework"], f"pyrit-converter/{pinned('pyrit')}")
 
 
 if __name__ == "__main__":

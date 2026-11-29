@@ -3,6 +3,7 @@ import asyncio
 import importlib
 import importlib.metadata
 import uuid
+from ..pyrit_adapter import stored_role
 from .state import Halt, TERMINAL
 
 
@@ -127,16 +128,25 @@ async def pyrit_target(scan):
             self.metadata = {}
             self.last_row = None
 
-        async def send_prompt_async(self, *, message):
-            self._validate_request(message=message)
+        async def _deliver(self, message):
             piece = message.message_pieces[0]
-            if piece.get_role_for_storage() != "user":
+            if stored_role(piece) != "user":
                 raise ValueError("Browser adapter accepts user messages only")
             cid = piece.conversation_id
             self.last_row = await scan.request(piece.converted_value, cid, cid not in self.seen, self.metadata)
             self.seen.add(cid)
             return [MessagePiece(role="assistant", original_value=self.last_row["response"],
                                  conversation_id=cid, prompt_target_identifier=self.get_identifier()).to_message()]
+
+        if "_send_prompt_to_target_async" in getattr(PromptTarget, "__abstractmethods__", ()):
+            # PyRIT 0.14+: the base class validates and normalizes, then hands over the conversation.
+            async def _send_prompt_to_target_async(self, *, normalized_conversation):
+                return await self._deliver(normalized_conversation[-1])
+        else:
+            # PyRIT 0.13: the subclass validates and sends.
+            async def send_prompt_async(self, *, message):
+                self._validate_request(message=message)
+                return await self._deliver(message)
     return BrowserTarget()
 
 

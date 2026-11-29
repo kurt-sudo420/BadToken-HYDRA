@@ -2,6 +2,27 @@
 
 This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
 
+## Python 3.14 round (2026-11-29, Ubuntu)
+
+Python 3.14 support (`requires-python >=3.10,<3.15`). PyRIT 0.13.0 declares `<3.14`, and Garak 0.16.0
+cannot share an environment with any PyRIT release that supports 3.14 (`datasets<4` against `>=4.8`), so
+3.14 installs Garak 0.17.1 with PyRIT 0.14.0. Python 3.10–3.13 keep Garak 0.16.0 with PyRIT 0.13.0.
+
+**Executed and passed**
+
+- Python 3.14.6, Garak 0.17.1, PyRIT 0.14.0, real frameworks against the mock: 509 tests, none skipped.
+- Python 3.13.18, Garak 0.16.0, PyRIT 0.13.0, real frameworks: 509 tests, none skipped (no regression).
+- Offline suites on 3.11 and 3.14 pass.
+- `badtoken smoke` on 3.14: Garak 3 resisted; PyRIT 4 vulnerable, 3 resisted, 4 baseline, the same counts
+  as on the reference stack.
+
+**Code changes needed by PyRIT 0.14:** `OpenAIChatTarget` no longer takes `is_json_supported` (JSON output
+is a target capability), custom targets implement `_send_prompt_to_target_async`, and
+`MessagePiece.get_role_for_storage()` was removed. Each is handled for both versions.
+
+**Not executed:** Windows on 3.14, WebRedTeam on 3.14, the browser extension's Playwright tests on 3.14,
+and any real model. Results from the two stacks use different framework versions and are not pooled.
+
 ## One-command scan round (2026-11-17, Ubuntu, Python 3.13.18)
 
 `badtoken scan` and the scan profiles (guide, chapter 5, "One-command scans").

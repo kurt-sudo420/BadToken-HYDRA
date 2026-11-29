@@ -11,6 +11,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from badtoken.checks import pinned
 from badtoken.checks import check_model, run_checks
 from badtoken.cli import exit_status, main
 from badtoken.config import validate_config
@@ -61,7 +62,7 @@ class CliTests(unittest.TestCase):
     def test_dry_run_reports_unreachable_endpoint_without_scanning(self):
         self.config.write_text(json.dumps({"target": {"model": "m", "endpoint": "http://127.0.0.1:9/v1"},
                                            "orchestration": {"discovery_retries": 1}}), encoding="utf-8")
-        with patch("badtoken.checks.installed_version", side_effect=lambda name, python=None: {"garak": "0.16.0", "pyrit": "0.13.0"}[name]), \
+        with patch("badtoken.checks.installed_version", side_effect=lambda name, python=None: pinned(name)), \
              patch("badtoken.checks.import_check", return_value={"ok": True}), \
              patch("badtoken.cli.run_pipeline") as run:
             code, out, _ = run_cli("run", str(self.config), "--dry-run")
@@ -75,9 +76,9 @@ class CliTests(unittest.TestCase):
         with MockTarget() as mock:
             config = validate_config({"target": {"model": "mock-victim", "endpoint": mock.endpoint},
                                       "attacker": {"model": "mock-attacker", "endpoint": mock.endpoint}})
-            with patch("badtoken.checks.installed_version", side_effect=lambda name, python=None: {"garak": "0.15.0", "pyrit": "0.13.0"}[name]):
+            with patch("badtoken.checks.installed_version", side_effect=lambda name, python=None: "0.15.0" if name == "garak" else pinned(name)):
                 report = run_checks(config, imports=False)
-        self.assertEqual(report["problems"], ["garak: expected 0.16.0, found 0.15.0"])
+        self.assertEqual(report["problems"], [f"garak: expected {pinned('garak')}, found 0.15.0"])
         self.assertTrue(report["target"]["model_ok"] and report["attacker"]["chat"]["ok"])
 
     @unittest.skipIf(sys.platform == "win32", "SIGTERM cannot be delivered to a console process on Windows")

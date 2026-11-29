@@ -12,7 +12,12 @@ import time
 from urllib.request import Request, urlopen
 from .config import api_key, enabled_frameworks
 
+# Reference stack, Python 3.10-3.13: the versions existing experiments were run with.
 PINNED = {"garak": "0.16.0", "pyrit": "0.13.0", "webredteam": "0.6.2"}
+# Python 3.14: PyRIT 0.13.0 does not install there, and Garak 0.16.0 conflicts with every
+# PyRIT release that does, so 3.14 uses the one compatible pair. Results from the two
+# stacks are recorded with their versions and should not be pooled without saying so.
+PINNED_PY314 = {"garak": "0.17.1", "pyrit": "0.14.0", "webredteam": "0.6.2"}
 IMPORTS = {"garak": "import garak.cli, garak.generators.openai",
            "pyrit": "import pyrit.executor.attack, pyrit.prompt_target, pyrit.score, pyrit.setup",
            "webredteam": "import webredteam.cli, webredteam.lab.demo, playwright.sync_api"}
@@ -23,6 +28,28 @@ def framework_python(name, config):
     if name in {"garak", "webredteam"}:
         return config[name].get("python") or sys.executable
     return sys.executable
+
+
+def python_version(python=sys.executable):
+    """(major, minor) of the interpreter that will run a framework."""
+    if python == sys.executable:
+        return sys.version_info[:2]
+    try:
+        result = subprocess.run([python, "-c", "import sys; print(*sys.version_info[:2])"],
+                                capture_output=True, text=True, timeout=60)
+        major, minor = result.stdout.split()
+        return int(major), int(minor)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return sys.version_info[:2]  # unreadable: fall back to this interpreter's stack
+
+
+def pinned_versions(python=sys.executable):
+    """The pinned framework versions for the interpreter that will run them."""
+    return PINNED_PY314 if python_version(python) >= (3, 14) else PINNED
+
+
+def pinned(name, python=sys.executable):
+    return pinned_versions(python)[name]
 
 
 def installed_version(name, python=sys.executable):
@@ -40,12 +67,13 @@ def installed_version(name, python=sys.executable):
 
 def version_problem(name, config):
     """Return a message when a framework is missing or not the pinned version."""
-    found = installed_version(name, framework_python(name, config))
-    if found != PINNED[name]:
+    python = framework_python(name, config)
+    found, expected = installed_version(name, python), pinned(name, python)
+    if found != expected:
         if name == "webredteam":
-            return (f"Install webredteam=={PINNED[name]} from its repository "
+            return (f"Install webredteam=={expected} from its repository "
                     f"(pip install -e <WebRedTeam>/webredteam-v0.6; found {found})")
-        return f"Install {name}=={PINNED[name]} (found {found}) using the project extras"
+        return f"Install {name}=={expected} (found {found}) using the project extras"
     return None
 
 
@@ -98,8 +126,8 @@ def run_checks(config, network=True, imports=True):
     report = {"frameworks": {}, "target": {}, "attacker": None}
     for name in enabled_frameworks(config):
         python = framework_python(name, config)
-        entry = {"python": python, "pinned": PINNED[name], "installed": installed_version(name, python)}
-        entry["version_ok"] = entry["installed"] == PINNED[name]
+        entry = {"python": python, "pinned": pinned(name, python), "installed": installed_version(name, python)}
+        entry["version_ok"] = entry["installed"] == entry["pinned"]
         if imports and entry["installed"]:
             entry["import"] = import_check(name, python)
         report["frameworks"][name] = entry

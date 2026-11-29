@@ -5,7 +5,10 @@ then produces a single offline HTML assessment report. It supports local
 servers (Ollama, LM Studio, vLLM, llama.cpp, and compatible endpoints) and
 compatible remote endpoints.
 
-## 1. Install (Python 3.11 recommended)
+## 1. Install (Python 3.10–3.14)
+
+Python 3.14 works and installs Garak 0.17.1 with PyRIT 0.14.0; Python 3.10–3.13 install the reference
+pair, Garak 0.16.0 with PyRIT 0.13.0. For results comparable with earlier experiments, use 3.10–3.13.
 
 **Windows PowerShell**
 

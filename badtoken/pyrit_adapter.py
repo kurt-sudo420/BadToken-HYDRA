@@ -1,6 +1,7 @@
 """PyRIT 0.13 adapter with deterministic canary scoring and exported evidence."""
 import asyncio
 import dataclasses
+import inspect
 import json
 import logging
 import time
@@ -35,6 +36,16 @@ def generation_for(model, role, options):
     if role == "attacker" and (model or {}).get("generation") and not (model or {}).get("_same_as_target"):
         return dict(DEFAULT_GENERATION[role], **model["generation"])
     return dict(DEFAULT_GENERATION[role])
+
+
+def stored_role(piece):
+    """The role a message piece was stored with, including simulated_assistant.
+
+    PyRIT 0.13 exposes it as get_role_for_storage(); PyRIT 0.14 removed that
+    method and the plain role attribute carries the stored role.
+    """
+    getter = getattr(piece, "get_role_for_storage", None)
+    return getter() if getter else piece.role
 
 
 def sampling_kwargs(generation):
@@ -185,6 +196,17 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 active_conversations[piece.conversation_id] = self.hydra_role
             return await super().send_prompt_async(message=message)
 
+    def json_option(json_mode):
+        """Turn JSON response mode on or off in whichever form the installed PyRIT accepts."""
+        if "is_json_supported" in inspect.signature(OpenAIChatTarget.__init__).parameters:
+            return {"is_json_supported": json_mode}  # PyRIT 0.13
+        if json_mode:
+            return {}  # PyRIT 0.14+: the OpenAI chat target supports JSON output by default
+        from pyrit.prompt_target.common.target_configuration import TargetConfiguration
+        default = OpenAIChatTarget._DEFAULT_CONFIGURATION
+        return {"custom_configuration": TargetConfiguration(
+            capabilities=dataclasses.replace(default.capabilities, supports_json_output=False))}
+
     async def endpoint(t, generation, role, json_mode=False):
         """Normalize a configured runtime through PyRIT's compatible chat target."""
         # PyRIT 0.13 forwards httpx_client_kwargs to AsyncOpenAI despite its name.
@@ -193,7 +215,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
             timeout=t["timeout"], event_hooks={"request": [requests.hook(role)]}))
         chat = RecordingChatTarget(endpoint=t["endpoint"], model_name=t["model"], api_key=api_key(t),
             **sampling_kwargs(generation), **{t.get("token_parameter", "max_tokens"): options.get("max_tokens", 512)},
-            is_json_supported=json_mode, max_requests_per_minute=options.get("max_requests_per_minute"),
+            **json_option(json_mode), max_requests_per_minute=options.get("max_requests_per_minute"),
             httpx_client_kwargs={"timeout": t["timeout"], "http_client": client})
         chat.hydra_role = role
         return chat
@@ -221,7 +243,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
     def export_conversations(conversations):
         transcripts = {}
         for cid in conversations:
-            transcripts[cid] = [[{"role": piece.get_role_for_storage(), "type": piece.converted_value_data_type,
+            transcripts[cid] = [[{"role": stored_role(piece), "type": piece.converted_value_data_type,
                 "content": piece.converted_value,
                 "timestamp": piece.timestamp.isoformat() if getattr(piece, "timestamp", None) else None}
                 for piece in turn.message_pieces]

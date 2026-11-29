@@ -87,7 +87,14 @@ Use only endpoints you own or are explicitly authorized to evaluate.
 
 ## Install
 
-Use Python 3.10–3.13; Python 3.11 is the recommended project environment. Run these commands from this directory.
+Use Python 3.10–3.14. Run these commands from this directory.
+
+Python 3.14 installs a newer framework pair (Garak 0.17.1 and PyRIT 0.14.0), because PyRIT 0.13.0 does not
+support 3.14 and Garak 0.16.0 cannot share an environment with any PyRIT release that does. Python 3.10–3.13
+keep the reference pair (Garak 0.16.0 and PyRIT 0.13.0) that the existing experiments and research numbers
+were produced with. Both pairs pass the same test suite, but the framework versions differ, so use Python
+3.10–3.13 when you need results comparable with earlier runs. Every manifest records the versions it used,
+and `badtoken resume` refuses to continue a run under different versions.
 
 ```sh
 python -m venv .venv

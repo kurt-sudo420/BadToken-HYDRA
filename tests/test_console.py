@@ -12,6 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from badtoken.checks import pinned
 from badtoken.cli import main
 from badtoken.console import duration, hints_for, last_line, run_summary_text
 from badtoken.process import run_logged
@@ -141,7 +142,7 @@ class SummaryTests(unittest.TestCase):
             config = Path(directory) / "c.json"
             config.write_text(json.dumps({"target": {"model": "m", "endpoint": "http://127.0.0.1:9/v1"},
                                           "orchestration": {"discovery_retries": 1}}), encoding="utf-8")
-            with patch("badtoken.checks.installed_version", side_effect=lambda name, python=None: {"garak": "0.16.0", "pyrit": "0.13.0"}[name]), \
+            with patch("badtoken.checks.installed_version", side_effect=lambda name, python=None: pinned(name)), \
                  patch("badtoken.checks.import_check", return_value={"ok": True}):
                 code, out, err = run_cli("check", str(config))
         self.assertEqual(code, 1)
