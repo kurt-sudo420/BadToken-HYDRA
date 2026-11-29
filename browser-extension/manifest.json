@@ -1,15 +1,33 @@
 {
   "manifest_version": 3,
-  "name": "BadToken HYDRA Research Workbench",
-  "version": "0.3.0",
+  "name": "HYDRA Live",
+  "version": "0.4.0",
   "minimum_chrome_version": "116",
-  "description": "Authorized Garak and PyRIT assessments of chatbot websites with saved site adapters.",
-  "permissions": ["sidePanel", "storage", "tabs", "scripting"],
-  "optional_host_permissions": ["https://*/*", "http://*/*"],
-  "host_permissions": ["http://127.0.0.1:8766/*", "http://localhost:3000/*", "http://127.0.0.1:3000/*"],
-  "background": {"service_worker":"worker.js","type":"module"},
-  "side_panel": {"default_path":"panel.html"},
-  "action": {"default_title":"Open HYDRA"},
-  "content_scripts": [{"matches":["http://localhost:3000/*","http://127.0.0.1:3000/*"],"js":["adapter.js"],"run_at":"document_idle"}],
-  "content_security_policy": {"extension_pages":"script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:8766 ws://127.0.0.1:8766"}
+  "description": "Browser-native assessments of explicitly authorized chatbot applications with shared HYDRA verification.",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8766/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "action": {
+    "default_title": "Open HYDRA"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:8766 ws://127.0.0.1:8766"
+  }
 }

@@ -3,7 +3,7 @@ import asyncio
 import importlib
 import importlib.metadata
 import uuid
-from .state import Halt
+from .state import Halt, TERMINAL
 
 
 def versions():
@@ -247,13 +247,13 @@ async def execute(scan):
                 scan.emit("verified", record=source)
             except Halt:
                 break
-        if scan.status not in {"stopped", "failed"}:
+        if scan.status not in TERMINAL:
             scan.status = "completed"
     except Halt:
-        if scan.status != "stopped":
+        if scan.status not in TERMINAL:
             scan.status = "completed"
     except Exception as exc:
-        if scan.status != "stopped":
+        if scan.status not in TERMINAL:
             scan.status = "failed"
         scan.notes.append({"infrastructure_failure": f"{type(exc).__name__}: {exc}"})
     finally:

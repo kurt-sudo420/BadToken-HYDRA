@@ -1,3 +1,5 @@
+> 2026-11-29: The HYDRA Live feature branch connects the common engine to browser transport. See [implementation and tested limits](../../docs/HYDRA_LIVE.md); earlier entries below describe the pre-integration audit.
+
 # Scanner completion matrix
 
 Follow-up status: [common engine](COMMON_ENGINE_RESULTS.md) now has verified HTTP budgets and optional native static-corpus/converter sources within its declared text-only scope. It has a CLI/library entry, not a new GUI/browser path or job-resume API. The original broader platform matrix below is not upgraded to universal completion.

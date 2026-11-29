@@ -1,7 +1,9 @@
-# BadToken HYDRA browser extension
+# HYDRA Live
 
-See [installation, architecture and validation](../docs/browser-extension.md).
+Persistent browser-native assessments for explicitly authorized chatbot applications.
 
-Build with `npm ci` and `npm run build`, then load `dist/` in Chrome or Edge.
+Read the [setup, architecture, compatibility and limitations](../docs/HYDRA_LIVE.md). Build with `npm ci` and `npm run build`, then load `dist/` as an unpacked extension in Chrome or Edge.
 
-The original standalone Boundary Check is preserved in `legacy/`; load that folder to use the previous extension. Root JavaScript files remain for its regression tests.
+The main dashboard is packaged from the existing committed frontend bundle. No separate dashboard implementation or external scripts are downloaded.
+
+The original Boundary Check remains in `legacy/`; root JavaScript files remain for its regression tests.

@@ -1,3 +1,5 @@
+> HYDRA Live 0.4 supersedes the interface and permission details below. See [current setup, architecture and validation](HYDRA_LIVE.md). The following describes the preserved earlier implementation.
+
 # HYDRA browser research workbench
 
 This extension adds a React side panel, a loopback FastAPI broker, a streaming DOM adapter, native Garak corpus/detector execution, PyRIT single-turn and deterministic multi-turn execution, bounded adaptive follow-ups, and evidence exports. The original standalone boundary checker remains in browser-extension/legacy. Load **dist**, not the source folder, for the new extension.

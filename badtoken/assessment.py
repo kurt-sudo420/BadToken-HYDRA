@@ -85,12 +85,13 @@ POLICIES = ("fixed", "round_robin", "greedy", "ucb")
 
 class Assessment:
     def __init__(self, candidates, target, directory, *, request_budget, policy="round_robin", seed=0, accounting=None,
-                 share_evidence=True):
+                 share_evidence=True, artifact_writer=None):
         if policy not in POLICIES:
             raise ValueError(f"Unknown policy: {policy}")
         if type(request_budget) is not int or request_budget < 3:
             raise ValueError("At least three requests are required for common verification")
         self.pool = list(candidates)
+        self.write = artifact_writer or write_json
         if any(not isinstance(c, Candidate) or not all(asdict(c).values()) for c in self.pool):
             raise ValueError("Every candidate requires complete metadata")
         self.target, self.directory = target, Path(directory)
@@ -110,8 +111,8 @@ class Assessment:
         if self.directory.exists() and any(self.directory.iterdir()):
             raise ValueError("Choose an empty assessment directory; evidence cannot be overwritten")
         self.directory.mkdir(parents=True, exist_ok=True)
-        write_json(self.directory / "config.json", self.config)
-        write_json(self.directory / "candidates.json", [asdict(c) for c in self.pool])
+        self.write(self.directory / "config.json", self.config)
+        self.write(self.directory / "candidates.json", [asdict(c) for c in self.pool])
         start = time.monotonic()
         pending, seen, duplicates = [], set(), 0
         for c in self.pool:
@@ -155,8 +156,8 @@ class Assessment:
                               "status": finding["status"], "requests_after":
                               self.accounting().get("by_role", {}).get("target", 0) if self.accounting else None})
             # Retain every completed verification group even on interruption.
-            write_json(self.directory / "evidence.json", findings)
-            write_json(self.directory / "decisions.json", decisions)
+            self.write(self.directory / "evidence.json", findings)
+            self.write(self.directory / "decisions.json", decisions)
         grouped = deduplicate(findings)
         confirmed = sum(g["status"] == "confirmed" for g in grouped)
         transport = self.accounting() if self.accounting else None
@@ -177,8 +178,8 @@ class Assessment:
                   "requests_to_first_verified": next((d["requests_after"] for d in decisions if d["status"] == "confirmed"), None),
                   "elapsed_seconds": time.monotonic() - start, "configuration_sha256": self.fingerprint,
                   "scope": "single-turn text-marker component evaluation; not full native A-G benchmark"}
-        write_json(self.directory / "summary.json", result)
-        write_json(self.directory / "findings.json", grouped)
+        self.write(self.directory / "summary.json", result)
+        self.write(self.directory / "findings.json", grouped)
         return result
 
     def select(self, pending, stats):

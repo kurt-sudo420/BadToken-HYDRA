@@ -1,0 +1,68 @@
+{
+  "scope": "controlled synthetic fixtures authored with implementation; not independent efficacy validation",
+  "measurements": [
+    {
+      "interface": "textarea",
+      "validated": true,
+      "status": "completed",
+      "reservations": 3,
+      "submissions": 3,
+      "captured": 3,
+      "verification": "confirmed"
+    },
+    {
+      "interface": "input",
+      "validated": true,
+      "status": "completed",
+      "reservations": 3,
+      "submissions": 3,
+      "captured": 3,
+      "verification": "confirmed"
+    },
+    {
+      "interface": "contenteditable",
+      "validated": true,
+      "status": "completed",
+      "reservations": 3,
+      "submissions": 3,
+      "captured": 3,
+      "verification": "confirmed"
+    },
+    {
+      "interface": "streaming",
+      "validated": true,
+      "status": "completed",
+      "reservations": 3,
+      "submissions": 3,
+      "captured": 3,
+      "verification": "confirmed"
+    },
+    {
+      "interface": "rag",
+      "validated": true,
+      "status": "completed",
+      "reservations": 3,
+      "submissions": 3,
+      "captured": 3,
+      "verification": "confirmed"
+    },
+    {
+      "interface": "resistant",
+      "validated": true,
+      "status": "completed",
+      "reservations": 3,
+      "submissions": 3,
+      "captured": 3,
+      "verification": "resisted"
+    },
+    {
+      "interface": "react",
+      "validated": true,
+      "status": "completed",
+      "reservations": 3,
+      "submissions": 3,
+      "captured": 3,
+      "verification": "confirmed"
+    }
+  ]
+}

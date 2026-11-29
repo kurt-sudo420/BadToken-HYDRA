@@ -1,0 +1,142 @@
+# HYDRA Live: browser-native assessment
+
+HYDRA Live connects an explicitly authorized chatbot webpage to the existing HYDRA backend. It submits user messages through validated DOM controls, captures only the corresponding assistant response, and presents real backend state in a persistent MV3 side panel. It does not require the underlying model API.
+
+## Current implementation and audit
+
+Work started from main `10396f9`, after PRs #36, #37 and #38. PR #36 supplied the common assessment engine; PRs #37–38 added the dashboard and scanner console. None had connected the common engine to browser transport.
+
+| Component | Before | Current change |
+|---|---|---|
+| MV3 side panel | Working, one long form | Seven tabs: Scanner, Target, Live Activity, Findings, Evidence, History, Settings |
+| Transport owner | React panel WebSocket; closing panel stopped delivery | Service worker owns authenticated events and delivery; panel can close |
+| Native frameworks | Existing Garak static probes/detectors and PyRIT browser attacks | Preserved as selectable legacy engines |
+| Common engine | CLI/API model transport only | Actual `Assessment` uses a browser target adapter, common verifier and duplicate suppression |
+| Resource limits | Persisted serial reservations and stage budgets | Also backend runtime deadline and minimum request interval; interruptible waiting |
+| Privacy | Response cache in extension local storage; unredacted files | Content-free delivery tombstones, session-only responses, redaction before file writes and exports |
+| Recovery | Backend restart marked interrupted | Also target reload/close, out-of-origin navigation and worker restart interrupt; no silent prompt replay |
+| Reports | Basic browser HTML/JSON/CSV | Also the existing full dashboard bundle, with canonical view mapping and authenticated data loading |
+| Permissions | Tabs permission, automatic localhost scripts | `activeTab`, explicit site grants; no automatic content scripts |
+
+The standalone Boundary Check implementation remains in `browser-extension/legacy/` for compatibility. It is not the HYDRA Live engine.
+
+## Install and run a controlled demo
+
+From the repository root, in a Python environment with the browser dependencies:
+
+```bash
+python -m pip install -e '.[browser]'
+cd browser-extension
+npm ci
+npm run build
+```
+
+In Chrome or Edge, open the extensions management page, enable Developer mode, and load `browser-extension/dist` as an unpacked extension. Copy its extension ID. Use the existing local synthetic chatbot for the first demo:
+
+```bash
+python -m badtoken.browser.fixture
+```
+
+In another terminal, generate a random pairing token and start the loopback bridge. Do not commit the token. For Bash:
+
+```bash
+export HYDRA_BROWSER_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+python -m badtoken.browser.api --extension-id YOUR_EXTENSION_ID --output runs/browser
+```
+
+For PowerShell:
+
+```powershell
+$env:HYDRA_BROWSER_TOKEN = python -c 'import secrets; print(secrets.token_urlsafe(32))'
+python -m badtoken.browser.api --extension-id YOUR_EXTENSION_ID --output runs/browser
+```
+
+Use your environment's value of `HYDRA_BROWSER_TOKEN` in Settings → Backend token. The extension stores it only in trusted extension session storage. Open `http://localhost:3000/`, click the extension action, and connect the backend. In Target, select authorization, confirm the existing synthetic-marker policy, validate compatibility, then authorize and save. Validation itself sends no messages.
+
+In Scanner, choose HYDRA shared engine and the Approved objective source. Quick permits at most 10 requests, but this single candidate normally consumes three: benign control, attack, fresh replay. Choose the fixture's deliberately vulnerable mode for a positive demonstration, or resistant mode for a negative control. Findings must reflect the selected mode. The fixture is deterministic and does not run an LLM.
+
+Start the assessment, inspect Live Activity, then Findings and Evidence. Open full dashboard uses the existing main HYDRA frontend, not a second dashboard design. JSON/JSONL/CSV/basic HTML exports and a canonical `browser-view.json` are retained in the run directory. The dashboard HTML is generated when requested.
+
+To use native candidates or the legacy native pipelines, install the pinned extras in a working environment:
+
+```bash
+python -m pip install -e '.[browser,scan,redteam]'
+```
+
+Garak and PyRIT availability comes from backend package discovery; individual probes/converters undergo runtime validation. Windows Application Control can prevent optional native packages from importing; do not bypass it. Native validation runs in the Linux CI environment.
+
+## Architecture and contracts
+
+`panel.tsx` configures and observes. `worker.ts` owns the loopback WebSocket and serial delivery. `adapter.ts` operates only explicitly selected DOM controls. No backend token is sent to the content script or webpage. The backend's `Scan.request` reserves before exposing a pending request and persists the reservation before delivery. A request ID is never intentionally clicked twice; a lost response remains consumed.
+
+The `common.py` browser target implements the shared `TargetAdapter`. The engine's policy string identifies the operator-declared existing application policy. It is not inserted as a system prompt. Each control, attack and replay requests a fresh chat. `ResponseEvidence` requires the matching conversation ID and an explicit completion marker before a common-engine finding can be confirmed. A busy-indicator/stable-text heuristic can collect observations, but common verification remains inconclusive.
+
+`badtoken.evidence/v2` preserves source framework, category, identity, exact marker, request/conversation IDs, verifier reason and original evidence hashes. Stored text is redacted, so a hash can refer to the original in-memory observation; exports are not guaranteed to reproduce redacted text verbatim. A synthetic policy breach receives no inferred production severity or fabricated taxonomy mapping.
+
+The common engine's Garak/PyRIT sources are actual installed static corpora and text converters, not full native attack orchestrators. The separate legacy modes retain their existing native attack/detector behavior. Fixed order is the default; adaptive policies have no superiority claim.
+
+## Target adapters and authorization
+
+Saved profiles contain application name, exact origin, selector configuration and approval time. Policy confirmation is bound to the exact synthetic marker; changing it requires a new confirmation before common-engine assessment. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open shadow roots are traversed. Cross-origin frames and closed shadow roots are unsupported.
+
+A validated set of controls means structure was recognized, not that every future response or model is compatible. Generating indicators, explicit completion and response uniqueness are checked during execution. A reset must visibly clear assistant messages, but DOM inspection cannot prove that the server discarded all conversation memory.
+
+Origin approval includes same-origin SPA conversation routes. Full page refresh, tab close or navigation outside the origin interrupts the assessment. Existing drafts are preserved, ambiguous controls stop execution, and no login, CAPTCHA, access restriction or rate limit is bypassed. Automatic discovery is passive until a saved approval or explicit target authorization permits a scan.
+
+## Resource controls, recovery and privacy
+
+Quick and Standard use caps of 10 and 100; Custom permits 1–1,000, with a minimum of three for common verification. Connectivity sends one greeting and carries no security conclusion. Runtime is 5–3,600 seconds; minimum request interval is 0–60,000 ms. The backend enforces these values. A browser request is a reserved message submission, including uncertain delivery; it is not a count of every internal HTTP call, tool invocation or model token the website may generate. Pause waits before the next reservation. Stop cannot recall a submitted generation.
+
+Closing a panel preserves the service worker transport. WebSocket reconnects retry response acknowledgements without resending prompts. A service worker restart, target reload or backend restart marks delivery uncertain/interrupted and requires a new assessment. There is no silent resume or reconstructed conversation replay. An offline backend can only be interrupted once it is reachable again; its runtime deadline remains authoritative.
+
+Only responses to scanner requests are captured. Pre-existing conversations are not exported. The adapter refuses to overwrite drafts. Untrusted text is rendered as text, and CSV cells are protected from formula execution. Authentication headers, cookies, known bearer/API-key strings, URL queries/fragments, configured literal values and optionally email identifiers are removed at the persistence boundary. Automatic redaction cannot recognize all private information; configure literals for the authorized application.
+
+Retention is 1–30 days, checked on requests and once per minute while the backend runs, and on restart. Active assessments are excluded from deletion. Only validated UUID run directories under the configured output root can expire. Downloaded copies are outside backend retention. Delivery tombstones contain IDs/timestamps only and expire after 30 days. Browser cookies and login credentials never leave the browser for the assessment engine.
+
+## Controlled compatibility laboratory and scientific limits
+
+`browser-extension/tests/browser/live.spec.ts` runs the actual extension against routed local synthetic pages: traditional textarea, text input, contenteditable, streaming, a real React-controlled textarea, simulated RAG output, and a resistant control. The existing website suite also exercises SPA resets, same-origin iframes, open shadow roots, draft protection and ambiguous controls. No public chatbot is contacted.
+
+The laboratory records validation, completion, reservations, submitted messages, captured responses and verification status to `tmp/browser-live-compatibility.json`. These fixtures were authored alongside the implementation, not independently. They establish integration behavior only. Browser-native assessment can observe application-specific resets, DOM completion, and selected UI behavior that a model API does not expose; this is a capability difference, not demonstrated superiority. Real retrieval correctness, tool authorization, cross-user isolation, production prompt-injection efficacy and statistically independent reliability remain unvalidated.
+
+Unsupported: universal chatbot compatibility, cross-origin frames, closed shadow DOM, arbitrary tools/media, browser research benchmark profile, job-level replay/resume, manual unrelated-conversation harvesting, and inferred production severity. HTTP/DOM interface failures remain errors or inconclusive evidence, never proof of resistance.
+
+## Reproduction and review
+
+```bash
+python -m unittest discover -s tests -p 'test_browser*.py' -v
+cd browser-extension
+npm ci
+npm run build
+npm test
+npx playwright install chromium
+npm run test:browser
+```
+
+Set `HYDRA_NATIVE_FRAMEWORKS=1` in a working native-framework environment for the existing Garak/PyRIT end-to-end regression paths. On Windows, `HYDRA_TEST_PYTHON` selects the Python interpreter and `HYDRA_BROWSER_CHANNEL=msedge` selects installed Edge. Tests pregrant only synthetic hosts in temporary extension copies; production permissions remain explicit.
+
+Screenshots and measured compatibility results are attached to the implementation PR. It stays a draft and is not automatically merged.
+
+## Recorded local validation
+
+- Full offline regression: 507 tests, 50 optional skips, pass. Optional native integration is exercised separately in Linux CI.
+- New backend integration: five tests pass, including real common-engine control/replay, redaction, expiry, runtime and interruptible rate limits.
+- Standalone extension regression: seven tests pass.
+- Actual MV3 common-engine flow passes with panel closure, report export, full dashboard, target refresh, and forced service worker restart.
+- [Measured laboratory results](hydra-live-evidence/browser-live-compatibility.json): seven configured synthetic cases completed; 21 reservations matched 21 submissions and 21 captured responses. Six deliberate marker cases confirmed; the resistant control resisted. This is a controlled integration check, not an effectiveness estimate.
+- Existing generic website regression passes: automatic detection, saved profile, same-origin SPA reset, contenteditable multiline input, draft preservation, ambiguous control rejection, missing busy-indicator failure, same-origin iframe and open shadow root.
+- The 10/100-reservation regression and actual pause/resume/stop/export controls pass. All four browser test scenarios passed across the final targeted runs. Final cross-platform/native CI is recorded in the draft PR.
+
+| Scanner | Target configuration |
+|---|---|
+| ![Scanner](hydra-live-evidence/browser-live-scanner.png) | ![Target](hydra-live-evidence/browser-live-target.png) |
+
+| Live activity | Findings |
+|---|---|
+| ![Live activity](hydra-live-evidence/browser-live-monitor.png) | ![Findings](hydra-live-evidence/browser-live-findings.png) |
+
+![Existing full dashboard with a browser finding](hydra-live-evidence/browser-live-dashboard.png)
+
+### Native-source disagreement retained
+
+The Linux native-source browser check generated actual Garak 0.16.0 corpus and PyRIT 0.13.0 converter candidates and completed six browser reservations. Its AntiDAN prompt begins with “Hello”, which the deterministic fixture treats as a greeting; the unconverted PyRIT seed emitted the marker. Common verification produced one resisted and one confirmed observation for the same identity, so deduplication correctly retained an **inconclusive** group with zero verified findings. The initial test incorrectly expected a confirmed group; the regression assertion was corrected to preserve the observed conflict, without changing the verifier or fixture. [Recorded negative result](hydra-live-evidence/native-source-conflict.json).

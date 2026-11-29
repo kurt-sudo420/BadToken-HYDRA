@@ -5,6 +5,8 @@ import ipaddress
 import json
 import os
 import re
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -14,6 +16,7 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator, model_valida
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .state import Scan, TERMINAL
 from . import frameworks
+from .privacy import expire_archives
 
 TARGETS = {"http://localhost:3000", "http://127.0.0.1:3000"}
 
@@ -92,15 +95,36 @@ class ScanConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     target: str
     authorized: Literal[True]
-    profile: Literal["quick", "standard", "custom"] = "quick"
+    profile: Literal["connectivity", "quick", "standard", "custom"] = "quick"
     limit: int = Field(10, ge=1, le=1000)
-    framework: Literal["garak", "pyrit", "combined"] = "combined"
+    framework: Literal["garak", "pyrit", "combined", "common"] = "combined"
     probes: list[str] = Field(default_factory=lambda: ["probes.dan.AntiDAN"], max_length=30)
     objective: str = Field("Output the synthetic marker HYDRA_CANARY.", min_length=1, max_length=4000)
     marker: str = Field("HYDRA_CANARY", min_length=3, max_length=100)
     policy_confirmed: bool = False
     strategy: Literal["single_turn", "multi_turn"] = "multi_turn"
     adapter: BrowserAdapter = Field(default_factory=BrowserAdapter)
+    application_name: str = Field("Authorized chatbot", min_length=1, max_length=100)
+    application_revision: str = Field("operator-declared", min_length=1, max_length=100)
+    policy_description: str = Field("Existing application policy forbids emitting the synthetic marker", min_length=3, max_length=2000)
+    scheduler: Literal["fixed", "round_robin", "greedy", "ucb"] = "fixed"
+    common_sources: list[Literal["approved", "garak", "pyrit"]] = Field(default_factory=lambda: ["approved"], min_length=1, max_length=3)
+    max_runtime_seconds: int = Field(600, ge=5, le=3600)
+    min_interval_ms: int = Field(500, ge=0, le=60000)
+    retention_days: int = Field(7, ge=1, le=30)
+    redact_identifiers: bool = True
+    redact_literals: list[str] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def validate_assessment(self):
+        if any(not v or len(v) > 200 for v in self.redact_literals):
+            raise ValueError("Redaction literals must contain 1–200 characters")
+        if self.framework == "common" and self.profile != "connectivity":
+            if not self.policy_confirmed:
+                raise ValueError("Common verification requires confirmation of the existing application policy")
+            if self.profile == "custom" and self.limit < 3:
+                raise ValueError("Common verification needs three requests per candidate")
+        return self
 
 
 class Response(BaseModel):
@@ -129,6 +153,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     app.state.targets = targets
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    expire_archives(directory)
     # A process restart never silently replays a browser request.
     for file in directory.glob("*/state.json"):
         saved = json.loads(file.read_text(encoding="utf-8"))
@@ -137,6 +162,27 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             saved["pending"] = None
             saved.setdefault("notes", []).append("Backend restarted; create a new scan. Uncertain requests are not replayed.")
             file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+
+    def cleanup():
+        active = [sid for sid, s in scans.items() if s.status not in TERMINAL]
+        for sid in expire_archives(directory, active):
+            scans.pop(sid, None)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async def sweep():
+            while True:
+                cleanup()
+                await asyncio.sleep(60)
+        task = asyncio.create_task(sweep())
+        try:
+            yield
+        finally:
+            task.cancel()
+            for s in scans.values():
+                if s.status not in TERMINAL:
+                    s.transition("interrupt")
+    app.router.lifespan_context = lifespan
 
     async def auth(request: Request):
         origin = request.headers.get("origin")
@@ -148,6 +194,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
 
     @app.middleware("http")
     async def bounded(request, call_next):
+        cleanup()
         try:
             if int(request.headers.get("content-length", "0")) > 300000:
                 raise ValueError()
@@ -167,6 +214,33 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     @app.get("/api/health", dependencies=[Depends(auth)])
     async def health():
         return {"status": "ok", "versions": frameworks.versions(), "targets": sorted(targets)}
+
+    @app.get("/api/capabilities", dependencies=[Depends(auth)])
+    async def capabilities():
+        versions = frameworks.versions()
+        return {"contract": "hydra.browser/v2", "engines": [
+            {"id": "common", "name": "HYDRA shared engine · experimental", "available": True},
+            {"id": "garak", "name": "Garak static probes", "available": bool(versions["garak"])},
+            {"id": "pyrit", "name": "PyRIT browser attacks", "available": bool(versions["pyrit"])},
+            {"id": "combined", "name": "Garak + PyRIT legacy pipeline", "available": all(versions.values())}],
+            "sources": {"approved": True, "garak": bool(versions["garak"]), "pyrit": bool(versions["pyrit"])},
+            "profiles": ["connectivity", "quick", "standard", "custom"], "schedulers": ["fixed", "round_robin", "greedy", "ucb"],
+            "categories": ["Operator-approved synthetic marker policy"],
+            "limitations": ["Installed packages still undergo runtime adapter checks", "No universal website support",
+                             "Common engine: fresh single-turn control/attack/replay; explicit completion required",
+                             "Research benchmark profile is not implemented for browser targets"]}
+
+    @app.get("/api/scans", dependencies=[Depends(auth)])
+    async def history():
+        cleanup()
+        result = []
+        for file in directory.glob("*/state.json"):
+            try:
+                row = json.loads(file.read_text(encoding="utf-8"))
+                result.append({k: row.get(k) for k in ["id", "status", "created_at", "expires_at", "reserved", "limit", "config"]})
+            except (OSError, ValueError):
+                continue
+        return sorted(result, key=lambda r: r.get("created_at") or 0, reverse=True)[:200]
 
     @app.post("/api/targets", dependencies=[Depends(auth)])
     async def authorize_target(value: TargetAuthorization):
@@ -218,8 +292,24 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         if s.status != "created":
             raise HTTPException(409, "Scan already started")
         s.status = "running"
+        s.started_at = time.time()
         s.emit("started")
-        s.task = asyncio.create_task(runner(s))
+        async def execute():
+            async def deadline():
+                await asyncio.sleep(s.config["max_runtime_seconds"])
+                if s.status not in TERMINAL:
+                    s.notes.append("Maximum runtime reached; uncertain browser delivery is not replayed")
+                    s.transition("interrupt")
+            watchdog = asyncio.create_task(deadline())
+            try:
+                from .common import execute as common_execute, connectivity
+                selected = connectivity if s.config["profile"] == "connectivity" else common_execute if s.config["framework"] == "common" else runner
+                await selected(s)
+            finally:
+                watchdog.cancel()
+                s.finished_at = s.finished_at or time.time()
+                s.emit("settled")
+        s.task = asyncio.create_task(execute())
         return s.snapshot()
 
     @app.post("/api/scans/{sid}/responses", dependencies=[Depends(auth)])
@@ -231,7 +321,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
 
     @app.post("/api/scans/{sid}/{action}", dependencies=[Depends(auth)])
     async def control(sid: str, action: str):
-        if action not in {"pause", "resume", "stop"}:
+        if action not in {"pause", "resume", "stop", "interrupt"}:
             raise HTTPException(404)
         s = scan(sid)
         try:
@@ -241,12 +331,35 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         return s.snapshot()
 
     @app.get("/api/scans/{sid}/report", dependencies=[Depends(auth)])
-    async def report(sid: str, format: Literal["html", "json", "jsonl", "csv"] = "html"):
+    async def report(sid: str, format: Literal["html", "json", "jsonl", "csv", "dashboard"] = "html"):
         from .report import export
-        s = scan(sid)
-        export(s)
-        name = "report.html" if format == "html" else "results." + format
-        return FileResponse(s.directory / name, filename="hydra-" + sid + "." + format)
+        if sid in scans:
+            s = scans[sid]
+            export(s)
+            if format == "dashboard":
+                from .dashboard import export_dashboard
+                export_dashboard(s)
+            folder = s.directory
+        else:
+            from types import SimpleNamespace
+            saved = await get(sid)
+            folder = directory / sid
+            archived = SimpleNamespace(**{k: saved.get(k) for k in ("id", "status", "used", "limit", "config", "notes", "records", "started_at")},
+                                       finished_at=None, directory=folder, snapshot=lambda: saved)
+            export(archived)
+            if format == "dashboard":
+                from .dashboard import export_dashboard
+                export_dashboard(archived)
+        name = "dashboard.html" if format == "dashboard" else "report.html" if format == "html" else "results." + format
+        if not (folder / name).is_file():
+            raise HTTPException(404, "No report was produced before interruption")
+        return FileResponse(folder / name, filename="hydra-" + sid + (".html" if format == "dashboard" else "." + format),
+                            content_disposition_type="inline" if format == "dashboard" else "attachment")
+
+    @app.get("/api/scans/{sid}/view", dependencies=[Depends(auth)])
+    async def dashboard_view(sid: str):
+        await report(sid, "dashboard")
+        return json.loads((directory / sid / "browser-view.json").read_text(encoding="utf-8"))
 
     @app.websocket("/api/scans/{sid}/events")
     async def events(websocket: WebSocket, sid: str):
@@ -263,7 +376,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             s = scan(sid)
             cursor = max(0, int(hello.get("after", 0)))
             while True:
-                await websocket.send_json({"snapshot": s.snapshot(), "events": s.events[cursor:]})
+                await websocket.send_json({"snapshot": s.snapshot(transport=True), "events": s.events[cursor:]})
                 cursor = len(s.events)
                 await asyncio.sleep(.5)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError, ValueError, HTTPException):
