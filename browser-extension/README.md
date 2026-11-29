@@ -6,4 +6,4 @@ Read the [setup, architecture, compatibility and limitations](../docs/HYDRA_LIVE
 
 The main dashboard is packaged from the existing committed frontend bundle. No separate dashboard implementation or external scripts are downloaded.
 
-The original Boundary Check remains in `legacy/`; root JavaScript files remain for its regression tests.
+The original Boundary Check remains in `legacy/`; its regression tests (`npm test`) run against `legacy/` directly.
