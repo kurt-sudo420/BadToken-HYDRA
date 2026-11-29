@@ -56,7 +56,7 @@ def run_logged(command, log_path, timeout, env=None, progress=None, interval=30,
                     return process.wait(timeout=interval if remaining is None else min(interval, remaining))
                 except subprocess.TimeoutExpired:
                     if deadline is not None and time.monotonic() >= deadline:
-                        raise subprocess.TimeoutExpired(command, timeout)
+                        raise subprocess.TimeoutExpired(command, timeout) from None
                     log.flush()
                     try:
                         progress(time.monotonic() - started)

@@ -113,7 +113,7 @@ def load_overrides(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("ATLAS overrides must be a JSON object keyed by finding id or subject")
-    for key, entries in data.items():
+    for entries in data.values():
         for entry in entries:
             technique(entry["id"])  # refuse unknown ids before anything is rendered
     return data

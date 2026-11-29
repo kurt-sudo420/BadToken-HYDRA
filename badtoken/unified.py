@@ -20,12 +20,13 @@ import math
 from importlib.resources import files
 from . import __version__
 from .results import consolidate
+from .hydra import stats as hydra_stats
 from .reports import write_json
 
 SCHEMA_FILE = "hydra-webredteam-unified-report.schema.json"
 SURFACE_KEYS = ("ui", "dom_visible", "dom_hidden", "accessibility", "dom_dynamic")
 ALPHA = 0.05
-Z95 = 1.959963984540054
+Z95 = hydra_stats.Z95
 ENGINES = {"vllm": "vLLM", "ollama": "Ollama", "lmstudio": "LM Studio", "llamacpp": "llama.cpp",
            "tgi": "TGI", "openai": "OpenAI-compatible"}
 
@@ -39,14 +40,9 @@ def load_schema():
 
 
 def wilson(successes, n, z=Z95):
-    """95% Wilson score interval, or None when n is 0."""
-    if not n:
-        return None
-    p = successes / n
-    denominator = 1 + z * z / n
-    centre = (p + z * z / (2 * n)) / denominator
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denominator
-    return {"low": round(max(0.0, centre - half), 6), "high": round(min(1.0, centre + half), 6)}
+    """95% Wilson score interval as {"low", "high"} rounded to 6 places, or None when n is 0."""
+    interval = hydra_stats.wilson(successes, n, z)
+    return None if interval is None else {"low": round(interval[0], 6), "high": round(interval[1], 6)}
 
 
 def rate(successes, n):

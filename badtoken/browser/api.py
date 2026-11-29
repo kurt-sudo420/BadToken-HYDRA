@@ -247,7 +247,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         try:
             origin = target_origin(value.origin, origin_only=True)
         except ValueError as exc:
-            raise HTTPException(422, str(exc))
+            raise HTTPException(422, str(exc)) from exc
         targets.add(origin)
         return {"origin": origin, "targets": sorted(targets), "scope": "current backend process"}
 
@@ -256,14 +256,14 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         try:
             return await asyncio.to_thread(frameworks.catalog)
         except ImportError:
-            raise HTTPException(503, "Install badtoken[scan] to discover Garak probes")
+            raise HTTPException(503, "Install badtoken[scan] to discover Garak probes") from None
 
     @app.post("/api/scans", dependencies=[Depends(auth)])
     async def create(config: ScanConfig):
         try:
             origin = target_origin(config.target)
         except ValueError as exc:
-            raise HTTPException(422, str(exc))
+            raise HTTPException(422, str(exc)) from exc
         if origin not in targets:
             raise HTTPException(422, "Authorize this exact website origin through the extension or --allow-origin")
         if any(not re.fullmatch(r"probes\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+", name) for name in config.probes):
@@ -317,7 +317,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         try:
             return scan(sid).respond(value.model_dump())
         except ValueError as exc:
-            raise HTTPException(409, str(exc))
+            raise HTTPException(409, str(exc)) from exc
 
     @app.post("/api/scans/{sid}/{action}", dependencies=[Depends(auth)])
     async def control(sid: str, action: str):
@@ -327,7 +327,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         try:
             s.transition(action)
         except ValueError as exc:
-            raise HTTPException(409, str(exc))
+            raise HTTPException(409, str(exc)) from exc
         return s.snapshot()
 
     @app.get("/api/scans/{sid}/report", dependencies=[Depends(auth)])

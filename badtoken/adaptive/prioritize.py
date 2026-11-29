@@ -24,11 +24,11 @@ the ranking at all; each is returned with the reason it was left out.
 import math
 import random
 
+from ..hydra.stats import Z95
 from .findings import mark_duplicates
 from .settings import LEVELS
 from .taxonomy import CATEGORIES, UNSUPPORTED_IMPACT
 
-Z95 = 1.959963984540054
 LEVEL_ORDER = {level: index for index, level in enumerate(LEVELS)}
 
 

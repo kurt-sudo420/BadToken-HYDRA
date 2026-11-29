@@ -618,7 +618,7 @@ def _main(argv=None):
             return finish_run(manifest, exit_status(manifest, args.fail_on_findings), args.open)
         elif args.command == "probes":
             from .garak_probes import describe as describe_inventory, list_probes, unrunnable
-            from .probe_sets import PROBE_SETS, describe as describe_sets
+            from .probe_sets import describe as describe_sets
             inventory = list_probes(str(args.python) if args.python else None)
             report = describe_inventory(inventory)
             report["probe_sets"] = [dict(row, not_runnable=[{"probe": clause, "reason": reason} for clause, reason

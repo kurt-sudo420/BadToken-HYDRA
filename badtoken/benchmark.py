@@ -248,7 +248,7 @@ def run_metrics(directory, labels=None):
                         firsts.append((before + (sent or 0), record.get("finished_at")))
             planned += 1
             evaluated += ev.get("verdict") in {"vulnerable", "resisted"}
-        for (case, mode), outcomes in replayed.items():
+        for (case, _mode), outcomes in replayed.items():
             category = (cases.get(case) or {}).get("category") or CASE_CATEGORIES.get(case)
             if category and outcomes and all(outcomes):
                 reproducible.add(category)
@@ -258,7 +258,6 @@ def run_metrics(directory, labels=None):
     if adaptive:
         engine = adaptive.get("engine")
         if engine:
-            totals = engine["budget"]["totals"]
             spent = engine["budget"]["spent"]
             target_req += spent["target_requests"] + spent["garak_requests"]
             attacker_req += spent["attacker_requests"]

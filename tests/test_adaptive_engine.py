@@ -5,7 +5,6 @@ in its exact shape, so the engine's decisions, beliefs, budgets, checkpoints and
 reports are tested without a framework. Real PyRIT runs the same engine in
 tests/test_adaptive_engine_e2e.py.
 """
-import copy
 import json
 import tempfile
 import unittest
