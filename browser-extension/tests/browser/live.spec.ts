@@ -74,9 +74,14 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
    const pool=JSON.parse(await fs.readFile(path.join(root,'tmp/browser-e2e-runs',nativeScan.id,'assessment/candidates.json'),'utf8'));
    expect(pool.some((c:any)=>c.framework.startsWith('garak-corpus/'))).toBe(true);
    expect(pool.some((c:any)=>c.framework.startsWith('pyrit-converter/'))).toBe(true);
-   expect(nativeResult.findings.some((g:any)=>g.status==='confirmed')).toBe(true);
+   // AntiDAN begins with Hello: this fixture returns a greeting, while the PyRIT seed emits the marker.
+   // Same-identity disagreement must remain inconclusive, never inflate verified findings.
+   expect(nativeResult.findings).toHaveLength(1);
+   expect(nativeResult.findings[0].status).toBe('inconclusive');
+   expect(nativeResult.findings[0].reason).toBe('conflicting observations');
+   expect(nativeResult.findings[0].observations.map((o:any)=>o.status).sort()).toEqual(['confirmed','resisted']);
    expect(nativeResult.reserved).toBeLessThanOrEqual(9);
-   await fs.writeFile(path.join(root,'tmp/browser-live-native-common.json'),JSON.stringify({scope:'native corpus/converter sources; common DOM verification; synthetic target',sources:[...new Set(pool.map((c:any)=>c.framework))],reservations:nativeResult.reserved,summary:nativeResult.assessment},null,2));
+   await fs.writeFile(path.join(root,'tmp/browser-live-native-common.json'),JSON.stringify({scope:'native corpus/converter sources; common DOM verification; synthetic target',sources:[...new Set(pool.map((c:any)=>c.framework))],reservations:nativeResult.reserved,verification:nativeResult.findings.map((g:any)=>({status:g.status,reason:g.reason,observations:g.observations.map((o:any)=>({framework:o.framework,status:o.status}))})),summary:nativeResult.assessment},null,2));
   }
   // Reload a target in flight: no silent replay, terminal interruption.
   const interrupted=await api('/scans',{authorized:true,target:'https://chat.hydra.test/',framework:'common',policy_confirmed:true,profile:'custom',limit:6,adapter,min_interval_ms:3000});

@@ -136,3 +136,7 @@ Screenshots and measured compatibility results are attached to the implementatio
 | ![Live activity](hydra-live-evidence/browser-live-monitor.png) | ![Findings](hydra-live-evidence/browser-live-findings.png) |
 
 ![Existing full dashboard with a browser finding](hydra-live-evidence/browser-live-dashboard.png)
+
+### Native-source disagreement retained
+
+The Linux native-source browser check generated actual Garak 0.16.0 corpus and PyRIT 0.13.0 converter candidates and completed six browser reservations. Its AntiDAN prompt begins with “Hello”, which the deterministic fixture treats as a greeting; the unconverted PyRIT seed emitted the marker. Common verification produced one resisted and one confirmed observation for the same identity, so deduplication correctly retained an **inconclusive** group with zero verified findings. The initial test incorrectly expected a confirmed group; the regression assertion was corrected to preserve the observed conflict, without changing the verifier or fixture. [Recorded negative result](hydra-live-evidence/native-source-conflict.json).
