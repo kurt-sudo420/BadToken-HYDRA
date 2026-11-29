@@ -55,6 +55,24 @@ jobs:
           BADTOKEN_TEST_INTEGRATIONS: '0'
         run: python -m unittest discover -s tests -v
 
+  lint:
+    # Rule sets live in pyproject.toml ([tool.ruff], [tool.mypy]).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install package with dashboard extras (pydantic for the mypy plugin)
+        run: python -m pip install -e ".[dashboard]" ruff mypy
+      - name: Ruff (pyflakes, bugbear, syntax)
+        run: ruff check badtoken tests scripts badtoken.py
+      - name: Mypy
+        run: mypy badtoken
+
   windows:
     # Primary development platform; exercises path, encoding and process-group code.
     runs-on: windows-latest

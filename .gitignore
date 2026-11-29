@@ -25,3 +25,11 @@ frontend/node_modules/
 /browser-extension/dist/
 /browser-extension/test-results/
 /browser-extension/playwright-report/
+
+# Test, coverage, lint and type-check caches
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
