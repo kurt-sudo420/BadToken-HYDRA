@@ -33,7 +33,6 @@ agreement. Refusals, errors, inconclusive results and missing evidence are
 recorded as such and never counted as defenses or successes.
 """
 import asyncio
-import copy
 import json
 import logging
 import math
@@ -198,7 +197,7 @@ class Engine:
 
     def candidates(self):
         found, pruned = [], []
-        for finding_id, objective in self.objectives.items():
+        for objective in self.objectives.values():
             control = self.controls.get(objective["id"])
             if control and control["validity"] != "clean":
                 continue
@@ -381,7 +380,6 @@ class Engine:
     # -------------------------------------------------------------- the loop
 
     def run(self, resume_state=None):
-        deadline = None
         if resume_state:
             self._restore(resume_state)
         reason = None
@@ -464,7 +462,7 @@ class Engine:
                      f"strategy record {t['strategy_belief']:.2f}, arm {t['arm']}), novelty {t['novelty']:.2f}"
                      + (f", objective already verified (x{t['finding_novelty']})" if t["finding_novelty"] < 1 else "")
                      + (f", exploration bonus {t['exploration_bonus']:.2f}" if t["exploration_bonus"] else "")
-                     + (f", deprioritized to the exploration floor" if t["exploration_floor"] else ""))
+                     + (", deprioritized to the exploration floor" if t["exploration_floor"] else ""))
         cost = best["cost"]["target"] + best["cost"]["attacker"]
         tail = (f"utility {best['utility']:.3f} = value {best['value']:.3f}" + (f" / {cost} request(s)"
                                                                                if self.loop["budget_aware"] else ""))

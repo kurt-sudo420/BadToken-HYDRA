@@ -134,6 +134,15 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     headers = {"Content-Security-Policy": csp + "; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff",
                "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
 
+    if host in LOOPBACK:
+        # DNS rebinding: a page on another origin can resolve its own name to 127.0.0.1 and then read run
+        # evidence through the read-only routes. On a loopback bind, only a loopback Host header is genuine.
+        @app.middleware("http")
+        async def loopback_host_only(request, call_next):
+            if (request.url.hostname or "").strip("[]") not in LOOPBACK:
+                return PlainTextResponse("Unknown host", status_code=403, headers={"Cache-Control": "no-store"})
+            return await call_next(request)
+
     def same_site(request):
         """The request names this server on a loopback host, and any Origin is that same server."""
         hostname = (request.url.hostname or "").strip("[]")
@@ -161,6 +170,10 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
 
     def build(request_body):
         from ..scan_profiles import build_scan
+        if "output" in request_body:
+            # The dashboard can follow, stop and resume only runs inside its own runs directory.
+            raise HTTPException(status_code=400, detail="The dashboard writes runs into its own runs directory; "
+                                                        "omit 'output'")
         garak = catalog.get()["garak"]
         try:
             return build_scan(request_body, garak if not garak.get("error") else None, output=str(root))

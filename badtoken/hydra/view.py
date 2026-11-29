@@ -771,7 +771,7 @@ def coverage_view(manifest, stages, garak, pyrit, adaptive):
     """What was selected, and what each selected test actually did. Gaps are listed, never counted as defenses."""
     config = manifest.get("config") or {}
     selection = config.get("scan_selection") or {}
-    garak_config, pyrit_config = config.get("garak") or {}, config.get("pyrit") or {}
+    garak_config = config.get("garak") or {}
     summary = ((stages.get("garak") or {}).get("result") or {})
     coverage = summary.get("coverage") or {}
     rows = {e["probe"]: e for f in (garak or {}).get("families", []) for e in f["probes"]}

@@ -1,6 +1,5 @@
 """Verify model identity and process ownership without launching inference."""
 import json
-import subprocess
 import tempfile
 import unittest
 from contextlib import nullcontext

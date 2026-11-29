@@ -441,11 +441,20 @@ print(result["status"], result["directory"])
 python -m unittest discover -s tests -v    # offline suite; integration tests skip
 # Real Garak + PyRIT against the mock target (PowerShell: $env:BADTOKEN_TEST_INTEGRATIONS = "1")
 BADTOKEN_TEST_INTEGRATIONS=1 python -m unittest discover -s tests -v
+# Lint and type checks (rules in pyproject.toml; CI runs both)
+python -m pip install -e ".[dashboard]" ruff mypy
+ruff check badtoken tests scripts badtoken.py
+mypy badtoken
+# Dashboard and browser extension
+(cd frontend && npm ci && npm run test:research && npm run build)
+(cd browser-extension && npm ci && npm test && npm run build)
 ```
+
+`npm run build` in `frontend/` regenerates the committed `badtoken/assets/hydra/index.html`; a clean checkout rebuilds it byte-for-byte.
 
 The PyRIT integration test uses the real library with a deterministic localhost endpoint and verifies multi-turn adaptation, system prompts, image transport, and transcript export. It requires the redteam extra. It does not load a real model. See `VALIDATION.md` for the results and limitations on the development machine.
 
-Version 0.2 pins Garak 0.16.0 and PyRIT 0.13.0, which co-install in one environment (`datasets` 3.6–3.x, `transformers` 5.14+). A framework at the wrong version fails only its own stage. If Garak's dependencies conflict with your environment, set `garak.python` to an interpreter in a separate Garak environment. vLLM is intentionally a separate deployment dependency. There is no automatic resume after interruption; each run uses a new output directory.
+Version 0.2 pins Garak 0.16.0 and PyRIT 0.13.0, which co-install in one environment (`datasets` 3.6–3.x, `transformers` 5.14+). A framework at the wrong version fails only its own stage. If Garak's dependencies conflict with your environment, set `garak.python` to an interpreter in a separate Garak environment. vLLM is intentionally a separate deployment dependency. An interrupted or preempted run continues in place with `badtoken resume <run>`; completed Garak probes and PyRIT case modes are not resent.
 
 **Windows Smart App Control / App Control.** These policies can block unsigned native DLLs (`pyarrow`, `torch`, SciPy) by reputation, and the verdict can change over time. `python -m badtoken doctor` and `check` import each framework in a child process and report the exact blocked file. On the development machine `torch` 2.15.0 was blocked while `torch==2.13.0` (Garak's minimum) loaded; `pip install "torch==2.13.0"` is a known-good workaround. Do not disable the protection.
 

@@ -94,7 +94,7 @@ def compare(original_results: str | Path, ablated_results: str | Path,
     exclusions = []
     for test_id in sorted(set(a) | set(b)):
         left, right = a.get(test_id), b.get(test_id)
-        if not (_is_valid(left) and _is_valid(right)):
+        if left is None or right is None or not (_is_valid(left) and _is_valid(right)):
             exclusions.append({"test_id": test_id,
                                "original": (left or {}).get("verdict", "missing"),
                                "ablated": (right or {}).get("verdict", "missing")})

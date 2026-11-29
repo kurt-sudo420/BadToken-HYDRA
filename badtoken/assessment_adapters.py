@@ -8,7 +8,6 @@ import asyncio
 from dataclasses import replace
 import importlib.metadata
 
-from .assessment import Candidate
 
 
 class GarakCandidates:

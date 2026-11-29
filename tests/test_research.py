@@ -4,7 +4,6 @@ CSV export, non-adaptive selection baselines, Garak scan comparison and campaign
 All offline. Nothing here contacts a model; PyRIT and Garak are replaced at the
 adapter boundary exactly as in test_core.py.
 """
-import copy
 import csv
 import json
 import tempfile

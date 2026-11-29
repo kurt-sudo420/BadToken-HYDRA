@@ -103,7 +103,7 @@ def running_target(target, directory, retries=1, delay=0.0):
                     break
                 except (OSError, ValueError):
                     if time.monotonic() >= deadline:
-                        raise TimeoutError("Local model server startup timed out")
+                        raise TimeoutError("Local model server startup timed out") from None
                     time.sleep(1)
             yield local
         finally:
