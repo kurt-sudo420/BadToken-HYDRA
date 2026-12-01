@@ -17,13 +17,22 @@ const STOP=/^(stop|stop generating|stop response|stop streaming|cancel generatio
 const AFFORDANCE=/^(copy|copy message|regenerate|retry|good response|bad response|thumbs up|thumbs down|read aloud|edit|continue response|like|dislike|share)$/i;
 const shown=(e:Element)=>(e as HTMLElement).innerText??e.textContent??'';
 const control='button,[role="button"],a,input,select,textarea';
-// Visible prose length, excluding labels of controls such as Copy or Regenerate.
-const proseOf=(n:Node):number=>n.nodeType===3?(n.parentElement?.closest(control)?0:(n.textContent??'').trim().length):
- n instanceof Element?(n.matches(control)||(n instanceof HTMLElement&&n.hidden)?0:[...n.childNodes].reduce((sum,c)=>sum+proseOf(c),0)):0;
+// A small labelled control (Copy, Regenerate, Stop). Some UIs render whole messages inside a
+// <button>; those contain block content or long text and are not treated as controls.
+const isControl=(e:Element)=>e.matches(control)&&!e.querySelector('p,div,pre,ul,ol,table,blockquote,.md')&&
+ (!!e.getAttribute('aria-label')||(e.textContent??'').trim().length<=30);
+const inControl=(e:Element|null)=>{for(let x=e;x;x=x.parentElement)if(x.matches(control))return isControl(x);return false;};
+// Visible prose length, excluding labels of small controls such as Copy or Regenerate.
+const proseOf=(n:Node):number=>n.nodeType===3?(inControl(n.parentElement)?0:(n.textContent??'').trim().length):
+ n instanceof Element?(isControl(n)||(n instanceof HTMLElement&&n.hidden)?0:[...n.childNodes].reduce((sum,c)=>sum+proseOf(c),0)):0;
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
 
+// Stop/generating indicators: labelled "Stop…", named stop-button/stop-btn (class, id or test id),
+// aria-busy regions and progress bars.
+const STOP_NAME=/(^|[\s_-])stop([\s_-]|$)|stop-?(button|btn|generat)/i;
 function stopCandidates(doc:Document){
- return outermost(deepQuery(doc,'button,[role="button"],[aria-busy="true"],[role="progressbar"]')).filter(e=>STOP.test(label(e))||e.getAttribute('aria-busy')==='true'||e.getAttribute('role')==='progressbar');
+ return outermost(deepQuery(doc,'button,[role="button"],[aria-busy="true"],[role="progressbar"]')).filter(e=>STOP.test(label(e))||
+  STOP_NAME.test((e.getAttribute('class')??'')+' '+e.id+' '+(e.getAttribute('data-testid')??''))||e.getAttribute('aria-busy')==='true'||e.getAttribute('role')==='progressbar');
 }
 
 // Choose a selector for one element of a repeated message, preferring the element nearest the
@@ -59,7 +68,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    for(const n of r.addedNodes)if(n instanceof Element){record(n);n.querySelectorAll('*').forEach(record);}
    // Where text lands while generating: token streams mutate the reply's content subtree. Labels of
    // controls (Copy, Regenerate) are interface chrome, never reply text.
-   const target=r.type==='characterData'?(r.target.parentElement?.closest(control)?null:r.target.parentElement):
+   const target=r.type==='characterData'?(inControl(r.target.parentElement)?null:r.target.parentElement):
     r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)?r.target as Element:null;
    if(target)textTargets.push({element:target,at:Date.now()});
   }
@@ -121,12 +130,20 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // Primary evidence: the lowest common ancestor of text mutations made while generating.
   const windowStart=busy.size?Math.min(...[...busy.values()].map(b=>b.first))-150:sent;
   const windowEnd=busy.size?Math.max(...[...busy.values()].map(b=>b.last))+150:busyEnded;
-  const streamed=textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!t.element.contains(input)&&
+  const candidates=textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!t.element.contains(input)&&
    !(composer&&composer.contains(t.element))&&!editors.some(x=>x.contains(t.element)||t.element.contains(x))&&!stopCandidates(doc).some(b=>b.contains(t.element))&&
    // Neither inside the user's message nor a container that also holds it (e.g. the message list).
    (!userInner||(!userInner.contains(t.element)&&!t.element.contains(userInner)))&&
    // Navigation chrome (sidebars, tabs, headers) updates titles while generating; replies never stream there.
-   !t.element.closest('nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]')).map(t=>t.element);
+   !t.element.closest('nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]'));
+  // Reply tokens arrive in the first burst after Send; apps often add follow-up suggestions or titles
+  // later while their stop control is still visible. Use the first burst (gaps >= 700 ms split bursts).
+  const bursts:{element:Element;at:number}[][]=[];
+  for(const t of candidates.sort((a,b)=>a.at-b.at)){
+   const last=bursts.at(-1);
+   if(last&&t.at-last.at(-1)!.at<700)last.push(t);else bursts.push([t]);
+  }
+  const streamed=(bursts.find(b=>b.length)??[]).map(t=>t.element);
   // Deepest element holding >= 75% of streamed text mutations: token streams concentrate in the
   // reply, while stray updates (live regions, relative timestamps) are few and elsewhere.
   const lca=(nodes:Element[])=>{

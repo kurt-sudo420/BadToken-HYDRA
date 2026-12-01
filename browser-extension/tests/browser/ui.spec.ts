@@ -162,7 +162,8 @@ test('backend disconnect mid-assessment fails closed and preserves evidence',asy
   backend=await startBackend(id);
   const saved=await api('/scans/'+s.id);
   expect(saved.status).toBe('interrupted');expect(saved.records.length).toBeGreaterThanOrEqual(1);
-  expect(saved.notes.join(' ')).toContain('Uncertain requests are not replayed');
+  // Graceful stop (SIGTERM on Linux) or hard kill (Windows): either way the evidence says why.
+  expect(saved.notes.map((n:any)=>typeof n==='string'?n:JSON.stringify(n)).join(' ')).toMatch(/uncertain requests are not replayed/i);
  }finally{await stopBackend(backend);await context.close();}
 });
 
@@ -182,12 +183,14 @@ test('switching websites selects that site\'s saved setup and never reuses anoth
   const inputSelector=()=>panel.locator('.role').filter({hasText:'Chat input'}).locator('code');
   for(let round=0;round<2;round++){
    await chat.bringToFront();await panel.getByRole('tab',{name:'Setup',exact:true}).click();
-   await expect(panel.getByText('Saved setup found for https://chat.hydra.test')).toBeVisible();
+   await expect(panel.locator('.step').nth(1)).toContainText('using saved setup “Chat lab” v3');
    await panel.getByRole('tab',{name:'Target',exact:true}).click();
-   await expect(panel.getByText('https://chat.hydra.test · v3')).toBeVisible();await expect(inputSelector()).toHaveText('#prompt');
+   await expect(panel.getByRole('definition').filter({hasText:'https://chat.hydra.test · v3'})).toBeVisible();await expect(inputSelector()).toHaveText('#prompt');
    await panel.getByRole('button',{name:'Validate compatibility'}).click();await expect(panel.getByText('Controls validated · execution not yet tested')).toBeVisible();
-   await other.bringToFront();
-   await expect(panel.getByText('https://other.hydra.test · v3')).toBeVisible();await expect(inputSelector()).toHaveText('#other-input');
+   await other.bringToFront();await panel.getByRole('tab',{name:'Setup',exact:true}).click();
+   await expect(panel.locator('.step').nth(1)).toContainText('using saved setup “Other lab” v3');
+   await panel.getByRole('tab',{name:'Target',exact:true}).click();
+   await expect(panel.getByRole('definition').filter({hasText:'https://other.hydra.test · v3'})).toBeVisible();await expect(inputSelector()).toHaveText('#other-input');
    // The other site's own (wrong for this page) selector is used and reported; chat.hydra.test's never leaks over.
    await panel.getByRole('button',{name:'Validate compatibility'}).click();
    await expect(panel.getByRole('alert')).toContainText('INPUT_NOT_FOUND');await expect(panel.getByRole('alert')).toContainText('#other-input');

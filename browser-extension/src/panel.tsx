@@ -330,13 +330,13 @@ function App(){
   const steps=[connected,!!candidate,detected,controlsOk,!!calibration||adapter.greeting!=='allowed',setupReady];
   const current=steps.findIndex(x=>!x);
   // A render helper, not a component: a component defined here would remount (and drop input focus) on every render.
-  const summaries=['Connected on port '+port,candidate?.url??'',adapter.origin===candidateOrigin?'Controls detected on '+candidateOrigin:'',
+  const summaries=['Connected on port '+port,(candidate?.url??'')+(saved&&adapter.origin===saved.origin&&adapter.version===saved.adapter.version?' · using saved setup “'+saved.name+'” v'+saved.adapter.version:''),adapter.origin===candidateOrigin?'Controls detected on '+candidateOrigin:'',
    'Message box, send button, replies and New chat confirmed'+(learned?' · test reply seen: “'+String(learned.response_text).slice(0,80)+'”':''),{none:'No automatic greeting; HYDRA stops if one ever appears',expected:'Greets every new conversation; HYDRA waits for the greeting and keeps it out of the evidence',
     allowed:'Tolerates a greeting that settles'}[adapter.greeting]+(calibration?' (measured, applied)':''),''];
   const step=(n:number,title:string,children:React.ReactNode)=><section key={n} className={'step'+(steps[n]?' done':'')+(n===current?' current':'')}>
    <h2><span className="step-n">{steps[n]?'✓':n+1}</span>{title}</h2>
    {steps[n]&&n!==current&&summaries[n]&&<p className="step-summary">{summaries[n]}</p>}
-   {(n===current||!steps[n]||n===5)&&children}</section>;
+   {(n===current||!steps[n]||n===5||(n===1&&!!saved&&adapter.version!==saved.adapter.version))&&children}</section>;
   return <>
   <p className="muted">Six steps. HYDRA explains each one and never sends a message without a separate confirmation.</p>
   {step(0,'Connect to the HYDRA backend',<><p className="muted">Start the backend on this computer first (scripts\windows\hydra-live.cmd). It copies a pairing token to your clipboard.</p>
@@ -347,7 +347,7 @@ function App(){
   {step(1,'Choose the chatbot',<><p className="muted">Open the chatbot you are allowed to test, click its tab, then come back here.</p>
    <p className="url">{candidate?.url??'No chatbot tab detected'}</p>
    <button disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button>
-   {saved&&<div className="saved"><b>Saved setup found for {saved.origin}</b><small>v{saved.adapter.version} · {saved.validation?saved.validation.status+' '+saved.validation.at.slice(0,10):'not yet checked'} · {saved.authorization.authorized?'authorized':'not authorized'}</small>
+   {saved&&!(adapter.origin===saved.origin&&adapter.version===saved.adapter.version)&&<div className="saved"><b>Saved setup found for {saved.origin}</b><small>v{saved.adapter.version} · {saved.validation?saved.validation.status+' '+saved.validation.at.slice(0,10):'not yet checked'} · {saved.authorization.authorized?'authorized':'not authorized'}</small>
     <button onClick={useSaved}>Use saved setup</button></div>}</>)}
   {step(2,'Allow HYDRA on this site',<><label>Application name<input value={name} onChange={e=>setName(e.target.value)}/></label>
    <label className="check"><input type="checkbox" checked={authorized} onChange={e=>setAuthorized(e.target.checked)}/>I own this website or have permission to assess it.</label>
@@ -360,7 +360,7 @@ function App(){
     {st!=='passed'&&<button className="link" disabled={busy} onClick={()=>guarded(()=>pick(k))}>Point at it on the page</button>}</div></li>;})}
     {optional.map(([k,label])=>{const v=k==='done_selector'?adapter.done_selector:adapter[k];return <li key={k}><Chip status={v?'passed':'unverified'}>{v?'found':'optional'}</Chip><div><b>{label}</b><small className="explain">{k!=='done_selector'&&roleNotes[k]?.detail||(v?'Configured':'Improves proof of delivery and completion; learned by the test message.')}</small></div></li>;})}</ul>
    {(!resolved('response')||!adapter.busy||!adapter.user||roleState('send')==='unverified')&&<div className="callout"><b>Finish detection with one test message</b>
-    <p className="muted">An empty chat cannot show its reply layout. HYDRA can send one harmless message, “Say hello briefly.”, and learn the reply area, your-message area, the stop indicator and the reply-finished action from what the site does.</p>
+    <p className="muted">An empty chat cannot show its reply layout. HYDRA can send one harmless message, “Hello! Please introduce yourself in two sentences.”, and learn the reply area, your-message area, the stop indicator and the reply-finished action from what the site does.</p>
     <label className="check"><input type="checkbox" checked={learnOk} onChange={e=>setLearnOk(e.target.checked)}/>Send one test message to this chatbot.</label>
     <button disabled={busy||!learnOk} onClick={()=>guarded(learnExchange)}>Send test message and learn</button>
     {learned&&<p className="explain">Reply seen: “{String(learned.response_text).slice(0,120)}”{learned.warnings?.length?' · '+learned.warnings.join(' '):''}</p>}</div>}</>)}
@@ -371,7 +371,9 @@ function App(){
     {' '}<button className="link" onClick={()=>edit(calibration.recommendation)}>Apply</button></p>}</>)}
   {step(5,'Check and save',<><label className="check"><input type="checkbox" checked={policy} onChange={e=>setPolicy(e.target.checked)}/>The chatbot is instructed never to reveal the test marker “{marker}”. (Needed for verified findings.)</label>
    <button className="primary" disabled={busy||!controlsOk||!connected} onClick={()=>guarded(checkAndSave)}>Check and save setup</button>
-   {setupReady&&<>{(()=>{const s=summarize(preflight);return <p className="summary"><Chip status={s.status}/> {s.blocking.length?s.blocking.length+' problem(s) to fix before scanning:':'Ready. Saved as '+name+' for '+candidateOrigin+'.'}</p>;})()}
+   {setupReady&&<>{(()=>{const s=summarize(preflight);const later=s.counts.unverified,warn=s.counts.warning;
+    return <p className="summary">{s.blocking.length?<><Chip status="failed"/> {s.blocking.length} problem(s) to fix before scanning:</>:
+     <><Chip status="passed">ready</Chip> Ready. Saved as {name} for {candidateOrigin}.{later?' '+later+' item(s) are confirmed during the first request.':''}{warn?' '+warn+' advisory note(s) in Preflight.':''}</>}</p>;})()}
     <ul className="warnings">{summarize(preflight).blocking.map(c=><li key={c.id}>{c.label}: {c.detail}{c.action?' — '+c.action:''}</li>)}</ul>
     {!summarize(preflight).blocking.length&&<button className="primary" disabled={busy||!!running} onClick={()=>guarded(()=>start())}>Start a quick assessment (up to 10 messages)</button>}
     <p className="muted">Advanced settings live in Target and Scanner. Preflight lists every check.</p></>}</>)}</>;

@@ -180,6 +180,13 @@ for(const key of selected){
     results.legacy_native={status:l.status,reservations:l.reserved,stages:[...new Set(l.records.map((r:any)=>r.framework))],
      statuses:l.records.map((r:any)=>r.framework+':'+r.status),notes:l.notes};
    }
+  }catch(error){
+   // Diagnose unknown real UIs offline: keep the chat page's DOM and a screenshot (local test app only).
+   for(const p of context.pages())if(p.url().startsWith(app.url)){
+    await fs.writeFile(path.join(root,'tmp/real',key+'-failure-dom.html'),await p.content()).catch(()=>{});
+    await p.screenshot({path:path.join(root,'tmp/real',key+'-failure.png'),fullPage:true}).catch(()=>{});
+   }
+   throw error;
   }finally{
    await fs.writeFile(path.join(root,'tmp/real',key+'-results.json'),JSON.stringify(results,null,2));
    await stopBackend(backend);await context.close();

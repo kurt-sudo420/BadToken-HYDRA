@@ -101,7 +101,7 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
     const answer=document.createElement('article');answer.className='shadow-answer';answer.dataset.complete='true';answer.textContent='Shadow response';shadow.querySelector('#shadow-responses')!.append(answer);
    };
   });
-  expect((await request('open-shadow',{...framed,frame:'',input:'#shadow-input',send:'#shadow-send',reset:'#shadow-reset',response:'.shadow-answer'})).text).toBe('Shadow response');
+  const shadowResult=await request('open-shadow',{...framed,frame:'',input:'#shadow-input',send:'#shadow-send',reset:'#shadow-reset',response:'.shadow-answer'});expect(shadowResult.text).toBe('Shadow response');
   await panel.screenshot({path:path.join(root,'tmp/browser-website.png'),fullPage:true});
  }finally{backend?.kill();await context.close();}
 });

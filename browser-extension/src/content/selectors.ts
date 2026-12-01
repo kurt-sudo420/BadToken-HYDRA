@@ -5,9 +5,9 @@ export type Root=Document|ShadowRoot|Element;
 
 // Walking every node for shadow roots is costly on large chat pages; cache briefly while polling.
 const shadowCache=new WeakMap<Root,{at:number;roots:ShadowRoot[]}>();
-function shadowRoots(root:Root):ShadowRoot[] {
+function shadowRoots(root:Root,fresh=false):ShadowRoot[] {
  const cached=shadowCache.get(root);
- if(cached&&Date.now()-cached.at<250&&cached.roots.every(r=>r.host.isConnected))return cached.roots;
+ if(!fresh&&cached&&Date.now()-cached.at<250&&cached.roots.every(r=>r.host.isConnected))return cached.roots;
  const roots=findShadowRoots(root);
  shadowCache.set(root,{at:Date.now(),roots});
  return roots;
@@ -28,9 +28,10 @@ export function deepQuery(root:Root,selector:string):Element[] {
   try{return [...scope.querySelectorAll(selector)];}
   catch{return fail('ADAPTER_INVALID','Invalid CSS selector',{selector});}
  };
- const found=run(root);
- for(const shadow of shadowRoots(root))found.push(...run(shadow));
- return found;
+ const collect=(fresh:boolean)=>{const found=run(root);for(const shadow of shadowRoots(root,fresh))found.push(...run(shadow));return found;};
+ const found=collect(false);
+ // Components may attach new shadow roots at any time: an empty result is re-checked uncached.
+ return found.length||!shadowCache.has(root)?found:collect(true);
 }
 
 export function validSelector(selector:string){

@@ -241,6 +241,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             task.cancel()
             for s in scans.values():
                 if s.status not in TERMINAL:
+                    s.notes.append("Backend stopped during the assessment; uncertain requests are not replayed.")
                     s.transition("interrupt")
     app.router.lifespan_context = lifespan
 

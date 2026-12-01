@@ -181,8 +181,9 @@ test('missing completion indicators: observed, never completed; stable-text mode
  expect(stable.metadata).toMatchObject({completion:'text-stability',completion_state:'completed',completion_confidence:'heuristic',heuristic:true});
  await open({completion:'busy'});
  const busy=await request(labAdapter({completion:'idle',busy:'#stop'}));record('generating indicator',busy);
- expect(busy.metadata).toMatchObject({completion:'busy-and-text-stability',busy_observed:true});
- expect(busy.metadata.signals.send_hidden_observed).toBe(true);
+ // Generation cycle + quiescence + Send replaced by Stop and restored: three independent signals.
+ expect(busy.metadata).toMatchObject({completion:'corroborated-interface-signals',completion_confidence:'corroborated',busy_observed:true});
+ expect(busy.metadata.signals.corroboration).toContain('send control restored');
 });
 
 test('interrupted generations are failures or observations, never completions',async()=>{
@@ -236,7 +237,7 @@ test('setup test exchange learns hidden-until-typing icon Send, replies, stop in
  expect(learned.proposals.busy.selector).toBe('button[aria-label="Stop generating"]');
  expect(learned.proposals.identity).toBeUndefined(); // this lab mode assigns the conversation id at reset, not on send
  expect(learned.proposals.done_selector.selector).toBe('button[aria-label="Copy"]');
- expect(learned.response_text).toBe('Hello.');expect((await lab()).submissions).toBe(1);
+ expect(learned.response_text).toBe('Hello.'); // the lab answers any prompt containing hello with Hello.expect((await lab()).submissions).toBe(1);
  // The learned adapter then works for a real request: Send resolves after typing, completion is corroborated.
  const r=await request(labAdapter({send:'#send',busy:'button[aria-label="Stop generating"]',done_selector:'button[aria-label="Copy"]',completion:'idle',identity:'url'}),'Explain your purpose');
  expect(r.error).toBeUndefined();expect(r.metadata.completion_confidence).toBe('corroborated');

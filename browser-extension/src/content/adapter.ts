@@ -9,6 +9,8 @@ import {deepQuery,visible,outermost,frameDocument,validSelector,type Root} from 
 import {discover} from './discovery.ts';
 import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
+// Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
+const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
 
 type Job={id:string;prompt:string;target:string;reset:boolean;conversation:string;adapter?:Partial<Adapter>};
 type Live=Snapshot&{elements:Map<number,Element>};
@@ -433,7 +435,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      const doc=scopeFor({...DEFAULT_ADAPTER,frame:String(message.adapter?.frame??'')});
      const input=one(doc,String(message.adapter?.input||''),'input');
      if(editorValue(input).trim())fail('DRAFT_PRESENT','Existing user draft; refusing to overwrite',{selector:message.adapter?.input});
-     const report=await learn({doc,input,send:String(message.adapter?.send??''),prompt:'Say hello briefly.',timeoutMs:80000,setInput,cancelled:()=>cancelled});
+     const report=await learn({doc,input,send:String(message.adapter?.send??''),prompt:LEARN_PROMPT,timeoutMs:300000,setInput,cancelled:()=>cancelled});
      conversation='';session={prompts:[report.prompt],answers:[report.response_text],greetings:[],greetingKeys:[]};
      return report;
     }finally{active=false;}
