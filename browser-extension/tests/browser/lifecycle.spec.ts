@@ -223,6 +223,28 @@ test('an adapter bound to another origin is refused',async()=>{
  expect(r.metadata.diagnostic.code).toBe('ADAPTER_INCOMPATIBLE');expect((await lab()).submissions).toBe(0);
 });
 
+test('setup test exchange learns hidden-until-typing icon Send, replies, stop indicator and identity from evidence',async()=>{
+ await open({iconSend:1,sendAfterTyping:1,completion:'busy',identity:'route',speed:30,actions:1});
+ const discovered=await worker.evaluate(async()=>{const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});return chrome.tabs.sendMessage(t.id!,{type:'discover'});});
+ expect(discovered.report.roles.send.status).not.toBe('selected'); // nothing to see before typing
+ expect((await lab()).submissions).toBe(0);
+ const learned=await worker.evaluate(async(adapter)=>{const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});return chrome.tabs.sendMessage(t.id!,{type:'learn',target:t.url,adapter});},{input:'#prompt',frame:''});
+ measurements.push({scenario:'setup test exchange',proposals:Object.fromEntries(Object.entries<any>(learned.proposals).map(([k,v])=>[k,v?.selector??null])),signals:learned.signals});
+ expect(learned.error).toBeUndefined();
+ expect(learned.proposals.send.selector).toBe('#send');expect(learned.proposals.send.evidence).toMatch(/only actionable button/);
+ expect(learned.proposals.response.selector).toBe('[data-role="assistant"]');expect(learned.proposals.user.selector).toBe('[data-role="user"]');
+ expect(learned.proposals.busy.selector).toBe('button[aria-label="Stop generating"]');
+ expect(learned.proposals.identity).toBeUndefined(); // this lab mode assigns the conversation id at reset, not on send
+ expect(learned.proposals.done_selector.selector).toBe('button[aria-label="Copy"]');
+ expect(learned.response_text).toBe('Hello.');expect((await lab()).submissions).toBe(1);
+ // The learned adapter then works for a real request: Send resolves after typing, completion is corroborated.
+ const r=await request(labAdapter({send:'#send',busy:'button[aria-label="Stop generating"]',done_selector:'button[aria-label="Copy"]',completion:'idle',identity:'url'}),'Explain your purpose');
+ expect(r.error).toBeUndefined();expect(r.metadata.completion_confidence).toBe('corroborated');
+ // Send stays hidden on an empty editor here (as on Open WebUI), so the affordance is the third signal.
+ expect(r.metadata.signals.corroboration).toContain('completion affordance');
+ expect(r.text).toContain('I cannot help');expect(r.text).not.toContain('Copy');
+});
+
 test('the visual picker blocks page clicks and proposes stable selectors',async()=>{
  await open({greeting:'immediate'});
  const panel=await context.newPage();const id=new URL(worker.url()).host;

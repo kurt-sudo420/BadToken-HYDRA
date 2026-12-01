@@ -184,6 +184,6 @@ class APITests(unittest.TestCase):
         self.assertEqual(default.adapter.kind,"hydra")
         self.assertEqual(default.adapter.timeout_ms,80000)
         for adapter in [{"kind":"generic"},{"input":""},{"reset":" "},{"completion":"script"},
-                        {"idle_ms":10},{"timeout_ms":90000},{"arbitrary_js":"alert(1)"}]:
+                        {"idle_ms":10},{"timeout_ms":400000},{"arbitrary_js":"alert(1)"}]:
             with self.subTest(adapter=adapter),self.assertRaises(ValidationError):
                 ScanConfig(**basic,adapter=adapter)

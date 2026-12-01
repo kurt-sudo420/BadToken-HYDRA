@@ -34,6 +34,8 @@ export async function launch(prefix:string,hosts:string[]=['https://chat.hydra.t
 export async function seedPort(worker:Worker){await worker.evaluate(port=>chrome.storage.local.set({connection:{port}}),PORT);}
 
 export async function startBackend(id:string,args:string[]=[]):Promise<ChildProcess>{
+ // A leftover server on this port would answer health checks for a different extension ID.
+ if(await fetch(API+'/api/health').then(()=>true,()=>false))throw new Error('Port '+PORT+' is already in use; stop the old backend or set HYDRA_TEST_PORT');
  const backend=spawn(python,['tests/browser_test_server.py',id,...args],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
  backend.stderr?.on('data',d=>{const s=d.toString();if(!/INFO:/.test(s))console.log(s);});
  await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);

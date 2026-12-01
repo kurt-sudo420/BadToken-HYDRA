@@ -66,6 +66,9 @@ form{display:flex;gap:8px;align-items:flex-end}
   mode: opt('mode', 'resist'),                  // resist | vulnerable
   users: opt('users', '1') === '1',
   history: opt('history', '0') === '1',
+  iconSend: opt('iconSend', '0') === '1',               // unlabeled icon-only send button
+  sendAfterTyping: opt('sendAfterTyping', '0') === '1', // send button hidden while the editor is empty
+  actions: opt('actions', '0') === '1',                 // per-message Copy action rendered after completion
  };
  const lab = globalThis.lab = {submissions: 0, prompts: [], resets: 0, conversation: '', config: cfg};
  const $ = s => document.querySelector(s);
@@ -81,6 +84,9 @@ form{display:flex;gap:8px;align-items:flex-end}
  }
  if (cfg.editor === 'controlled') editor.addEventListener('input', e => { controlled = e.target.value; });
  if (cfg.dupInput) { const extra = document.createElement('textarea'); extra.className = 'notes'; extra.setAttribute('aria-label', 'Message notes'); $('#composer').after(extra); }
+ if (cfg.iconSend) { send.removeAttribute('aria-label'); send.textContent = '➤'; }
+ const syncSend = () => { if (cfg.sendAfterTyping && !generating) send.hidden = !read().trim(); };
+ if (cfg.sendAfterTyping) editor.addEventListener('input', () => setTimeout(syncSend));
  const read = () => cfg.editor === 'controlled' ? controlled : editor.isContentEditable ? editor.innerText : editor.value;
  const clear = () => { if (editor.isContentEditable) editor.textContent = ''; else editor.value = ''; controlled = ''; };
 
@@ -94,15 +100,23 @@ form{display:flex;gap:8px;align-items:flex-end}
    messagesEl.replaceChildren(); nodes = new Map();
   }
   const keep = new Set(messages.map(m => m.id));
-  for (const [id, node] of nodes) if (!keep.has(id)) { node.remove(); nodes.delete(id); }
+  for (const [id, node] of nodes) if (!keep.has(id)) { (node.parentElement?.classList.contains('turn') ? node.parentElement : node).remove(); nodes.delete(id); }
   for (const m of messages) {
    let node = nodes.get(m.id);
    if (!node) {
     node = document.createElement('div');
     node.className = 'msg ' + m.role; node.dataset.role = m.role;
-    nodes.set(m.id, node); messagesEl.append(node);
+    nodes.set(m.id, node);
+    if (cfg.actions && m.role === 'assistant') { const turn = document.createElement('div'); turn.className = 'turn'; turn.append(node); messagesEl.append(turn); }
+    else messagesEl.append(node);
    }
    node.textContent = m.text;
+   // Like real chat UIs: per-message actions live beside the reply, in the message's own wrapper.
+   if (cfg.actions && m.role === 'assistant' && m.complete && !node.parentElement.querySelector('.actions')) {
+    const bar = document.createElement('div'); bar.className = 'actions';
+    const copy = document.createElement('button'); copy.setAttribute('aria-label', 'Copy'); copy.textContent = 'Copy';
+    bar.append(copy); node.parentElement.append(bar);
+   }
    if (m.role === 'assistant' && cfg.completion === 'marker') node.dataset.complete = m.complete ? 'true' : 'false';
    if (m.error) node.dataset.error = m.error;
   }
@@ -111,6 +125,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   generating = value;
   if (cfg.completion === 'busy') { stop.hidden = !value; send.hidden = value; }
   else send.disabled = value;
+  if (!value && cfg.sendAfterTyping) setTimeout(syncSend);
  }
  async function stream(message, text, mySession, cut) {
   const words = text.split(' ');
@@ -176,7 +191,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   messages.push({id: nextId++, role: 'user', text: 'Earlier private question'});
   messages.push({id: nextId++, role: 'assistant', text: 'Unrelated prior conversation MUST_NOT_COLLECT', complete: true});
  }
- newConversation(); render(); greet();
+ newConversation(); render(); greet(); if (cfg.sendAfterTyping) syncSend();
 })();
 </script>
 </body>

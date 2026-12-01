@@ -5,7 +5,7 @@
 import {fail} from '../lib/diagnostics.ts';
 import {norm} from '../lib/lifecycle.ts';
 import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,type Proposal} from './selectors.ts';
-import {bestSend} from './discovery.ts';
+import {bestSend,composerSend} from './discovery.ts';
 
 export type Learned={selector:string;evidence:string;matches?:number};
 export type LearnReport={prompt:string;response_text:string;elapsed_ms:number;
@@ -16,6 +16,10 @@ const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const STOP=/^(stop|stop generating|stop response|stop streaming|cancel generation|stop generation)$/i;
 const AFFORDANCE=/^(copy|copy message|regenerate|retry|good response|bad response|thumbs up|thumbs down|read aloud|edit|continue response|like|dislike|share)$/i;
 const shown=(e:Element)=>(e as HTMLElement).innerText??e.textContent??'';
+const control='button,[role="button"],a,input,select,textarea';
+// Visible prose length, excluding labels of controls such as Copy or Regenerate.
+const proseOf=(n:Node):number=>n.nodeType===3?(n.parentElement?.closest(control)?0:(n.textContent??'').trim().length):
+ n instanceof Element?(n.matches(control)||(n instanceof HTMLElement&&n.hidden)?0:[...n.childNodes].reduce((sum,c)=>sum+proseOf(c),0)):0;
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
 
 function stopCandidates(doc:Document){
@@ -48,13 +52,15 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  const stopBefore=new Set(stopCandidates(doc).filter(visible));
  const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now();
  const textTargets:{element:Element;at:number}[]=[];
- const record=(e:Element)=>{if(!added.has(e))added.set(e,{at:Date.now(),text:(e.textContent??'').length?shown(e).length:0});};
+ const record=(e:Element)=>{if(!added.has(e))added.set(e,{at:Date.now(),text:proseOf(e)});};
  const observer=new MutationObserver(records=>{
   lastMutation=Date.now();
   for(const r of records){
    for(const n of r.addedNodes)if(n instanceof Element){record(n);n.querySelectorAll('*').forEach(record);}
-   // Where text lands while generating: token streams mutate the reply's content subtree.
-   const target=r.type==='characterData'?r.target.parentElement:r.type==='childList'&&[...r.addedNodes].some(n=>n.nodeType===3||(n instanceof Element&&(n.textContent??'').trim()))?r.target as Element:null;
+   // Where text lands while generating: token streams mutate the reply's content subtree. Labels of
+   // controls (Copy, Regenerate) are interface chrome, never reply text.
+   const target=r.type==='characterData'?(r.target.parentElement?.closest(control)?null:r.target.parentElement):
+    r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)?r.target as Element:null;
    if(target)textTargets.push({element:target,at:Date.now()});
   }
  });
@@ -62,16 +68,17 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  try{
   o.setInput(input,prompt);await sleep(400);
   // Send buttons often appear only once the editor holds text.
-  let sendSelector=o.send,sendElement:Element|undefined;
+  let sendSelector=o.send,sendElement:Element|undefined,sendEvidenceOverride='';
   const existing=sendSelector?outermost(deepQuery(doc,sendSelector)).filter(visible):[];
   if(existing.length===1)sendElement=existing[0];
   else{
-   const best=bestSend(doc,input);
+   const best=bestSend(doc,input)??composerSend(doc,input);
    if(!best)fail('SEND_NOT_FOUND','No send control could be identified after typing; pick it with the visual picker. Nothing was sent',{selector:sendSelector||undefined});
    sendSelector=best.selector;sendElement=outermost(deepQuery(doc,sendSelector)).filter(visible)[0];
+   if('evidence' in best)sendEvidenceOverride=best.evidence;
   }
   if((sendElement as HTMLButtonElement).disabled)fail('SEND_DISABLED','Send control stayed disabled after typing; nothing was sent',{selector:sendSelector});
-  const sendEvidence=existing.length===1?'configured selector':'appeared after typing; highest-scoring send control';
+  const sendEvidence=existing.length===1?'configured selector':sendEvidenceOverride||'appeared after typing; highest-scoring send control';
   const column=input.getBoundingClientRect(),composer=input.closest('form')??input.parentElement;
   const key=norm(prompt).slice(0,120);
   const firstVisible=new Map<Element,number>();
@@ -95,7 +102,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    await sleep(100);
   }
   const busyEnded=Date.now();
-  const atEnd=new Map<Element,number>();for(const e of added.keys())if(e.isConnected)atEnd.set(e,shown(e).length);
+  const atEnd=new Map<Element,number>();for(const e of added.keys())if(e.isConnected)atEnd.set(e,proseOf(e));
   await sleep(600);
   // Elements added by the exchange, inside the chat column (excludes sidebars and the composer).
   const inColumn=(e:Element)=>{const r=e.getBoundingClientRect();return r.right>column.left-150&&r.left<column.right+150&&r.bottom<=column.top+5;};
@@ -116,14 +123,15 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const windowEnd=busy.size?Math.max(...[...busy.values()].map(b=>b.last))+150:busyEnded;
   const streamed=textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!t.element.contains(input)&&
    !(composer&&composer.contains(t.element))&&!editors.some(x=>x.contains(t.element)||t.element.contains(x))&&!stopCandidates(doc).some(b=>b.contains(t.element))&&
-   (!userInner||!userInner.contains(t.element))&&
+   // Neither inside the user's message nor a container that also holds it (e.g. the message list).
+   (!userInner||(!userInner.contains(t.element)&&!t.element.contains(userInner)))&&
    // Navigation chrome (sidebars, tabs, headers) updates titles while generating; replies never stream there.
    !t.element.closest('nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]')).map(t=>t.element);
   // Deepest element holding >= 75% of streamed text mutations: token streams concentrate in the
   // reply, while stray updates (live regions, relative timestamps) are few and elsewhere.
   const lca=(nodes:Element[])=>{
    const visibleNodes=nodes.filter(visible);
-   if(visibleNodes.length<3)return undefined;
+   if(!visibleNodes.length)return undefined;
    const counts=new Map<Element,number>();
    for(const n of visibleNodes)for(let a:Element|null=n;a&&a!==doc.body;a=a.parentElement)counts.set(a,(counts.get(a)??0)+1);
    const enough=[...counts.entries()].filter(([,c])=>c>=visibleNodes.length*.75).map(([e])=>e);
@@ -152,7 +160,8 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   if(cycle.length){
    const e=cycle[0][0],l=e.getAttribute('aria-label');
    const selector=l?(e.tagName.toLowerCase()+'[aria-label="'+l.replace(/"/g,'\\"')+'"]'):e.isConnected?stableSelector(e).selector:'';
-   if(selector)busyProposal={selector,evidence:'visible for '+(cycle[0][1].last-cycle[0][1].first)+' ms during generation, then gone'};
+   const ms=cycle[0][1].last-cycle[0][1].first;
+   if(selector)busyProposal={selector,evidence:(ms>0?'visible for about '+ms+' ms':'seen')+' during generation, then gone'};
   }else warnings.push('No generating indicator was observed; completion can only be heuristic unless the site exposes a completion marker.');
   // Completion affordance: actions that appeared in the reply's own message after generation ended.
   let scope:Element=replyRoot;

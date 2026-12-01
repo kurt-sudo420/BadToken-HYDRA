@@ -107,6 +107,19 @@ const USER:[string,number,string][]=[
  ['[data-sender="user"]',78,'user sender attribute'],['.user-message',72,'user-message class'],['[class*="user-message" i]',50,'class contains user-message']];
 const BUSY='[data-testid="stop-button"],[aria-label="Stop generating"],[aria-label="Stop streaming"],[aria-label="Stop response"],button[aria-label="Stop"],[data-is-streaming="true"]';
 
+// Composer evidence (setup exchange only): the single actionable button sharing the message box's
+// composer. Icon-only Send buttons are common; the exchange itself then verifies the choice.
+const NOT_SEND=/attach|upload|file|voice|mic|record|emoji|image|camera|settings|menu|more|model|tools?|plus|add|clear|new chat|stop/i;
+export function composerSend(root:Document,input:Element):{selector:string;evidence:string}|undefined {
+ let scope:Element|null=input.parentElement;
+ for(let depth=0;scope&&depth<4;depth++,scope=scope.parentElement){
+  const candidates=outermost(deepQuery(scope,'button,[role="button"],input[type="submit"]')).filter(e=>visible(e)&&!e.contains(input)&&!NOT_SEND.test(label(e)+' '+(e.getAttribute('class')??'')));
+  if(candidates.length>1)return undefined;
+  if(candidates.length===1)return {selector:stableSelector(candidates[0]).selector,evidence:'the only actionable button in the message composer (after typing)'};
+ }
+ return undefined;
+}
+
 // Best send control right now (used after typing, when many sites first reveal Send).
 export function bestSend(root:Document,input:Element):{selector:string;confidence:number}|undefined {
  const r=decide('send',sends(root,input),true,'');

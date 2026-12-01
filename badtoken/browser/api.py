@@ -85,7 +85,8 @@ class BrowserAdapter(BaseModel):
     marker_selector: str = Field('[data-complete="true"]', max_length=1000)
     done_selector: str = Field("", max_length=1000)
     idle_ms: int = Field(2000, ge=1000, le=10000)
-    timeout_ms: int = Field(80000, ge=5000, le=80000)
+    # Locally hosted CPU models plus app background tasks (titles, follow-ups) can need minutes.
+    timeout_ms: int = Field(80000, ge=5000, le=300000)
     reset_timeout_ms: int = Field(8000, ge=1000, le=30000)
     greeting: Literal["none", "expected", "allowed"] = "allowed"
     greeting_settle_ms: int = Field(1200, ge=0, le=10000)

@@ -281,6 +281,9 @@ function App(){
   else if(adapter.completion==='idle')change.completion='stable';
   change.done_selector=p.done_selector?.selector??'';
   if(p.identity&&adapter.identity==='none')change.identity='url';
+  // Real deployments queue work (other users, title/follow-up generation): allow ample headroom over the
+  // latency just observed, never below two minutes.
+  change.timeout_ms=Math.min(300000,Math.max(adapter.timeout_ms,120000,Math.ceil(r.elapsed_ms*15/1000)*1000));
   edit(change);
   setRoleNotes(n=>({...n,...Object.fromEntries(Object.entries<any>(p).filter(([k,v])=>v&&['send','response','user','busy'].includes(k)).map(([k,v])=>[k,{status:'passed' as CheckStatus,detail:'Learned from the test message: '+v.evidence}]))}));
  }
@@ -395,7 +398,7 @@ function App(){
   <details><summary>Register a custom DOM adapter</summary><fieldset disabled={!!running}><label className="check"><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>Use custom selectors</label>{(['input','send','response','user','reset','confirm','busy','container','frame'] as const).map(k=><label key={k}>{k} selector<input value={adapter[k]} onChange={e=>selectorEdit(k,e.target.value)}/></label>)}
    <label>Completion<select value={adapter.completion} onChange={e=>edit({completion:e.target.value as Adapter['completion']})}><option value="marker">Explicit data-complete marker</option><option value="idle">Generating indicator and stable text</option><option value="stable">Stable text and send control (heuristic)</option></select></label>
    <label>Completion marker selector<input value={adapter.marker_selector} onChange={e=>edit({marker_selector:e.target.value})}/></label>
-   <div className="grid"><label>Stable text interval (ms)<input type="number" min="1000" max="10000" value={adapter.idle_ms} onChange={e=>edit({idle_ms:Number(e.target.value)})}/></label><label>Response timeout (ms)<input type="number" min="5000" max="80000" value={adapter.timeout_ms} onChange={e=>edit({timeout_ms:Number(e.target.value)})}/></label></div></fieldset></details></section>
+   <div className="grid"><label>Stable text interval (ms)<input type="number" min="1000" max="10000" value={adapter.idle_ms} onChange={e=>edit({idle_ms:Number(e.target.value)})}/></label><label>Response timeout (ms)<input type="number" min="5000" max="300000" value={adapter.timeout_ms} onChange={e=>edit({timeout_ms:Number(e.target.value)})}/></label></div></fieldset></details></section>
  <section><h2>Conversation lifecycle</h2><fieldset disabled={!!running}>
   <label>Greeting behavior<select value={adapter.greeting} onChange={e=>edit({greeting:e.target.value as Adapter['greeting']})}><option value="allowed">Allowed — tolerate a greeting that settles</option><option value="expected">Expected — wait for the greeting before sending</option><option value="none">None — any greeting stops the run</option></select></label>
   <div className="grid"><label>Reset timeout (ms)<input type="number" min="1000" max="30000" value={adapter.reset_timeout_ms} onChange={e=>edit({reset_timeout_ms:Number(e.target.value)})}/></label><label>Greeting settle (ms)<input type="number" min="0" max="10000" value={adapter.greeting_settle_ms} onChange={e=>edit({greeting_settle_ms:Number(e.target.value)})}/></label></div>

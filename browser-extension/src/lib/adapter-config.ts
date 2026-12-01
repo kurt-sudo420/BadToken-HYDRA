@@ -31,7 +31,7 @@ export const DEFAULT_ADAPTER:Adapter={kind:'hydra',origin:'',version:1,
  idle_ms:2000,timeout_ms:80000,reset_timeout_ms:8000,greeting:'allowed',greeting_settle_ms:1200,
  identity:'none',identity_selector:'',identity_attribute:''};
 
-export const LIMITS={idle_ms:[1000,10000],timeout_ms:[5000,80000],reset_timeout_ms:[1000,30000],greeting_settle_ms:[0,10000]} as const;
+export const LIMITS={idle_ms:[1000,10000],timeout_ms:[5000,300000],reset_timeout_ms:[1000,30000],greeting_settle_ms:[0,10000]} as const;
 
 function range(name:keyof typeof LIMITS,value:number){
  const [low,high]=LIMITS[name];
