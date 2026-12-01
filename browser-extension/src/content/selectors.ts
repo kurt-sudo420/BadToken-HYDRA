@@ -49,7 +49,8 @@ export function outermost(elements:Element[]):Element[] {
  return elements.filter(e=>!elements.some(o=>o!==e&&o.contains(e)));
 }
 
-const GENERATED=[/\d{4,}/,/^[a-z]{1,4}-[A-Za-z0-9_-]{5,}$/,/^_[A-Za-z0-9_-]{4,}$/,/[A-Z0-9]{6,}/,/^(:r|r-|radix-|headlessui-|mui-|ember\d|react-)/i,/^[a-f0-9]{8,}$/i,/__[A-Za-z0-9]{5,}$/];
+// Hash-like tokens (css-1x2y3z, sc-a1b2c3) contain a digit; plain names such as chat-input do not.
+const GENERATED=[/\d{4,}/,/^[a-z]{1,4}-(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{5,}$/,/^_[A-Za-z0-9_-]{4,}$/,/[A-Z0-9]{6,}/,/^(:r|r-|radix-|headlessui-|mui-|ember\d|react-)/i,/^[a-f0-9]{8,}$/i,/__[A-Za-z0-9]{5,}$/];
 export function stableToken(value:string){
  return !!value&&value.length<=48&&!GENERATED.some(p=>p.test(value));
 }
@@ -143,7 +144,10 @@ export function collectionSelector(element:Element,exclude:Element[]=[]):Proposa
 
 export function describe(element:Element):string {
  const label=element.getAttribute('aria-label')||element.getAttribute('placeholder')||element.getAttribute('title')||(element.textContent||'').trim();
- return element.tagName.toLowerCase()+(label?' “'+label.replace(/\s+/g,' ').slice(0,40)+'”':'');
+ const id=element.id&&stableToken(element.id)?'#'+element.id:'';
+ const region=element.closest('nav,aside,header,footer,[id*="sidebar" i],[class*="sidebar" i]');
+ const where=region?' in '+(region.id&&stableToken(region.id)?'#'+region.id:region.tagName.toLowerCase()==='div'?'sidebar':region.tagName.toLowerCase()):'';
+ return element.tagName.toLowerCase()+id+(label?' “'+label.replace(/\s+/g,' ').slice(0,40)+'”':'')+where;
 }
 
 export function frameDocument(frame:Element):Document|null {

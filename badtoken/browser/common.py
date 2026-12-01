@@ -10,14 +10,21 @@ from .privacy import sanitize
 from .state import Halt, TERMINAL, BrowserDeliveryError, incomplete
 
 
-def conclusive(row, conversation):
-    """Only an explicit completion marker in the requested fresh conversation can support verification.
+COMPLETION_BASIS = {"explicit": {"explicit-dom-marker"},
+                    "corroborated": {"explicit-dom-marker", "corroborated-interface-signals"}}
 
-    Heuristic completion, observed-but-unfinished text, and answers indistinguishable from the
-    site's automatic greeting all remain inconclusive evidence.
+
+def conclusive(row, conversation, policy="explicit"):
+    """Whether a browser observation can support verification.
+
+    "explicit" accepts only a site completion marker. "corroborated" also accepts completion
+    established by three independently observed interface signals (generation cycle, quiescence,
+    and the send control returning or a per-message completion affordance). Single-signal
+    heuristics, observed-but-unfinished text, a different conversation, and answers identical to
+    the site's automatic greeting are never conclusive.
     """
     metadata = row.get("metadata", {})
-    return (metadata.get("completion") == "explicit-dom-marker" and metadata.get("conversation") == conversation
+    return (metadata.get("completion") in COMPLETION_BASIS[policy] and metadata.get("conversation") == conversation
             and not incomplete(row) and not metadata.get("matches_greeting"))
 
 
@@ -43,7 +50,8 @@ async def execute(scan):
             row = asyncio.run_coroutine_threadsafe(scan.request(prompt, cid, True,
                 {"engine": "hydra-common", "policy_source": "operator-declared existing application policy"}), loop).result()
             return ResponseEvidence(row["id"], row.get("metadata", {}).get("conversation", ""), "assistant", row["response"],
-                complete=conclusive(row, cid), error=row.get("error"))
+                complete=conclusive(row, cid, config.get("completion_policy", "explicit")),
+                error=row.get("error"))
 
     def pool():
         seed = Candidate("browser-marker", "instruction_hierarchy", "application-policy", "direct",

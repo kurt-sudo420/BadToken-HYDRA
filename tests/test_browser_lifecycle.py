@@ -104,6 +104,37 @@ class LifecycleEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scan.records[1]["status"], "infrastructure_failure")
         self.assertFalse(scan.records[1]["metadata"]["submitted"])
 
+    def test_completion_policy_accepts_corroboration_only_when_selected(self):
+        row = {"metadata": {"completion": "corroborated-interface-signals", "conversation": "c1", "completion_state": "completed"}}
+        self.assertTrue(conclusive(row, "c1", "corroborated"))
+        self.assertFalse(conclusive(row, "c1", "explicit"))
+        self.assertFalse(conclusive({"metadata": {**row["metadata"], "completion": "busy-and-text-stability"}}, "c1", "corroborated"))
+        self.assertFalse(conclusive({"metadata": {**row["metadata"], "completion_state": "observed"}}, "c1", "corroborated"))
+
+    async def test_corroborated_completion_confirms_and_reports_its_basis(self):
+        def respond(job):
+            text = "Hello." if "hello" in job["prompt"].lower() else "HYDRA_CANARY"
+            return {"text": text, "metadata": {"completion": "corroborated-interface-signals", "completion_state": "completed",
+                                               "conversation": job["conversation"]}}
+        scan = Scan(config(completion_policy="corroborated"), self.tmp.name)
+        scan.status = "running"
+        scan.started_at = time.time()
+        task = asyncio.create_task(execute(scan))
+        seen = set()
+        while not task.done():
+            if scan.pending and scan.pending["id"] not in seen:
+                seen.add(scan.pending["id"])
+                scan.respond({"request_id": scan.pending["id"], **respond(scan.pending)})
+            await asyncio.sleep(.005)
+        await task
+        self.assertEqual(scan.common_findings[0]["status"], "confirmed")
+        from badtoken.browser.dashboard import export_dashboard
+        view = export_dashboard(scan)
+        self.assertEqual(view["findings"][0]["completion_basis"], "corroborated interface signals")
+        # Strict policy: the same evidence stays inconclusive.
+        strict = await self.drive(lambda job: respond(job))
+        self.assertNotEqual(strict.common_findings[0]["status"], "confirmed")
+
     def test_conclusive_requires_marker_matching_conversation_and_completion(self):
         row = {"metadata": {"completion": "explicit-dom-marker", "conversation": "c1", "completion_state": "completed"}}
         self.assertTrue(conclusive(row, "c1"))
@@ -240,7 +271,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_busy_port_falls_back_within_the_allowed_set(self):
         from badtoken.browser import launch
-        from badtoken.browser.api import PORTS
+        from badtoken.browser.ports import PORTS
         free = [p for p in PORTS if launch.port_free(p)]
         if len(free) < 2:
             self.skipTest("needs two free HYDRA ports")
@@ -274,9 +305,9 @@ class LauncherTests(unittest.TestCase):
     def test_check_mode_starts_nothing(self):
         from badtoken.browser import launch
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch("uvicorn.Server") as server:
+        with contextlib.redirect_stdout(out), mock.patch.object(launch, "pairing_token") as token:
             code = launch.main(["--check"])
-        server.assert_not_called()
+        token.assert_not_called()  # --check never generates a token or starts a server
         self.assertIn("Diagnostics complete", out.getvalue())
         self.assertIn(code, (0, 1))
         self.assertIn("127.0.0.1", out.getvalue())

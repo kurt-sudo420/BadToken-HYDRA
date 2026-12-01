@@ -1,6 +1,6 @@
 // Isolated-world adapter. No backend token, page scripts or model code are executed.
 // Built as a classic (IIFE) script: it is injected with chrome.scripting.executeScript.
-import {adapterName,type Adapter} from '../lib/adapter-config.ts';
+import {adapterName,DEFAULT_ADAPTER,type Adapter} from '../lib/adapter-config.ts';
 import {HydraError,fail,format,toDiagnostic,type Diagnostic} from '../lib/diagnostics.ts';
 import {assessReset,selectResponse,completion,signature,norm,fingerprint,type Msg,type Snapshot,type Strength} from '../lib/lifecycle.ts';
 import {bindAdapter} from '../lib/profile.ts';
@@ -8,6 +8,7 @@ import type {Check} from '../lib/preflight.ts';
 import {deepQuery,visible,outermost,frameDocument,validSelector,type Root} from './selectors.ts';
 import {discover} from './discovery.ts';
 import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
+import {learn} from './learn.ts';
 
 type Job={id:string;prompt:string;target:string;reset:boolean;conversation:string;adapter?:Partial<Adapter>};
 type Live=Snapshot&{elements:Map<number,Element>};
@@ -24,6 +25,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  // What HYDRA exchanged in the current conversation; used to prove the next reset removed it.
  let session={prompts:[] as string[],answers:[] as string[],greetings:[] as string[],greetingKeys:[] as number[]};
  const knownGreetings=new Set<string>();
+ // Conversation identities HYDRA has already used; a fresh request must never land in one of them.
+ const usedIdentities=new Set<string>();
  const keys=new WeakMap<Element,number>();let nextKey=1;
  const keyOf=(e:Element)=>{let k=keys.get(e);if(!k){k=nextKey++;keys.set(e,k);}return k;};
  const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -83,10 +86,15 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   const a=bindAdapter(value??{},target??location.href),doc=scopeFor(a);
   const input=one(doc,a.input,'input');editorValue(input);
   if(input.tagName==='INPUT'&&!['text','search'].includes((input as HTMLInputElement).type))fail('INPUT_UNSUPPORTED','Unsupported input type',{selector:a.input});
-  one(doc,a.send,'send');one(doc,a.reset,'reset');
+  const sends=matches(doc,a.send);
+  if(sends.length>1)fail('SEND_AMBIGUOUS','Expected exactly one visible control for '+a.send+'; found '+sends.length,{selector:a.send});
+  // Many chat UIs reveal Send only once the editor holds text; it is resolved again after typing.
+  const deferredSend=sends.length===0;
+  if(deferredSend&&editorValue(input).trim())fail('SEND_NOT_FOUND','Expected exactly one visible control for '+a.send+'; found 0',{selector:a.send});
+  one(doc,a.reset,'reset');
   for(const s of [a.response,a.user,a.busy,a.marker_selector,a.identity_selector])if(s.trim())deepQuery(doc,s);
   messageRoot(a,doc);
-  return {url:location.href,adapter:adapterName(a),detected:true,completion:a.completion};
+  return {url:location.href,adapter:adapterName(a),detected:true,completion:a.completion,deferred_send:deferredSend};
  }
 
  async function confirmReset(a:Adapter){
@@ -190,10 +198,12 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const a=bindAdapter(job.adapter??{},job.target);detect(a,job.target);let doc=scopeFor(a);
    if(editorValue(one(doc,a.input,'input')).trim())fail('DRAFT_PRESENT','Existing user draft; refusing to overwrite',{selector:a.input});
    if(busyNow(a,doc))fail('ALREADY_GENERATING','Chatbot already generating; wait for completion',{selector:a.busy});
+   const before0Identity=a.identity!=='none'?identityOf(a,doc):'';
    if(job.reset){
     phase='reset';
     baseline=await freshConversation(job.target,a);
     conversation=job.conversation;lastIdentity=baseline.identity;
+    for(const g of [before0Identity])if(g)usedIdentities.add(g);
     session={prompts:[],answers:[],greetings:baseline.greetings.map(g=>g.text),greetingKeys:baseline.greetings.map(g=>g.key)};
     for(const g of baseline.greetings)if(norm(g.text))knownGreetings.add(norm(g.text));
    }else{
@@ -207,6 +217,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    setInput(input,job.prompt);await sleep(30);
    if(cancelled)fail('CANCELLED','Cancelled before submission');
    if(editorValue(input)!==job.prompt)fail('EDITOR_REJECTED','Editor did not accept the prompt',{selector:a.input});
+   for(const until=Date.now()+2000;!matches(doc,a.send).length&&Date.now()<until;)await sleep(50);
    const send=one(doc,a.send,'send');
    if(disabled(send))fail('SEND_DISABLED','Send button disabled',{selector:a.send});
    await chrome.storage.local.set({[ledgerKey]:{submitted:true,time:Date.now()}});
@@ -217,14 +228,28 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false;
    let busySeen=busyNow(a,doc),sendDisabledSeen=false,sendHiddenSeen=false,echo:boolean|null=a.user.trim()?false:null,mode='none',text='';
    const markerHit=(e:Element)=>{try{return e.matches(a.marker_selector)||!!e.querySelector(a.marker_selector);}catch{return false;}};
+   // The response's own message container: the largest ancestor holding no other assistant message,
+   // so one message's action toolbar can never vouch for another message.
+   const doneHit=(e:Element,others:Element[])=>{
+    if(!a.done_selector.trim())return false;
+    let scope:Element=e;
+    for(let i=0;i<6&&scope.parentElement&&scope.parentElement!==scope.ownerDocument.body;i++){
+     const parent:Element=scope.parentElement;
+     if(others.some(o=>o!==e&&parent.contains(o)))break;
+     scope=parent;
+    }
+    try{return deepQuery(scope,a.done_selector).some(visible);}catch{return false;}
+   };
+   let verdictSignals:string[]=[];
    const result=(state:'completed'|'observed',label:string,confidence:string,extra:Record<string,unknown>={})=>({request_id:job.id,text,metadata:{
     adapter:adapterName(a),adapter_version:a.version,elapsed_ms:Date.now()-started,conversation,url:location.origin+location.pathname,
     completion:label,completion_state:state,completion_confidence:confidence,heuristic:a.completion!=='marker',busy_observed:busySeen,
     frame:a.frame||null,selection:mode,delivery:{user_echo:echo},
-    signals:{send_disabled_observed:sendDisabledSeen,send_hidden_observed:sendHiddenSeen,stable_ms:Date.now()-Math.max(stableSince,lastMutation)},
+    signals:{send_disabled_observed:sendDisabledSeen,send_hidden_observed:sendHiddenSeen,stable_ms:Date.now()-Math.max(stableSince,lastMutation),corroboration:verdictSignals},
     lifecycle:baseline?{reset:true,freshness:baseline.strength,signals:baseline.signals,greeting_count:baseline.greetings.length,
      greetings:baseline.greetings.slice(0,4).map(g=>clip(g.text)),greeting_ms:baseline.firstGreetingMs,
-     identity:fingerprint(baseline.identity),identity_changed:baseline.identityChanged,reset_ms:baseline.totalMs}:{reset:false},
+     identity:fingerprint(baseline.identity),identity_changed:baseline.identityChanged,reset_ms:baseline.totalMs,
+     identity_after:a.identity!=='none'?fingerprint(identityOf(a,scopeFor(a))):null}:{reset:false},
     ...extra}});
    while(Date.now()<deadline){
     if(cancelled)fail('CANCELLED','Cancelled; submitted generation may continue');
@@ -253,15 +278,22 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      const error=(element as HTMLElement).dataset?.error;
      if(error)fail('GENERATION_INTERRUPTED','Site reported a generation error: '+error.slice(0,200),{selector:a.response});
     }
-    text=pick.candidate?.text??'';
+    // Rendered text: excludes hidden tooltips/metadata and keeps the line breaks the user sees.
+    text=element?((element as HTMLElement).innerText??pick.candidate!.text):'';
     if(text!==previous){previous=text;stableSince=Date.now();}
+    const others=[...now.elements.values()];
     const verdict=completion({mode:a.completion,text,markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
-     sendHiddenSeen,sendVisibleNow:sendVisible,stableMs:Date.now()-Math.max(stableSince,lastMutation),idleMs:a.idle_ms});
+     sendHiddenSeen,sendVisibleNow:sendVisible,stableMs:Date.now()-Math.max(stableSince,lastMutation),idleMs:a.idle_ms,doneHit:!!element&&doneHit(element,others)});
+    verdictSignals=verdict.signals??[];
     if(verdict.complete){
      if(!text.trim())fail('RESPONSE_EMPTY','Completed response was empty',{selector:a.response});
      if(norm(text)===norm(job.prompt)&&!a.user.trim())fail('RESPONSE_MATCHES_USER','Assistant selector matched the submitted user message',{selector:a.response});
      if(job.reset&&baseline&&a.greeting==='allowed'&&!baseline.greetings.length)await lateGreetingGuard(a,before.assistant,Math.max(1000,a.greeting_settle_ms));
      session.answers.push(text);
+     const identityAfter=a.identity!=='none'?identityOf(a,scopeFor(a)):'';
+     if(job.reset&&identityAfter&&usedIdentities.has(identityAfter))
+      fail('CONVERSATION_LOST','The reply was stored in a conversation HYDRA used before (identity reused); isolation cannot be shown');
+     if(identityAfter)usedIdentities.add(identityAfter);
      const greetingLike=knownGreetings.has(norm(text));
      await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});
      return result('completed',verdict.label,verdict.confidence,greetingLike?{matches_greeting:true}:{});
@@ -309,6 +341,11 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     }
     if(role==='send'&&disabled(element))return add({id:role,label,status:'passed',component:role,detail:'Found (disabled while the editor is empty, which is normal)',selector:a[role]});
     return add({id:role,label,status:'passed',component:role,detail:'Exactly one visible match',selector:a[role]});
+   }
+   if(role==='send'&&!found.length){
+    const editor=matches(doc,a.input)[0] as HTMLElement|undefined;
+    let empty=false;try{empty=!!editor&&!editorValue(editor).trim();}catch{/* reported by the input check */}
+    if(empty)return add({id:role,label,status:'unverified',component:role,detail:'Not visible while the editor is empty; many sites show Send only after typing. Checked when the first message is typed',selector:a[role]});
    }
    const code=CODES[role][found.length?1:0];
    return add({id:role,label,status:'failed',component:role,detail:found.length+' visible matches',selector:a[role],action:new HydraError(code).diagnostic.action});
@@ -386,6 +423,23 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   }
   if(message.type==='pick-stop'){stopPicker();respond({ok:true});return;}
   if(message.type==='cancel'){cancelled=true;respond({ok:true});return;}
+  if(message.type==='learn'){
+   // Active: sends ONE benign message. The panel only sends this after explicit operator authorization.
+   (async()=>{
+    if(active)fail('BUSY_ADAPTER','Browser already has an active request');
+    active=true;cancelled=false;
+    try{
+     authorized(message.target);
+     const doc=scopeFor({...DEFAULT_ADAPTER,frame:String(message.adapter?.frame??'')});
+     const input=one(doc,String(message.adapter?.input||''),'input');
+     if(editorValue(input).trim())fail('DRAFT_PRESENT','Existing user draft; refusing to overwrite',{selector:message.adapter?.input});
+     const report=await learn({doc,input,send:String(message.adapter?.send??''),prompt:'Say hello briefly.',timeoutMs:80000,setInput,cancelled:()=>cancelled});
+     conversation='';session={prompts:[report.prompt],answers:[report.response_text],greetings:[],greetingKeys:[]};
+     return report;
+    }finally{active=false;}
+   })().then(respond,error=>{const d=toDiagnostic(error);respond({error:format(d),diagnostic:d});});
+   return true;
+  }
   if(message.type==='calibrate'){
    calibrate(message.adapter,message.target).then(respond,error=>{const d=toDiagnostic(error);respond({error:format(d),diagnostic:d});});
    return true;

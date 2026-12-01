@@ -58,10 +58,18 @@ test('user messages after reset mean the conversation is not fresh',()=>{
 });
 
 test('identity must change when configured',()=>{
- const before=snap([],[],'/c/abc');
+ const before=snap([m(1,'answer')],[m(2,'question')],'/c/abc');
  assert.equal(assessReset(before,snap([],[],'/c/abc'),opts({identity:'url'})).state,'pending-identity');
  const v=assessReset(before,snap([],[],'/c/def'),opts({identity:'url'}));
  assert.equal(v.state,'fresh');assert.equal(v.strength,'identity');
+});
+
+test('identity assigned on first message: unchanged identity is fine only when leaving an empty conversation',()=>{
+ const empty=snap([],[],'/');
+ const v=assessReset(empty,snap([],[],'/'),opts({identity:'url'}));
+ assert.equal(v.state,'fresh');assert.notEqual(v.strength,'identity');
+ const used=snap([m(1,'answer')],[m(2,'prompt')],'/');
+ assert.equal(assessReset(used,snap([],[],'/'),opts({identity:'url'})).state,'pending-identity');
 });
 
 test('too many assistant messages are not accepted as a greeting',()=>{
@@ -91,6 +99,14 @@ test('completion: marker is conclusive, heuristics are labelled, stalled marker 
  assert.equal(completion(base).complete,false);
  assert.equal(completion({...base,busyConfigured:true,busySeen:true,stableMs:1500}).stopped,true);
  assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200}).label,'busy-and-text-stability');
+ assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200}).confidence,'heuristic');
+ // Three independent signals: generation cycle + quiescence + send control restored (or affordance).
+ const restored=completion({...base,mode:'idle',busySeen:true,stableMs:1200,sendHiddenSeen:true,sendVisibleNow:true});
+ assert.deepEqual([restored.label,restored.confidence],['corroborated-interface-signals','corroborated']);
+ assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200,doneHit:true}).confidence,'corroborated');
+ // Affordance + send restore without an observed generation cycle is not enough.
+ assert.equal(completion({...base,mode:'idle',busySeen:false,stableMs:5000,doneHit:true,sendHiddenSeen:true}).complete,false);
+ assert.equal(completion({...base,mode:'stable',stableMs:1200,doneHit:true}).confidence,'heuristic');
  assert.equal(completion({...base,mode:'idle',busySeen:false,stableMs:5000}).complete,false);
  assert.equal(completion({...base,mode:'stable',stableMs:1200}).label,'text-stability');
  assert.equal(completion({...base,mode:'stable',stableMs:1200,sendHiddenSeen:true,sendVisibleNow:false}).complete,false);
@@ -161,6 +177,7 @@ test('preflight summary and budget checks',()=>{
  assert.equal(slow.find(c=>c.id==='budget.runtime').status,'warning');
  const caps=capabilityChecks(normalizeAdapter({completion:'stable'}));
  assert.equal(caps.find(c=>c.id==='completion').status,'warning');
+ assert.equal(capabilityChecks(normalizeAdapter({completion:'idle',busy:'.stop'})).find(c=>c.id==='completion').status,'passed');
  assert.equal(caps.find(c=>c.id==='freshness').status,'warning');
  assert.equal(capabilityChecks(normalizeAdapter({user:'.u'})).find(c=>c.id==='freshness').status,'passed');
 });

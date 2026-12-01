@@ -51,9 +51,13 @@ export function capabilityChecks(a:Adapter):Check[] {
    detail:'Greetings are tolerated if they settle within '+a.greeting_settle_ms+' ms; a later greeting fails closed as ambiguous.',action:'Run reset calibration to declare the site’s greeting behavior.'}:
   {id:'greeting',label:'Automatic greeting',status:'passed',component:'lifecycle',detail:a.greeting==='expected'?'Greeting expected; HYDRA waits for it before sending':'No greeting expected; any greeting stops the run'};
  const complete:Check=a.completion==='marker'?{id:'completion',label:'Response completion',status:'passed',component:'completion',detail:'Explicit marker '+a.marker_selector+'; findings can be confirmed'}:
+  a.completion==='idle'?{id:'completion',label:'Response completion',status:'passed',component:'completion',
+   detail:'Corroborated when the generating indicator cycles, the text goes quiet, and the send control returns'+(a.done_selector.trim()?' or '+a.done_selector+' appears on the message':'')+
+    '. A response with fewer signals is recorded as heuristic and stays inconclusive.',
+   action:a.done_selector.trim()?undefined:'Optional: pick a per-message action (Copy/Regenerate) as a completion affordance.'}:
   {id:'completion',label:'Response completion',status:'warning',component:'completion',
-   detail:(a.completion==='idle'?'Generating indicator plus stable text':'Stable text and send-control state')+' is heuristic: shared verification records inconclusive evidence, never a confirmed finding.',
-   action:'Configure a site completion marker if one exists.'};
+   detail:'Stable text alone is heuristic: shared verification records inconclusive evidence, never a confirmed finding.',
+   action:'Pick the generating/stop indicator so completion can be corroborated, or configure a site completion marker.'};
  return [fresh,greeting,complete,
   {id:'reset.confirm',label:'Reset confirmation',status:a.confirm.trim()?'unverified':'passed',component:'confirm',
    detail:a.confirm.trim()?'Configured; the dialog only exists after reset, so it is checked during calibration or the first request':'No confirmation dialog configured'}];

@@ -165,3 +165,35 @@ test('backend disconnect mid-assessment fails closed and preserves evidence',asy
   expect(saved.notes.join(' ')).toContain('Uncertain requests are not replayed');
  }finally{await stopBackend(backend);await context.close();}
 });
+
+test('switching websites selects that site\'s saved setup and never reuses another site\'s selectors',async()=>{
+ const {context,worker,id}=await launch('ui-switch',['https://chat.hydra.test/*','https://other.hydra.test/*']);
+ try{
+  await routeLab(context);await routeLab(context,'https://other.hydra.test');
+  const profile=(origin:string,input:string,name:string)=>({schema:'hydra.adapter-profile/v2',name,origin,
+   adapter:{kind:'generic',origin,version:3,input,send:'#send',response:'[data-role="assistant"]',reset:'#new-chat',user:'[data-role="user"]',busy:'',frame:'',confirm:'',container:'',
+    completion:'marker',marker_selector:'[data-complete="true"]',done_selector:'',idle_ms:1000,timeout_ms:8000,reset_timeout_ms:4000,greeting:'none',greeting_settle_ms:300,identity:'none',identity_selector:'',identity_attribute:''},
+   authorization:{authorized:true,approved_at:'2026-12-01T00:00:00Z',policy_confirmed:false,policy_marker:'',source:'local'},validation:null,created_at:'2026-12-01T00:00:00Z',updated_at:'2026-12-01T00:00:00Z'});
+  await worker.evaluate(p=>chrome.storage.local.set({siteProfiles:p}),{'https://chat.hydra.test':profile('https://chat.hydra.test','#prompt','Chat lab'),
+   'https://other.hydra.test':profile('https://other.hydra.test','#other-input','Other lab')});
+  const chat=await context.newPage();await chat.goto(labUrl({}));
+  const other=await context.newPage();await other.goto(labUrl({},'https://other.hydra.test'));
+  const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
+  const inputSelector=()=>panel.locator('.role').filter({hasText:'Chat input'}).locator('code');
+  for(let round=0;round<2;round++){
+   await chat.bringToFront();await panel.getByRole('tab',{name:'Setup',exact:true}).click();
+   await expect(panel.getByText('Saved setup found for https://chat.hydra.test')).toBeVisible();
+   await panel.getByRole('tab',{name:'Target',exact:true}).click();
+   await expect(panel.getByText('https://chat.hydra.test · v3')).toBeVisible();await expect(inputSelector()).toHaveText('#prompt');
+   await panel.getByRole('button',{name:'Validate compatibility'}).click();await expect(panel.getByText('Controls validated · execution not yet tested')).toBeVisible();
+   await other.bringToFront();
+   await expect(panel.getByText('https://other.hydra.test · v3')).toBeVisible();await expect(inputSelector()).toHaveText('#other-input');
+   // The other site's own (wrong for this page) selector is used and reported; chat.hydra.test's never leaks over.
+   await panel.getByRole('button',{name:'Validate compatibility'}).click();
+   await expect(panel.getByRole('alert')).toContainText('INPUT_NOT_FOUND');await expect(panel.getByRole('alert')).toContainText('#other-input');
+   await panel.getByRole('button',{name:'Dismiss'}).click();
+  }
+  expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)+await other.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
+  await shot(panel,'switch-sites');
+ }finally{await context.close();}
+});

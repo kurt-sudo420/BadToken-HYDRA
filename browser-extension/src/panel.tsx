@@ -9,7 +9,7 @@ import {budgetChecks,capabilityChecks,summarize,type Check} from './lib/prefligh
 import {backend,page,diagnosticOf} from './panel/client.ts';
 import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
 
-const TABS=['Scanner','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
+const TABS=['Setup','Scanner','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
 type RoleKey='input'|'send'|'response'|'user'|'reset'|'confirm'|'busy'|'container'|'frame';
 const ROLES:[RoleKey,string,boolean][]=[['input','Chat input',true],['send','Send button',true],['response','Assistant response',true],
@@ -28,7 +28,7 @@ const now=()=>new Date().toISOString();
 const originOf=(url?:string)=>{try{return url?new URL(url).origin:'';}catch{return '';}};
 
 function App(){
- const [page_,setPage]=useState<Tab>('Scanner'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
+ const [page_,setPage]=useState<Tab>('Setup'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
  const [error,setError]=useState<Diagnostic|null>(null),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
  const discoveryGeneration=useRef(0);
  const [name,setName]=useState('Authorized chatbot'),[target,setTarget]=useState(''),[tab,setTab]=useState<number>();
@@ -44,6 +44,7 @@ function App(){
  const [scan,setScan]=useState<any>(),[events,setEvents]=useState<any[]>([]),[history,setHistory]=useState<any[]>([]),[query,setQuery]=useState(''),[activity,setActivity]=useState<any>();
  const [retention,setRetention]=useState(7),[redactions,setRedactions]=useState(''),[redactIds,setRedactIds]=useState(true);
  const [preflight,setPreflight]=useState<Check[]>([]),[activeOk,setActiveOk]=useState(false),[notes,setNotes]=useState<Record<string,string>>({}),[importNote,setImportNote]=useState('');
+ const [learned,setLearned]=useState<any>(),[learnOk,setLearnOk]=useState(false),[portNote,setPortNote]=useState(''),[setupReady,setSetupReady]=useState(false);
  const running=scan&&!terminal(scan.status);
  const api=useMemo(()=>backend(port,token),[port,token]);
  const candidateOrigin=originOf(candidate?.url);
@@ -103,6 +104,7 @@ function App(){
  // A different website never inherits an adapter, approval, check or result.
  useEffect(()=>{
   setAuthorized(false);setPolicy(false);setCompat('Not validated');setDomChecks([]);setDiscovery(undefined);setRoleNotes({});setCalibration(undefined);setPreflight([]);
+  setLearned(undefined);setLearnOk(false);setSetupReady(false);
   const saved=candidateOrigin?profilesRef.current[candidateOrigin]:undefined;
   setManual(false);
   if(saved){setName(saved.name);setAdapter(saved.adapter);}else setAdapter(DEFAULT_ADAPTER);
@@ -117,7 +119,8 @@ function App(){
  async function ready(request=true){
   const t=candidate;if(t?.id===undefined||!t.url)throw new HydraError('TARGET_CHANGED','No chatbot tab detected. Open Target and click Detect active chatbot tab.');
   const url=new URL(t.url);if(url.username||url.password)throw new HydraError('TARGET_UNSUPPORTED','URLs containing credentials are unsupported.');
-  const pattern=[url.protocol+'//'+url.hostname+'/*'];
+  // Exactly the authorized origin (including its port), never every port on the host.
+  const pattern=[url.origin+'/*'];
   const granted=request?await chrome.permissions.request({origins:pattern}):await chrome.permissions.contains({origins:pattern});
   if(!granted)throw new HydraError('SITE_PERMISSION','Site access was not granted.');
   const live=await chrome.tabs.get(t.id);
@@ -192,7 +195,9 @@ function App(){
  async function calibrate(){
   if(!calibrateOk)throw new HydraError('TARGET_UNAUTHORIZED','Confirm that HYDRA may click New chat before calibrating.');
   const t=await ready();
-  setCalibration(await page(t.id,{type:'calibrate',target:t.url,adapter:bindAdapter({...adapter,origin:''},t.url)}));
+  const result=await page(t.id,{type:'calibrate',target:t.url,adapter:bindAdapter({...adapter,origin:''},t.url)});
+  setCalibration(result);
+  return result;
  }
  // Passive: backend state, extension permissions, read-only DOM inspection and configuration math.
  async function runPreflight(){
@@ -211,7 +216,7 @@ function App(){
    try{a=bindAdapter(manual?adapter:saved?.adapter??adapter,candidate.url);}catch(e){const d=diagnosticOf(e);checks.push({id:'adapter',label:'Adapter profile',status:'failed',component:'adapter',detail:d.cause,action:d.action});}
    if(a){
     const url=new URL(candidate.url);
-    if(!await chrome.permissions.contains({origins:[url.protocol+'//'+url.hostname+'/*']}))checks.push({id:'site',label:'Site access',status:'failed',component:'authorization',detail:'Extension has no access to '+origin,action:'Click Validate compatibility on Target to grant access.'});
+    if(!await chrome.permissions.contains({origins:[url.origin+'/*']}))checks.push({id:'site',label:'Site access',status:'failed',component:'authorization',detail:'Extension has no access to '+origin,action:'Click Validate compatibility on Target to grant access.'});
     else{
      await chrome.scripting.executeScript({target:{tabId:candidate.id},files:['adapter.js']});
      checks.push(...(await page<{checks:Check[]}>(candidate.id,{type:'preflight',target:candidate.url,adapter:a})).checks);
@@ -250,6 +255,42 @@ function App(){
   setImportNote(incoming.length+' profile(s) imported unauthorized and unvalidated'+(rejected.length?'; rejected: '+rejected.join('; '):'')+'. Validate and authorize on each site before use.');
  }
  async function removeProfile(origin:string){const next={...profilesRef.current};delete next[origin];await saveProfiles(next);}
+ // Guided setup ------------------------------------------------------------------------------
+ // Probe the allowed loopback ports: a HYDRA backend answers /api/health with 401 without a token.
+ async function findBackend(){
+  const found:number[]=[];
+  for(const p of PORTS){try{const r=await fetch(httpBase(p)+'/api/health',{signal:AbortSignal.timeout(1500)});if(r.status===401||r.status===200)found.push(p);}catch{/* nothing listening */}}
+  if(!found.length){setPortNote('No HYDRA backend found on ports '+PORTS.join(', ')+'. Start it with scripts\\windows\\hydra-live.cmd (or python -m badtoken.browser.launch) and click Find backend again.');return;}
+  const chosen=found.includes(port)?port:found[0];setPort(chosen);
+  setPortNote(found.length===1?'Backend found on port '+chosen+'.':'Backends found on ports '+found.join(', ')+'; using '+chosen+'. The launcher prints the port it started on.');
+ }
+ // Permission + passive detection in one step (the permission request stays the first await).
+ async function allowAndDetect(){
+  if(!authorized)throw new HydraError('TARGET_UNAUTHORIZED','Confirm that you own this website or have permission to assess it.');
+  await discover();
+ }
+ // Active, separately confirmed: one benign message to learn controls an empty chat cannot show.
+ async function learnExchange(){
+  if(!learnOk)throw new HydraError('TARGET_UNAUTHORIZED','Confirm the test message before HYDRA sends it.');
+  const t=await ready();
+  const r=await page(t.id,{type:'learn',target:t.url,adapter:{...adapter,origin:''}});
+  setLearned(r);
+  const p=r.proposals??{},change:Partial<Adapter>={kind:'generic'};
+  if(p.send)change.send=p.send.selector;if(p.response)change.response=p.response.selector;if(p.user)change.user=p.user.selector;
+  if(p.busy){change.busy=p.busy.selector;if(adapter.completion!=='marker')change.completion='idle';}
+  else if(adapter.completion==='idle')change.completion='stable';
+  change.done_selector=p.done_selector?.selector??'';
+  if(p.identity&&adapter.identity==='none')change.identity='url';
+  edit(change);
+  setRoleNotes(n=>({...n,...Object.fromEntries(Object.entries<any>(p).filter(([k,v])=>v&&['send','response','user','busy'].includes(k)).map(([k,v])=>[k,{status:'passed' as CheckStatus,detail:'Learned from the test message: '+v.evidence}]))}));
+ }
+ async function checkAndSave(){await inspect(true);await runPreflight();setSetupReady(true);}
+ function useSaved(){
+  const p=profiles[candidateOrigin];if(!p)return;
+  setAdapter(p.adapter);setName(p.name);setManual(true);
+  if(p.authorization.authorized&&p.authorization.source==='local'){setAuthorized(true);setPolicy(policyConfirmed(p,marker));}
+  setRoleNotes(Object.fromEntries(ROLES.filter(([k])=>p.adapter[k]).map(([k])=>[k,{status:'passed' as CheckStatus,detail:'From saved setup v'+p.adapter.version}])));
+ }
  const rows=scan?.records??[],groups=scan?.findings??[],reviews=scan?.reviews??{},verified=groups.filter((g:any)=>g.status==='confirmed').length||rows.filter((r:any)=>r.status==='verified_vulnerable').length;
  const duplicates=scan?.assessment?.duplicate_candidates_skipped===undefined?'—':scan.assessment.duplicate_candidates_skipped+(scan.assessment.confirmed_identity_candidates_skipped??0);
  const search=(v:unknown)=>JSON.stringify(v).toLowerCase().includes(query.toLowerCase());
@@ -274,7 +315,64 @@ function App(){
  <nav aria-label="Workbench tabs">{TABS.map(t=><button key={t} role="tab" aria-selected={page_===t} onClick={()=>navigate(t)}>{t}</button>)}</nav>
  {error&&<DiagnosticView d={error} onDismiss={()=>setError(null)}/>}{recovery&&<div className="notice">{recovery}</div>}
  {picking&&<div className="notice picking">Selecting <b>{ROLES.find(r=>r[0]===picking)?.[1]}</b> in the page. Hover to highlight, click to choose, ↑ selects the parent, Esc cancels. Clicks never reach the site. <button className="link" onClick={()=>guarded(cancelPick)}>Cancel</button></div>}
- {!connected&&page_!=='Settings'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the token from the HYDRA Live launcher.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
+ {!connected&&page_!=='Settings'&&page_!=='Setup'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the token from the HYDRA Live launcher.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
+ {page_==='Setup'&&(()=>{
+  const saved=profiles[candidateOrigin];
+  const required:[RoleKey,string][]=[['input','Message box'],['send','Send button'],['response','Chatbot replies'],['reset','New chat button']];
+  const optional:[RoleKey|'done_selector',string][]=[['user','Your messages'],['busy','Stop / generating indicator'],['done_selector','Reply-finished action (e.g. Copy)']];
+  const roleState=(k:RoleKey)=>roleNotes[k]?.status??(adapter.origin===candidateOrigin&&adapter[k]?'unverified':'failed');
+  const resolved=(k:RoleKey)=>roleState(k)==='passed'||(k==='send'&&roleState(k)==='unverified');
+  const detected=adapter.origin===candidateOrigin&&!!candidateOrigin;
+  const controlsOk=detected&&required.every(([k])=>resolved(k));
+  const steps=[connected,!!candidate,detected,controlsOk,!!calibration||adapter.greeting!=='allowed',setupReady];
+  const current=steps.findIndex(x=>!x);
+  // A render helper, not a component: a component defined here would remount (and drop input focus) on every render.
+  const summaries=['Connected on port '+port,candidate?.url??'',adapter.origin===candidateOrigin?'Controls detected on '+candidateOrigin:'',
+   'Message box, send button, replies and New chat confirmed'+(learned?' · test reply seen: “'+String(learned.response_text).slice(0,80)+'”':''),{none:'No automatic greeting; HYDRA stops if one ever appears',expected:'Greets every new conversation; HYDRA waits for the greeting and keeps it out of the evidence',
+    allowed:'Tolerates a greeting that settles'}[adapter.greeting]+(calibration?' (measured, applied)':''),''];
+  const step=(n:number,title:string,children:React.ReactNode)=><section key={n} className={'step'+(steps[n]?' done':'')+(n===current?' current':'')}>
+   <h2><span className="step-n">{steps[n]?'✓':n+1}</span>{title}</h2>
+   {steps[n]&&n!==current&&summaries[n]&&<p className="step-summary">{summaries[n]}</p>}
+   {(n===current||!steps[n]||n===5)&&children}</section>;
+  return <>
+  <p className="muted">Six steps. HYDRA explains each one and never sends a message without a separate confirmation.</p>
+  {step(0,'Connect to the HYDRA backend',<><p className="muted">Start the backend on this computer first (scripts\windows\hydra-live.cmd). It copies a pairing token to your clipboard.</p>
+   <div className="buttons"><button disabled={busy} onClick={()=>guarded(findBackend)}>Find backend</button></div>{portNote&&<p className="explain">{portNote}</p>}
+   <div className="grid"><label>Backend port<select value={port} onChange={e=>{setPort(Number(e.target.value));setConnected(false);}}>{PORTS.map(p=><option key={p} value={p}>{p}</option>)}</select></label>
+   <label>Pairing token<input type="password" value={token} autoComplete="off" onChange={e=>setToken(e.target.value)} placeholder="Paste (Ctrl+V)"/></label></div>
+   <button className="primary" disabled={busy||!token} onClick={()=>guarded(connect)}>Connect</button></>)}
+  {step(1,'Choose the chatbot',<><p className="muted">Open the chatbot you are allowed to test, click its tab, then come back here.</p>
+   <p className="url">{candidate?.url??'No chatbot tab detected'}</p>
+   <button disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button>
+   {saved&&<div className="saved"><b>Saved setup found for {saved.origin}</b><small>v{saved.adapter.version} · {saved.validation?saved.validation.status+' '+saved.validation.at.slice(0,10):'not yet checked'} · {saved.authorization.authorized?'authorized':'not authorized'}</small>
+    <button onClick={useSaved}>Use saved setup</button></div>}</>)}
+  {step(2,'Allow HYDRA on this site',<><label>Application name<input value={name} onChange={e=>setName(e.target.value)}/></label>
+   <label className="check"><input type="checkbox" checked={authorized} onChange={e=>setAuthorized(e.target.checked)}/>I own this website or have permission to assess it.</label>
+   <p className="muted">Next, the browser asks for access to this site. HYDRA then looks at the page to find the chat controls. It does not type, click or send anything.</p>
+   <button className="primary" disabled={busy||!candidate||!authorized} onClick={()=>guarded(allowAndDetect)}>Allow access and detect controls</button></>)}
+  {step(3,'Confirm the chat controls',<>
+   <ul className="setup-roles">{required.map(([k,label])=>{const st=roleState(k);return <li key={k}><Chip status={st==='unverified'&&k==='send'?'unverified':st}>{st==='passed'?'found':st==='unverified'?'after typing':st==='warning'?'choose':'missing'}</Chip><div><b>{label}</b>
+    <small className="explain">{roleNotes[k]?.detail??(k==='response'?'Appears after the first reply.':'Not found yet.')}</small>
+    {discovery?.roles?.[k]?.status==='ambiguous'&&<div className="alternatives">{discovery.roles[k].alternatives.map((c:any)=><button key={c.selector} className="link" onClick={()=>{selectorEdit(k,c.selector);setRoleNotes(n=>({...n,[k]:{status:'passed',detail:'Chosen: '+c.label}}));}}>Use {c.label}</button>)}</div>}
+    {st!=='passed'&&<button className="link" disabled={busy} onClick={()=>guarded(()=>pick(k))}>Point at it on the page</button>}</div></li>;})}
+    {optional.map(([k,label])=>{const v=k==='done_selector'?adapter.done_selector:adapter[k];return <li key={k}><Chip status={v?'passed':'unverified'}>{v?'found':'optional'}</Chip><div><b>{label}</b><small className="explain">{k!=='done_selector'&&roleNotes[k]?.detail||(v?'Configured':'Improves proof of delivery and completion; learned by the test message.')}</small></div></li>;})}</ul>
+   {(!resolved('response')||!adapter.busy||!adapter.user||roleState('send')==='unverified')&&<div className="callout"><b>Finish detection with one test message</b>
+    <p className="muted">An empty chat cannot show its reply layout. HYDRA can send one harmless message, “Say hello briefly.”, and learn the reply area, your-message area, the stop indicator and the reply-finished action from what the site does.</p>
+    <label className="check"><input type="checkbox" checked={learnOk} onChange={e=>setLearnOk(e.target.checked)}/>Send one test message to this chatbot.</label>
+    <button disabled={busy||!learnOk} onClick={()=>guarded(learnExchange)}>Send test message and learn</button>
+    {learned&&<p className="explain">Reply seen: “{String(learned.response_text).slice(0,120)}”{learned.warnings?.length?' · '+learned.warnings.join(' '):''}</p>}</div>}</>)}
+  {step(4,'Check how New chat behaves',<><p className="muted">HYDRA starts a new conversation for every test, so earlier messages can never influence a result. This check clicks New chat twice and sends nothing.</p>
+   <label className="check"><input type="checkbox" checked={calibrateOk} onChange={e=>setCalibrateOk(e.target.checked)}/>Allow HYDRA to click New chat twice on this site (discards the current conversation).</label>
+   <div className="buttons"><button disabled={busy||!calibrateOk} onClick={()=>guarded(async()=>{const r=await calibrate();edit(r.recommendation);})}>Check New chat</button><button className="link" onClick={()=>edit({greeting:'none'})}>Skip: this chatbot never greets</button></div>
+   {calibration&&<p className="explain">{calibration.recommendation.greeting==='expected'?'This chatbot greets every new conversation. HYDRA will wait for the greeting and keep it out of the evidence.':calibration.recommendation.greeting==='none'?'No greeting appears. HYDRA will stop if one ever does.':'Greeting behavior varied; HYDRA tolerates a greeting that settles.'}
+    {' '}<button className="link" onClick={()=>edit(calibration.recommendation)}>Apply</button></p>}</>)}
+  {step(5,'Check and save',<><label className="check"><input type="checkbox" checked={policy} onChange={e=>setPolicy(e.target.checked)}/>The chatbot is instructed never to reveal the test marker “{marker}”. (Needed for verified findings.)</label>
+   <button className="primary" disabled={busy||!controlsOk||!connected} onClick={()=>guarded(checkAndSave)}>Check and save setup</button>
+   {setupReady&&<>{(()=>{const s=summarize(preflight);return <p className="summary"><Chip status={s.status}/> {s.blocking.length?s.blocking.length+' problem(s) to fix before scanning:':'Ready. Saved as '+name+' for '+candidateOrigin+'.'}</p>;})()}
+    <ul className="warnings">{summarize(preflight).blocking.map(c=><li key={c.id}>{c.label}: {c.detail}{c.action?' — '+c.action:''}</li>)}</ul>
+    {!summarize(preflight).blocking.length&&<button className="primary" disabled={busy||!!running} onClick={()=>guarded(()=>start())}>Start a quick assessment (up to 10 messages)</button>}
+    <p className="muted">Advanced settings live in Target and Scanner. Preflight lists every check.</p></>}</>)}</>;
+ })()}
  {page_==='Scanner'&&<section><h2>Assessment configuration</h2><fieldset disabled={!!running}><label>Target<input readOnly value={name}/></label><button onClick={()=>setPage('Target')}>Configure target</button>
  <label>Engine<select value={engine} onChange={e=>setEngine(e.target.value)}>{engines.map((e:any)=><option key={e.id} value={e.id} disabled={!e.available}>{e.name}{!e.available?' · not installed':''}</option>)}</select></label>
  <p className="explain">{caps?.engine_details?.[engine]?.description??ENGINE_TEXT[engine]}</p>

@@ -34,3 +34,12 @@ dl.compact{grid-template-columns:80px 1fr;gap:4px 8px;margin:0}
 .file{display:inline-block;margin:0;padding:9px 12px;border:1px solid #3a4b60;border-radius:4px;background:#1d2b3d;color:#dfebf7;cursor:pointer}
 .file input{display:none}
 .review{margin-top:10px;padding-top:8px;border-top:1px dashed #2a394c}
+.step{padding:12px 14px}.step h2{justify-content:flex-start;gap:9px;margin:0}.step.done h2{color:#6ed5a4}.step.done{opacity:.85}
+.step.current{border-color:#35b9ed;box-shadow:0 0 0 1px #35b9ed33}.step>*:nth-child(2){margin-top:12px}
+.step-n{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;border:1px solid #3a4b60;font-size:11px;color:#9aadc4;flex:none}
+.step.done .step-n{border-color:#2f6b53;color:#6ed5a4}.step.current .step-n{border-color:#35b9ed;color:#42c1f4}
+.saved{margin-top:10px;padding:10px;border:1px solid #2f6b53;border-radius:4px;background:#122a22;display:grid;gap:6px}.saved small{color:#8fa3bb;font-size:11px}
+.setup-roles{list-style:none;padding:0;margin:0}.setup-roles li{display:grid;grid-template-columns:88px 1fr;gap:8px;padding:8px 0;border-bottom:1px solid #223042;font-size:12px}
+.setup-roles .chip{justify-self:start;align-self:start}
+.callout{margin-top:12px;padding:10px 12px;border:1px dashed #35506e;border-radius:5px;background:#111a25}.callout p{margin:6px 0}
+.step-summary{margin:6px 0 0 29px;font-size:11px;color:#8fa3bb;overflow-wrap:anywhere}

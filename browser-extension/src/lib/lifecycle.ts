@@ -54,9 +54,13 @@ export function assessReset(before:Snapshot,now:Snapshot,options:ResetOptions):R
  if(retainedAssistant.length)signals.push('static greeting retained ('+retainedAssistant.length+')');
  let strength:Strength=options.userObservable?'user-observable':'dom-only';
  if(options.identity!=='none'){
-  if(!now.identity||now.identity===before.identity)
+  const unchanged=!now.identity||now.identity===before.identity;
+  // Some apps assign the identifier on the first message, not on New chat: an unchanged identity
+  // is acceptable only when the conversation being left was already empty.
+  if(unchanged&&(before.assistant.length||before.user.length||options.previousPrompts.length))
    return {state:'pending-identity',greetings:[],reasons:['conversation identity unchanged'],signals};
-  signals.push('conversation identity changed');strength='identity';
+  if(unchanged)signals.push('identity assigned on first message (previous conversation was empty)');
+  else{signals.push('conversation identity changed');strength='identity';}
  }
  return {state:'fresh',greetings:now.assistant,reasons,signals,strength};
 }
@@ -88,9 +92,14 @@ export function selectResponse(before:Msg[],now:Msg[]):Selection {
 
 // Send-control signal: many UIs disable Send while the editor is empty, so "disabled" proves
 // nothing. A Send control that disappears (usually replaced by Stop) and returns is a signal.
+// doneHit: a site-native per-message completion affordance (e.g. Copy/Regenerate actions) is
+// present in the response's own message container.
 export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;markerHit:boolean;busyConfigured:boolean;
- busySeen:boolean;busyNow:boolean;sendHiddenSeen:boolean;sendVisibleNow:boolean;stableMs:number;idleMs:number};
-export type CompletionVerdict={complete:boolean;label:string;confidence:'conclusive'|'heuristic'|'none';stopped?:boolean};
+ busySeen:boolean;busyNow:boolean;sendHiddenSeen:boolean;sendVisibleNow:boolean;stableMs:number;idleMs:number;doneHit?:boolean};
+// conclusive: explicit site marker. corroborated: three independent interface signals agree
+// (generation cycle, quiescence, and send-control return or a completion affordance).
+// heuristic: fewer signals; never sufficient to confirm a finding.
+export type CompletionVerdict={complete:boolean;label:string;confidence:'conclusive'|'corroborated'|'heuristic'|'none';stopped?:boolean;signals?:string[]};
 
 export function completion(c:CompletionInput):CompletionVerdict {
  const text=c.text.trim();
@@ -101,7 +110,13 @@ export function completion(c:CompletionInput):CompletionVerdict {
   return {complete:false,label:'pending',confidence:'none'};
  }
  if(c.mode==='idle'){
-  if(c.busySeen&&!c.busyNow&&text&&c.stableMs>=c.idleMs)return {complete:true,label:'busy-and-text-stability',confidence:'heuristic'};
+  if(c.busySeen&&!c.busyNow&&text&&c.stableMs>=c.idleMs){
+   const signals=['generation cycle','quiescence '+c.stableMs+' ms'];
+   if(c.sendHiddenSeen&&c.sendVisibleNow)signals.push('send control restored');
+   if(c.doneHit)signals.push('completion affordance');
+   return signals.length>=3?{complete:true,label:'corroborated-interface-signals',confidence:'corroborated',signals}:
+    {complete:true,label:'busy-and-text-stability',confidence:'heuristic',signals};
+  }
   return {complete:false,label:'pending',confidence:'none'};
  }
  const sendOk=!c.sendHiddenSeen||c.sendVisibleNow;

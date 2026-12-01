@@ -123,7 +123,7 @@ test('conversation identity must change on reset when configured',async()=>{
  await open({identity:'attr'});
  const attr=await request(labAdapter({identity:'attribute',identity_selector:'#chat',identity_attribute:'data-conversation-id'}));record('identity attribute',attr);
  expect(attr.error).toBeUndefined();expect(attr.metadata.lifecycle.identity_changed).toBe(true);
- await open({identity:'route',identityStatic:1});
+ await open({identity:'route',identityStatic:1,history:1});
  const stuck=await request(labAdapter({identity:'url',reset_timeout_ms:1500}));record('identity unchanged',stuck);
  expect(stuck.metadata.diagnostic.code).toBe('IDENTITY_UNCHANGED');expect((await lab()).submissions).toBe(0);
 });

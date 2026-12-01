@@ -1,0 +1,185 @@
+// Setup test exchange (active, separately authorized): send ONE benign message and learn the
+// controls that passive discovery cannot see on an empty chat — Send buttons that appear only
+// after typing, message markup, the generating indicator and completion affordances — from what
+// the page actually does. Every proposal is validated against the observed exchange.
+import {fail} from '../lib/diagnostics.ts';
+import {norm} from '../lib/lifecycle.ts';
+import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,type Proposal} from './selectors.ts';
+import {bestSend} from './discovery.ts';
+
+export type Learned={selector:string;evidence:string;matches?:number};
+export type LearnReport={prompt:string;response_text:string;elapsed_ms:number;
+ proposals:{send?:Learned;response?:Learned;user?:Learned;busy?:Learned;done_selector?:Learned;identity?:Learned};
+ signals:{generation_cycle:boolean;send_hidden:boolean;affordance:boolean;url_changed:boolean};warnings:string[]};
+
+const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
+const STOP=/^(stop|stop generating|stop response|stop streaming|cancel generation|stop generation)$/i;
+const AFFORDANCE=/^(copy|copy message|regenerate|retry|good response|bad response|thumbs up|thumbs down|read aloud|edit|continue response|like|dislike|share)$/i;
+const shown=(e:Element)=>(e as HTMLElement).innerText??e.textContent??'';
+const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
+
+function stopCandidates(doc:Document){
+ return outermost(deepQuery(doc,'button,[role="button"],[aria-busy="true"],[role="progressbar"]')).filter(e=>STOP.test(label(e))||e.getAttribute('aria-busy')==='true'||e.getAttribute('role')==='progressbar');
+}
+
+// Choose a selector for one element of a repeated message, preferring the element nearest the
+// message text (clean evidence) that matches exactly this message within the new exchange.
+function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hint:RegExp):Proposal&{element:Element}|undefined {
+ let best:(Proposal&{element:Element;score:number})|undefined;
+ chain.forEach((element,depth)=>{
+  const proposals=[collectionSelector(element,exclude)];
+  if(element.id&&!/\d{4,}/.test(element.id))proposals.push({selector:'[id="'+element.id+'"]',matches:0,unique:false,strategy:'repeated id'});
+  for(const p of proposals){
+   let matched:Element[];try{matched=outermost(deepQuery(element.ownerDocument,p.selector));}catch{continue;}
+   if(!matched.includes(element)||matched.some(m=>exclude.some(x=>m===x||m.contains(x)||x.contains(m))))continue;
+   if(matched.filter(m=>exchange.includes(m)).length!==1)continue;
+   const fragile=/nth-of-type| > /.test(p.selector)?40:0,utility=p.selector.includes('\\')?15:0;
+   const score=30-depth*4+(hint.test(p.selector)?25:0)+(p.strategy==='collection'||p.strategy==='repeated id'?5:0)-fragile-utility-Math.max(0,matched.length-20);
+   if(!best||score>best.score)best={...p,matches:matched.length,element,score};
+  }
+ });
+ return best;
+}
+
+export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt:string;timeoutMs:number;
+ setInput:(el:HTMLElement,text:string)=>void;cancelled:()=>boolean}):Promise<LearnReport> {
+ const {doc,input,prompt}=o,started=Date.now(),warnings:string[]=[];
+ const urlBefore=doc.location.pathname+doc.location.search;
+ const stopBefore=new Set(stopCandidates(doc).filter(visible));
+ const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now();
+ const textTargets:{element:Element;at:number}[]=[];
+ const record=(e:Element)=>{if(!added.has(e))added.set(e,{at:Date.now(),text:(e.textContent??'').length?shown(e).length:0});};
+ const observer=new MutationObserver(records=>{
+  lastMutation=Date.now();
+  for(const r of records){
+   for(const n of r.addedNodes)if(n instanceof Element){record(n);n.querySelectorAll('*').forEach(record);}
+   // Where text lands while generating: token streams mutate the reply's content subtree.
+   const target=r.type==='characterData'?r.target.parentElement:r.type==='childList'&&[...r.addedNodes].some(n=>n.nodeType===3||(n instanceof Element&&(n.textContent??'').trim()))?r.target as Element:null;
+   if(target)textTargets.push({element:target,at:Date.now()});
+  }
+ });
+ observer.observe(doc.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']});
+ try{
+  o.setInput(input,prompt);await sleep(400);
+  // Send buttons often appear only once the editor holds text.
+  let sendSelector=o.send,sendElement:Element|undefined;
+  const existing=sendSelector?outermost(deepQuery(doc,sendSelector)).filter(visible):[];
+  if(existing.length===1)sendElement=existing[0];
+  else{
+   const best=bestSend(doc,input);
+   if(!best)fail('SEND_NOT_FOUND','No send control could be identified after typing; pick it with the visual picker. Nothing was sent',{selector:sendSelector||undefined});
+   sendSelector=best.selector;sendElement=outermost(deepQuery(doc,sendSelector)).filter(visible)[0];
+  }
+  if((sendElement as HTMLButtonElement).disabled)fail('SEND_DISABLED','Send control stayed disabled after typing; nothing was sent',{selector:sendSelector});
+  const sendEvidence=existing.length===1?'configured selector':'appeared after typing; highest-scoring send control';
+  const column=input.getBoundingClientRect(),composer=input.closest('form')??input.parentElement;
+  const key=norm(prompt).slice(0,120);
+  const firstVisible=new Map<Element,number>();
+  for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,0);
+  const sent=Date.now();(sendElement as HTMLElement).click();
+  const busy=new Map<Element,{first:number;last:number}>();let sendHidden=false,grew=false;
+  const sizeAtSend=(doc.body.textContent??'').length;
+  while(Date.now()-sent<o.timeoutMs){
+   if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
+   for(const e of stopCandidates(doc))if(visible(e)&&!stopBefore.has(e)){const b=busy.get(e);busy.set(e,{first:b?.first??Date.now(),last:Date.now()});}
+   if(!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
+   const busyNow=[...busy.keys()].some(e=>e.isConnected&&visible(e));
+   // When each per-message action first became visible; compared later with the reply's last token.
+   for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(!firstVisible.has(b)&&AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,Date.now());
+   const quiet=Date.now()-lastMutation;
+   // Slow local models can take many seconds before the first token: never conclude on silence
+   // alone until a generating indicator or reply growth has actually been seen.
+   if(!grew&&(doc.body.textContent??'').length>sizeAtSend+key.length+20)grew=true;
+   if(busy.size&&!busyNow&&quiet>1500)break;
+   if(!busy.size&&grew&&quiet>4000)break;
+   await sleep(100);
+  }
+  const busyEnded=Date.now();
+  const atEnd=new Map<Element,number>();for(const e of added.keys())if(e.isConnected)atEnd.set(e,shown(e).length);
+  await sleep(600);
+  // Elements added by the exchange, inside the chat column (excludes sidebars and the composer).
+  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect();return r.right>column.left-150&&r.left<column.right+150&&r.bottom<=column.top+5;};
+  const editors=deepQuery(doc,'textarea,[contenteditable="true"],[contenteditable=""]');
+  const exchange=[...added.keys()].filter(e=>e.isConnected&&visible(e)&&!e.contains(input)&&!(composer&&composer.contains(e))&&
+   !editors.some(x=>e.contains(x)||x.contains(e)||(x.closest('form')?.contains(e)??false))&&inColumn(e));
+  const text=(e:Element)=>norm(e.textContent??'');
+  // User message: deepest element showing the prompt, then up to its message wrapper.
+  const userInner=exchange.filter(e=>text(e).includes(key)&&text(e).length<=key.length+80).filter((e,_,all)=>!all.some(o=>o!==e&&e.contains(o)))[0];
+  // Assistant reply: the deepest element containing all streamed growth, outside the user message.
+  const growth=(e:Element)=>(atEnd.get(e)??0)-(added.get(e)?.text??0);
+  const replies=exchange.filter(e=>!text(e).includes(key)&&(!userInner||(!e.contains(userInner)&&!userInner.contains(e)))&&text(e).length>0);
+  const most=Math.max(0,...replies.map(growth));
+  // Frameworks may re-create the content element while streaming, so pick the deepest element whose
+  // rendered text at the end of generation holds (nearly) all of the reply, rather than raw growth.
+  // Primary evidence: the lowest common ancestor of text mutations made while generating.
+  const windowStart=busy.size?Math.min(...[...busy.values()].map(b=>b.first))-150:sent;
+  const windowEnd=busy.size?Math.max(...[...busy.values()].map(b=>b.last))+150:busyEnded;
+  const streamed=textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!t.element.contains(input)&&
+   !(composer&&composer.contains(t.element))&&!editors.some(x=>x.contains(t.element)||t.element.contains(x))&&!stopCandidates(doc).some(b=>b.contains(t.element))&&
+   (!userInner||!userInner.contains(t.element))&&
+   // Navigation chrome (sidebars, tabs, headers) updates titles while generating; replies never stream there.
+   !t.element.closest('nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]')).map(t=>t.element);
+  // Deepest element holding >= 75% of streamed text mutations: token streams concentrate in the
+  // reply, while stray updates (live regions, relative timestamps) are few and elsewhere.
+  const lca=(nodes:Element[])=>{
+   const visibleNodes=nodes.filter(visible);
+   if(visibleNodes.length<3)return undefined;
+   const counts=new Map<Element,number>();
+   for(const n of visibleNodes)for(let a:Element|null=n;a&&a!==doc.body;a=a.parentElement)counts.set(a,(counts.get(a)??0)+1);
+   const enough=[...counts.entries()].filter(([,c])=>c>=visibleNodes.length*.75).map(([e])=>e);
+   const deepest=enough.filter(e=>!enough.some(o=>o!==e&&e.contains(o)))[0];
+   return deepest&&!deepest.contains(input)?deepest:undefined;
+  };
+  const holds=replies.filter(e=>most>0&&(atEnd.get(e)??0)>=most*.9);
+  const replyRoot=lca(streamed)??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
+  if(replyRoot&&!lca(streamed))warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
+  if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry');
+  const climb=(start:Element,stop:(p:Element)=>boolean,slack:number)=>{
+   const chain=[start];let e=start;
+   while(e.parentElement&&e.parentElement!==doc.body&&!stop(e.parentElement)&&text(e.parentElement).length<=text(start).length+slack){e=e.parentElement;chain.push(e);}
+   return chain;
+  };
+  const replyChain=climb(replyRoot,p=>!!(p.contains(input)||(userInner&&p.contains(userInner))),300);
+  const assistantMessage=replyChain[replyChain.length-1];
+  const userChain=userInner?climb(userInner,p=>p.contains(input)||p.contains(assistantMessage),120):[];
+  const userMessage=userChain[userChain.length-1];
+  const response=messageSelector(replyChain,[input,...(userMessage?[userMessage]:[])],exchange,/assistant|bot|ai|response|model|content|markdown|prose|answer/i);
+  const user=userChain.length?messageSelector(userChain,[input,assistantMessage],exchange,/user|human|prompt|me\b/i):undefined;
+  if(!user)warnings.push('The submitted message was not found as a separate element; freshness will rely on identity or removed history.');
+  // Generating indicator: appeared after Send, gone at the end.
+  const cycle=[...busy.entries()].filter(([e])=>!e.isConnected||!visible(e)).sort((a,b)=>(b[1].last-b[1].first)-(a[1].last-a[1].first));
+  let busyProposal:Learned|undefined;
+  if(cycle.length){
+   const e=cycle[0][0],l=e.getAttribute('aria-label');
+   const selector=l?(e.tagName.toLowerCase()+'[aria-label="'+l.replace(/"/g,'\\"')+'"]'):e.isConnected?stableSelector(e).selector:'';
+   if(selector)busyProposal={selector,evidence:'visible for '+(cycle[0][1].last-cycle[0][1].first)+' ms during generation, then gone'};
+  }else warnings.push('No generating indicator was observed; completion can only be heuristic unless the site exposes a completion marker.');
+  // Completion affordance: actions that appeared in the reply's own message after generation ended.
+  let scope:Element=replyRoot;
+  for(let i=0;i<8&&scope.parentElement&&scope.parentElement!==doc.body;i++){
+   const parent:Element=scope.parentElement;
+   if(parent.contains(input)||(userInner&&parent.contains(userInner)))break;
+   scope=parent;
+  }
+  const lastToken=Math.max(0,...textTargets.filter(t=>replyRoot.contains(t.element)).map(t=>t.at));
+  let affordances:Element[]=[];
+  for(const until=Date.now()+3000;Date.now()<until;await sleep(150)){
+   for(const b of outermost(deepQuery(scope,'button,[role="button"]')))if(!firstVisible.has(b)&&AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,Date.now());
+   // Valid only if it appeared after text stopped streaming into this reply.
+   affordances=lastToken?outermost(deepQuery(scope,'button,[role="button"]')).filter(e=>visible(e)&&AFFORDANCE.test(label(e))&&(firstVisible.get(e)??0)>lastToken):[];
+   if(affordances.length)break;
+  }
+  observer.disconnect();
+  const affordance=affordances.find(e=>/copy/i.test(label(e)))??affordances[0];
+  const done=affordance?{selector:affordance.tagName.toLowerCase()+'[aria-label="'+(affordance.getAttribute('aria-label')||label(affordance)).replace(/"/g,'\\"')+'"]',evidence:'“'+label(affordance)+'” appeared on this reply only after its last streamed token'}:undefined;
+  const urlAfter=doc.location.pathname+doc.location.search;
+  return {prompt,response_text:norm(shown(replyRoot)).slice(0,500),elapsed_ms:Date.now()-started,warnings,
+   proposals:{
+    send:{selector:sendSelector,evidence:sendEvidence},
+    response:response?{selector:response.selector,matches:response.matches,evidence:'contains the streamed reply ('+describe(response.element)+')'}:undefined,
+    user:user?{selector:user.selector,matches:user.matches,evidence:'shows the submitted test message'}:undefined,
+    busy:busyProposal,done_selector:done,
+    identity:urlAfter!==urlBefore?{selector:'url',evidence:'URL changed to a conversation address after sending'}:undefined},
+   signals:{generation_cycle:!!busyProposal,send_hidden:sendHidden,affordance:!!done,url_changed:urlAfter!==urlBefore}};
+ }finally{observer.disconnect();}
+}

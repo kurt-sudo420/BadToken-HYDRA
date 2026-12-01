@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .api import PORTS
+from .ports import PORTS
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTENSION = ROOT / "browser-extension"

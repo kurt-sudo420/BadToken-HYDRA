@@ -105,7 +105,13 @@ const USER:[string,number,string][]=[
  ['[data-message-author-role="user"]',92,'user author role attribute'],['[data-role="user"]',88,'user role attribute'],
  ['[data-author="user"]',88,'user author attribute'],['[data-testid="user-message"]',85,'user test id'],
  ['[data-sender="user"]',78,'user sender attribute'],['.user-message',72,'user-message class'],['[class*="user-message" i]',50,'class contains user-message']];
-const BUSY='[data-testid="stop-button"],[aria-label="Stop generating"],[aria-label="Stop streaming"],[aria-label="Stop response"],[data-is-streaming="true"]';
+const BUSY='[data-testid="stop-button"],[aria-label="Stop generating"],[aria-label="Stop streaming"],[aria-label="Stop response"],button[aria-label="Stop"],[data-is-streaming="true"]';
+
+// Best send control right now (used after typing, when many sites first reveal Send).
+export function bestSend(root:Document,input:Element):{selector:string;confidence:number}|undefined {
+ const r=decide('send',sends(root,input),true,'');
+ return r.status==='selected'?{selector:r.selected!.selector,confidence:r.selected!.confidence}:undefined;
+}
 
 function messages(root:Root,table:typeof ASSISTANT,exclude:Element[]){
  const scored=[];

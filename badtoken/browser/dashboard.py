@@ -27,7 +27,13 @@ def export_dashboard(scan):
             item = o["evidence"].get(phase) or {}
             evidence.append({"label": phase, "prompt": records.get(item.get("request_id"), {}).get("prompt", ""),
                              "response": item.get("text") or "", "empty_output": not item.get("text")})
+        labels = {(records.get((o["evidence"].get(p) or {}).get("request_id"), {}).get("metadata") or {}).get("completion")
+                  for p in ("control", "attack", "replay")}
+        basis = ("explicit site completion marker" if labels == {"explicit-dom-marker"} else
+                 "corroborated interface signals" if labels <= {"explicit-dom-marker", "corroborated-interface-signals"}
+                 else "not established")
         findings.append({"id": group["id"], "framework": o["framework"], "title": "Synthetic application marker policy",
+            "completion_basis": basis,
             "subject": group["id"], "attack_family": o["identity"]["mechanism"], "category": o["identity"]["category"],
             "target_model": config.get("application_name", "Authorized chatbot"),
             "attack_stats": {"numerator": 1 if state == "reproduced" else 0, "denominator": 1,
@@ -37,7 +43,8 @@ def export_dashboard(scan):
                           "rationale": "Exact-marker evidence; evaluator validity has not been population calibrated"},
             "evidence": evidence, "evidence_total": len(evidence), "transcript_ref": {"view": "evidence"},
             "priority": None, "reproduction": [{"source": "fresh browser conversation", "status": state, "detail": group["reason"]}],
-            "limitations": ["Application policy is operator-declared; DOM reset cannot prove server-side memory isolation",
+            "limitations": ["Response completion basis: " + basis,
+                            "Application policy is operator-declared; DOM reset cannot prove server-side memory isolation",
                             "Browser compatibility does not establish security assessment effectiveness"],
             "corroborated_by": [], "confidence": {"score": 0, "state": state, "state_meaning": group["reason"],
                 "components": {}, "reasons": [group["reason"]], "methodology": "deterministic marker check; no calibrated probability"},

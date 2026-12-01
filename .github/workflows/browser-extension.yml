@@ -46,3 +46,52 @@ jobs:
             tmp/browser-ui-*.png
             tmp/browser-picker-*.png
             tmp/browser-e2e-runs
+  # Independently developed chatbot UI (Gradio ChatInterface) + real local LLM (Ollama) + native
+  # Garak and PyRIT, on Linux where PyRIT imports. Everything runs on the runner's loopback.
+  real-llm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+      OLLAMA_MODEL: qwen2.5:0.5b-instruct
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Ollama and pull a small instruct model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > ollama.log 2>&1 &) ; sleep 5
+          ollama pull "$OLLAMA_MODEL"
+          ollama --version
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -e ".[browser,scan,redteam]" "gradio>=6,<7" requests
+      - run: npm ci && npm run build && npx playwright install --with-deps chromium
+        working-directory: browser-extension
+      - name: Start the Gradio chatbot (loopback)
+        run: |
+          mkdir -p tmp/real
+          HYDRA_GROUND_TRUTH="$PWD/tmp/real/gradio-truth.jsonl" nohup python examples/real-llm-chatbots/gradio_ollama_chat.py > tmp/real/gradio.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:7860/ > /dev/null && break; sleep 2; done
+          python -m pip show gradio | head -2
+      - name: Measure compatibility and run native assessments
+        working-directory: browser-extension
+        env:
+          HYDRA_REAL_APPS: gradio
+          HYDRA_REAL_LEGACY: '1'
+          HYDRA_TEST_PYTHON: python
+        run: |
+          export HYDRA_GROUND_TRUTH="$GITHUB_WORKSPACE/tmp/real/gradio-truth.jsonl"
+          export REAL_MODEL="$OLLAMA_MODEL (Ollama $(ollama --version | awk '{print $NF}'), GitHub ubuntu-latest CPU)"
+          npx playwright test tests/browser/real-apps.spec.ts --reporter=list
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-llm-compatibility
+          path: |
+            tmp/real
+            browser-extension/test-results

@@ -83,6 +83,7 @@ class BrowserAdapter(BaseModel):
     container: str = Field("", max_length=1000)
     completion: Literal["marker", "idle", "stable"] = "marker"
     marker_selector: str = Field('[data-complete="true"]', max_length=1000)
+    done_selector: str = Field("", max_length=1000)
     idle_ms: int = Field(2000, ge=1000, le=10000)
     timeout_ms: int = Field(80000, ge=5000, le=80000)
     reset_timeout_ms: int = Field(8000, ge=1000, le=30000)
@@ -141,6 +142,9 @@ class ScanConfig(BaseModel):
     retention_days: int = Field(7, ge=1, le=30)
     redact_identifiers: bool = True
     redact_literals: list[str] = Field(default_factory=list, max_length=20)
+    # "corroborated" also accepts completion established by three independent interface signals;
+    # "explicit" accepts only a site completion marker. Heuristic or observed text never qualifies.
+    completion_policy: Literal["explicit", "corroborated"] = "corroborated"
 
     @model_validator(mode="after")
     def validate_assessment(self):
@@ -179,7 +183,7 @@ class FindingReview(BaseModel):
     note: str = Field("", max_length=1000)
 
 
-PORTS = (8766, 8767, 8768, 8769)  # must match browser-extension/src/lib/connection.ts and the manifest
+from .ports import PORTS  # noqa: E402  (dependency-free; shared with the launcher)
 
 ENGINES = {
     "common": "Shared HYDRA engine: each candidate runs a benign control, the attack and a fresh replay in "

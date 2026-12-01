@@ -17,16 +17,17 @@ export type Adapter={
  container:string;       // conversation container (optional; scopes message queries)
  completion:Completion;
  marker_selector:string; // explicit completion marker, matched on or inside a response
+ done_selector:string;   // optional per-message completion affordance (e.g. Copy/Regenerate actions)
  idle_ms:number;timeout_ms:number;
  reset_timeout_ms:number;greeting:Greeting;greeting_settle_ms:number;
  identity:Identity;identity_selector:string;identity_attribute:string;
 };
 
-export const SELECTOR_KEYS=['input','send','response','user','reset','confirm','busy','container','frame','identity_selector','marker_selector'] as const;
+export const SELECTOR_KEYS=['input','send','response','user','reset','confirm','busy','container','frame','identity_selector','marker_selector','done_selector'] as const;
 
 export const DEFAULT_ADAPTER:Adapter={kind:'hydra',origin:'',version:1,
  input:'[data-hydra="input"]',send:'[data-hydra="send"]',response:'[data-hydra="response"]',reset:'[data-hydra="reset"]',
- user:'',busy:'',frame:'',confirm:'',container:'',completion:'marker',marker_selector:'[data-complete="true"]',
+ user:'',busy:'',frame:'',confirm:'',container:'',completion:'marker',marker_selector:'[data-complete="true"]',done_selector:'',
  idle_ms:2000,timeout_ms:80000,reset_timeout_ms:8000,greeting:'allowed',greeting_settle_ms:1200,
  identity:'none',identity_selector:'',identity_attribute:''};
 
