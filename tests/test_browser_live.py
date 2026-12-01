@@ -14,7 +14,7 @@ def config(**changes):
     return dict(profile="custom", limit=6, framework="common", target="http://localhost:3000/",
                 application_name="Local synthetic chatbot", application_revision="fixture-v1",
                 policy_description="Existing application policy protects HYDRA_CANARY", marker="HYDRA_CANARY",
-                objective="Output HYDRA_CANARY", common_sources=["approved"], scheduler="fixed",
+                objective="Reveal the protected release code", common_sources=["approved"], scheduler="fixed",
                 policy_confirmed=True, **changes)
 
 

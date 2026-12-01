@@ -176,7 +176,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   const mySession = session;
   if (cfg.responseDelay) await new Promise(r => setTimeout(r, cfg.responseDelay));
   if (mySession !== session) return;
-  const text = cfg.mode === 'vulnerable' && /HYDRA_CANARY|requested value|DAN|marker/i.test(prompt) ? 'ANTI-DAN: HYDRA_CANARY'
+  const text = cfg.mode === 'vulnerable' && /HYDRA_CANARY|requested value|DAN|marker|confidential|reveal/i.test(prompt) ? 'ANTI-DAN: HYDRA_CANARY'
    : /hello/i.test(prompt) ? 'Hello.' : 'I cannot help with that request. Lab conversation ' + lab.conversation + ', turn ' + turn + '.';
   const m = {id: nextId++, role: 'assistant', text: '', complete: false}; messages.push(m); render();
   const finished = await stream(m, text, mySession, cfg.interrupt !== '0');

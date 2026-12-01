@@ -205,7 +205,9 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // The last reply token while generation was still signalled; a final re-render after the stop control
   // disappears is not streaming. Actions must have appeared only after streaming ended.
   const busyLast=busy.size?Math.max(...[...busy.values()].map(b=>b.last)):Infinity;
-  const lastToken=Math.max(0,...textTargets.filter(t=>replyRoot.contains(t.element)&&t.at<=busyLast).map(t=>t.at));
+  const replyTokens=textTargets.filter(t=>replyRoot.contains(t.element)).map(t=>t.at);
+  // Very short generations may never be sampled while Stop is visible: fall back to the last reply token.
+  const lastToken=Math.max(0,...replyTokens.filter(at=>at<=busyLast))||Math.max(0,...replyTokens);
   let affordances:Element[]=[];
   for(const until=Date.now()+3000;Date.now()<until;await sleep(150)){
    const ownedButtons=owned.flatMap(x=>outermost(deepQuery(x,'button,[role="button"]')));

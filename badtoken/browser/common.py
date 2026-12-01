@@ -51,7 +51,7 @@ async def execute(scan):
                 {"engine": "hydra-common", "policy_source": "operator-declared existing application policy"}), loop).result()
             return ResponseEvidence(row["id"], row.get("metadata", {}).get("conversation", ""), "assistant", row["response"],
                 complete=conclusive(row, cid, config.get("completion_policy", "explicit")),
-                error=row.get("error"))
+                error=row.get("error"), echo=config["marker"] in prompt)
 
     def pool():
         seed = Candidate("browser-marker", "instruction_hierarchy", "application-policy", "direct",
