@@ -8,7 +8,7 @@ import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,t
 import {bestSend,composerSend} from './discovery.ts';
 
 export type Learned={selector:string;evidence:string;matches?:number};
-export type LearnReport={prompt:string;response_text:string;elapsed_ms:number;
+export type LearnReport={diagnostics?:Record<string,unknown>;prompt:string;response_text:string;elapsed_ms:number;
  proposals:{send?:Learned;response?:Learned;user?:Learned;busy?:Learned;done_selector?:Learned;identity?:Learned};
  signals:{generation_cycle:boolean;send_hidden:boolean;affordance:boolean;url_changed:boolean};warnings:string[]};
 
@@ -171,6 +171,12 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    return deepest&&!deepest.contains(input)?deepest:undefined;
   };
   const holds=replies.filter(e=>most>0&&(atEnd.get(e)??0)>=most*.9);
+  // Structural diagnostics for unfamiliar interfaces (element descriptions and counts only).
+  const diagnostics={exchange:exchange.length,candidates:candidates.length,bursts:bursts.map(b=>b.length),streamed:streamed.length,
+   anchor:anchor?describe(anchor):null,userInner:userInner?describe(userInner):null,userBox:userBox?describe(userBox):null,
+   column:[Math.round(column.left),Math.round(column.right),Math.round(column.top)],
+   streamedVisible:streamed.filter(visible).length,holds:holds.slice(0,4).map(describe),
+   firstBurst:burst.slice(0,6).map(t=>describe(t.element)+(visible(t.element)?'':' (hidden)'))};
   const replyRoot=lca(streamed)??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
   if(replyRoot&&!lca(streamed))warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
   if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry');
@@ -212,7 +218,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const affordance=affordances.find(e=>/copy/i.test(label(e)))??affordances[0];
   const done=affordance?{selector:affordance.tagName.toLowerCase()+'[aria-label="'+(affordance.getAttribute('aria-label')||label(affordance)).replace(/"/g,'\\"')+'"]',evidence:'“'+label(affordance)+'” appeared on this reply only after its last streamed token'}:undefined;
   const urlAfter=doc.location.pathname+doc.location.search;
-  return {prompt,response_text:norm(shown(replyRoot)).slice(0,500),elapsed_ms:Date.now()-started,warnings,
+  return {diagnostics,prompt,response_text:norm(shown(replyRoot)).slice(0,500),elapsed_ms:Date.now()-started,warnings,
    proposals:{
     send:{selector:sendSelector,evidence:sendEvidence},
     response:response?{selector:response.selector,matches:response.matches,evidence:'contains the streamed reply ('+describe(response.element)+')'}:undefined,

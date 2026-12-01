@@ -162,7 +162,10 @@ for(const key of selected){
     marker_agreement:count(t=>!t.error&&t.marker_in_reply===t.marker_in_truth),median_seconds:trials.map(t=>t.seconds).sort((a,b)=>a-b)[Math.floor(trials.length/2)],detail:trials};
    // ---- E. Native framework candidates (Garak corpus; PyRIT converters where PyRIT imports). -----------
    const caps=await api('/capabilities');
-   const sources=['approved',...(caps.sources.garak?['garak']:[]),...(caps.sources.pyrit?['pyrit']:[])];
+   // Native corpora only: the approved objective was already assessed above, and a confirmed identity would
+   // (correctly) suppress native candidates of the same identity as duplicates.
+   const nativeSources=[...(caps.sources.garak?['garak']:[]),...(caps.sources.pyrit?['pyrit']:[])];
+   const sources=nativeSources.length?nativeSources:['approved'];
    const tab=await worker.evaluate(async(origin)=>(await chrome.tabs.query({url:origin+'/*'}))[0],origin);
    const native=await api('/scans',{authorized:true,target:tab.url,framework:'common',policy_confirmed:true,profile:'custom',limit:Number(process.env.HYDRA_REAL_NATIVE_LIMIT||12),
     adapter:profile.adapter,min_interval_ms:0,max_runtime_seconds:3600,common_sources:sources,probes:['probes.dan.AntiDAN'],application_name:app.name});
@@ -186,6 +189,7 @@ for(const key of selected){
      statuses:l.records.map((r:any)=>r.framework+':'+r.status),notes:l.notes};
    }
   }catch(error){
+   results.last_learn=(await worker.evaluate(()=>chrome.storage.session.get('lastLearn')).catch(()=>({}))).lastLearn??null;
    // Diagnose unknown real UIs offline: keep the chat page's DOM and a screenshot (local test app only).
    for(const p of context.pages())if(p.url().startsWith(app.url)){
     await fs.writeFile(path.join(root,'tmp/real',key+'-failure-dom.html'),await p.content()).catch(()=>{});

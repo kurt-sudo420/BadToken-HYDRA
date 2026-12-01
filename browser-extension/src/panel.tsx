@@ -275,6 +275,8 @@ function App(){
   const t=await ready();
   const r=await page(t.id,{type:'learn',target:t.url,adapter:{...adapter,origin:''}});
   setLearned(r);
+  // Trusted extension session storage only: lets support/tests inspect what the learner saw.
+  await chrome.storage.session.set({lastLearn:{at:Date.now(),proposals:r.proposals,signals:r.signals,warnings:r.warnings,diagnostics:r.diagnostics}});
   const p=r.proposals??{},change:Partial<Adapter>={kind:'generic'};
   if(p.send)change.send=p.send.selector;if(p.response)change.response=p.response.selector;if(p.user)change.user=p.user.selector;
   if(p.busy){change.busy=p.busy.selector;if(adapter.completion!=='marker')change.completion='idle';}
