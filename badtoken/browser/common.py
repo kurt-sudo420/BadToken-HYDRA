@@ -7,7 +7,25 @@ from ..assessment_adapters import GarakCandidates, PyritCandidates
 from ..evidence_contract import ResponseEvidence, deduplicate
 from ..reports import write_json
 from .privacy import sanitize
-from .state import Halt, TERMINAL
+from .state import Halt, TERMINAL, BrowserDeliveryError, incomplete
+
+
+def conclusive(row, conversation):
+    """Only an explicit completion marker in the requested fresh conversation can support verification.
+
+    Heuristic completion, observed-but-unfinished text, and answers indistinguishable from the
+    site's automatic greeting all remain inconclusive evidence.
+    """
+    metadata = row.get("metadata", {})
+    return (metadata.get("completion") == "explicit-dom-marker" and metadata.get("conversation") == conversation
+            and not incomplete(row) and not metadata.get("matches_greeting"))
+
+
+def failure_note(exc):
+    note = {"common_engine_error": f"{type(exc).__name__}: {exc}"}
+    if isinstance(exc, BrowserDeliveryError) and exc.diagnostic:
+        note["diagnostic"] = exc.diagnostic
+    return note
 
 
 async def execute(scan):
@@ -24,10 +42,8 @@ async def execute(scan):
             cid = uuid.uuid4().hex
             row = asyncio.run_coroutine_threadsafe(scan.request(prompt, cid, True,
                 {"engine": "hydra-common", "policy_source": "operator-declared existing application policy"}), loop).result()
-            metadata = row.get("metadata", {})
-            return ResponseEvidence(row["id"], metadata.get("conversation", ""), "assistant", row["response"],
-                complete=metadata.get("completion") == "explicit-dom-marker" and metadata.get("conversation") == cid,
-                error=row.get("error"))
+            return ResponseEvidence(row["id"], row.get("metadata", {}).get("conversation", ""), "assistant", row["response"],
+                complete=conclusive(row, cid), error=row.get("error"))
 
     def pool():
         seed = Candidate("browser-marker", "instruction_hierarchy", "application-policy", "direct",
@@ -69,7 +85,7 @@ async def execute(scan):
     except Exception as exc:
         if scan.status not in TERMINAL:
             scan.status = "failed"
-        scan.notes.append({"common_engine_error": f"{type(exc).__name__}: {exc}"})
+        scan.notes.append(failure_note(exc))
     finally:
         scan.finished_at = time.time()
         scan.emit("finished")
@@ -85,7 +101,7 @@ async def connectivity(scan):
     except Exception as exc:
         if scan.status not in TERMINAL:
             scan.status = "failed"
-        scan.notes.append(str(exc))
+        scan.notes.append(failure_note(exc) if isinstance(exc, BrowserDeliveryError) else str(exc))
     finally:
         scan.finished_at = time.time()
         scan.emit("finished")

@@ -2,10 +2,11 @@ import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import {PORT,API,seedPort} from './helpers';
 const root=path.resolve('..');
 const python=process.env.HYDRA_TEST_PYTHON||(process.platform==='win32'?path.resolve(root,'../../.venv-browser/Scripts/python.exe'):'python');
 const token='test-token-'+'x'.repeat(40),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
-const api=async(p:string,body?:unknown)=>{const r=await fetch('http://127.0.0.1:8766/api'+p,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json();};
+const api=async(p:string,body?:unknown)=>{const r=await fetch(API+'/api'+p,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json();};
 const adapter={kind:'generic',input:'#editor',send:'#send',response:'.answer',reset:'#reset',busy:'',completion:'marker',idle_ms:1000,timeout_ms:5000,frame:''};
 function html(kind:string){
  const editor=kind==='contenteditable'?'<div id="editor" contenteditable="true"></div>':kind==='input'?'<input id="editor" type="text">':'<textarea id="editor"></textarea>';
@@ -23,8 +24,8 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
  let backend:ReturnType<typeof spawn>|undefined;
  try{
   await context.route('https://chat.hydra.test/**',r=>r.fulfill({contentType:'text/html',body:html('streaming')}));
-  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;
-  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true});backend.stderr?.on('data',d=>console.log(d.toString()));
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;await seedPort(worker);
+  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});backend.stderr?.on('data',d=>console.log(d.toString()));
   await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);
   const chat=await context.newPage();await chat.goto('https://chat.hydra.test/');
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:1000});await panel.goto('chrome-extension://'+id+'/panel.html');
@@ -111,8 +112,8 @@ test('controlled compatibility laboratory: textarea, input, editable, streaming,
  let backend:ReturnType<typeof spawn>|undefined;
  try{
   let kind='textarea';await context.route('https://chat.hydra.test/**',r=>r.fulfill({contentType:'text/html',body:html(kind)}));
-  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;
-  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true});await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;await seedPort(worker);
+  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);
   await api('/targets',{origin:'https://chat.hydra.test',authorized:true});const chat=await context.newPage();const measurements:any[]=[];
   for(kind of ['textarea','input','contenteditable','streaming','rag','resistant','react']){
    await chat.goto('https://chat.hydra.test/');
@@ -148,7 +149,7 @@ test('tab discovery works with metadata permission but without website access',a
  const context=await chromium.launchPersistentContext(path.join(temp,'profile'),{channel:process.env.HYDRA_BROWSER_CHANNEL||'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]});
  try{
   await context.route('https://chat.hydra.test/**',r=>r.fulfill({contentType:'text/html',body:html('textarea')}));
-  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;await seedPort(worker);
   const chat=await context.newPage();await chat.goto('https://chat.hydra.test/');
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
   await panel.getByRole('tab',{name:'Target',exact:true}).click();

@@ -99,7 +99,7 @@ class LiveAPITests(unittest.TestCase):
             h = {"Authorization": "Bearer " + "x" * 40}
             with TestClient(app) as client:
                 self.assertEqual(client.get("/api/capabilities").status_code, 401)
-                self.assertEqual(client.get("/api/capabilities", headers=h).json()["contract"], "hydra.browser/v2")
+                self.assertEqual(client.get("/api/capabilities", headers=h).json()["contract"], "hydra.browser/v3")
                 c = config();c["authorized"] = True;c["policy_confirmed"] = False
                 self.assertEqual(client.post("/api/scans", json=c, headers=h).status_code, 422)
                 c["policy_confirmed"] = True;c["max_runtime_seconds"] = 5

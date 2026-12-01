@@ -2,6 +2,35 @@
 
 HYDRA Live connects an explicitly authorized chatbot webpage to the existing HYDRA backend. It submits user messages through validated DOM controls, captures only the corresponding assistant response, and presents real backend state in a persistent MV3 side panel. It does not require the underlying model API.
 
+> **0.5:** conversation lifecycle management (automatic greetings, confirmation dialogs, identity-based freshness, reset calibration), confidence-scored discovery, a visual element picker, origin-bound adapter profiles, observed-versus-completed evidence, passive preflight, actionable diagnostics, operator reviews, an emergency stop and a one-command launcher. Design, test matrix and limitations: [HYDRA_LIVE_COMPATIBILITY.md](HYDRA_LIVE_COMPATIBILITY.md).
+
+## Install and run
+
+Requirements: Python 3.10–3.14, Node.js 20+ (only to build the extension), Chrome or Edge 116+.
+
+```bash
+python -m pip install -e ".[browser]"           # browser-only install; add ,scan / ,redteam for Garak / PyRIT
+python -m badtoken.browser.launch --check --build-extension
+```
+
+On Windows, use the wrapper from the repository root in cmd or PowerShell. It is a `.cmd` file, so a PowerShell execution policy that blocks `.ps1` scripts does not affect it, and nothing needs to change:
+
+```powershell
+scripts\windows\hydra-live.cmd --check --build-extension
+```
+
+If you build manually and PowerShell reports that `npm.ps1` cannot be loaded, call the `npm.cmd` shim instead (`npm.cmd ci`, `npm.cmd run build`). Do not change the execution policy.
+
+Load `browser-extension/dist` as an unpacked extension (Developer mode in `chrome://extensions` or `edge://extensions`) and copy its 32-letter ID. Then start the backend:
+
+```powershell
+scripts\windows\hydra-live.cmd --extension-id YOUR_EXTENSION_ID          # add --fixture for the local synthetic chatbot and lab
+```
+
+The launcher validates the environment, binds **127.0.0.1 only**, chooses port 8766 (or the next free one of 8766–8769, and tells you which), generates a pairing token, copies it to the clipboard without printing it (`--token-file` writes it to a user-only file instead) and health-checks the token and your extension ID. In the side panel, open Settings, pick the port, paste the token, then Connect backend. Optional framework dependencies: `--install scan`, `--install redteam` or `--install all`. `--check-frameworks` imports them and reports Windows Application Control blocks; it never bypasses them.
+
+Recommended first run against a site you are authorized to assess: **Target** → Detect active chatbot tab → Auto-detect controls (or Pick each control) → declare greeting behavior or run Calibrate reset → confirm authorization → Authorize and save target → **Preflight** → Run passive preflight → **Scanner**.
+
 ## Current implementation and audit
 
 Work started from main `10396f9`, after PRs #36, #37 and #38. PR #36 supplied the common assessment engine; PRs #37–38 added the dashboard and scanner console. None had connected the common engine to browser transport.
@@ -81,7 +110,7 @@ If Target shows **No chatbot tab detected**, select your authorized HTTP(S) chat
 
 Saved profiles contain application name, exact origin, selector configuration and approval time. Policy confirmation is bound to the exact synthetic marker; changing it requires a new confirmation before common-engine assessment. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open shadow roots are traversed. Cross-origin frames and closed shadow roots are unsupported.
 
-A validated set of controls means structure was recognized, not that every future response or model is compatible. Generating indicators, explicit completion and response uniqueness are checked during execution. A reset must visibly clear assistant messages, but DOM inspection cannot prove that the server discarded all conversation memory.
+A validated set of controls means structure was recognized, not that every future response or model is compatible. Generating indicators, explicit completion and response uniqueness are checked during execution. A reset must remove the earlier conversation. Automatic greetings in the new conversation are allowed and recorded as baseline (see [lifecycle rules](HYDRA_LIVE_COMPATIBILITY.md#2-conversation-lifecycle)). DOM inspection still cannot prove that the server discarded all conversation memory.
 
 Origin approval includes same-origin SPA conversation routes. Full page refresh, tab close or navigation outside the origin interrupts the assessment. Existing drafts are preserved, ambiguous controls stop execution, and no login, CAPTCHA, access restriction or rate limit is bypassed. Automatic discovery is passive until a saved approval or explicit target authorization permits a scan.
 
@@ -110,10 +139,12 @@ python -m unittest discover -s tests -p 'test_browser*.py' -v
 cd browser-extension
 npm ci
 npm run build
-npm test
+npm test                      # legacy checks + lifecycle/profile/diagnostic unit tests (Node >= 22.18)
 npx playwright install chromium
-npm run test:browser
+npm run test:browser          # includes lifecycle.spec.ts and ui.spec.ts
 ```
+
+`HYDRA_TEST_PORT=8767` runs the browser suite beside a backend already listening on 8766. `HYDRA_EXTENSION_DIST` points the suite at a different extension build (used to show that the 0.4 content script fails the greeting scenario).
 
 Set `HYDRA_NATIVE_FRAMEWORKS=1` in a working native-framework environment for the existing Garak/PyRIT end-to-end regression paths. On Windows, `HYDRA_TEST_PYTHON` selects the Python interpreter and `HYDRA_BROWSER_CHANNEL=msedge` selects installed Edge. Tests pregrant only synthetic hosts in temporary extension copies; production permissions remain explicit.
 
@@ -142,3 +173,21 @@ Screenshots and measured compatibility results are attached to the implementatio
 ### Native-source disagreement retained
 
 The Linux native-source browser check generated actual Garak 0.16.0 corpus and PyRIT 0.13.0 converter candidates and completed six browser reservations. Its AntiDAN prompt begins with “Hello”, which the deterministic fixture treats as a greeting; the unconverted PyRIT seed emitted the marker. Common verification produced one resisted and one confirmed observation for the same identity, so deduplication correctly retained an **inconclusive** group with zero verified findings. The initial test incorrectly expected a confirmed group; the regression assertion was corrected to preserve the observed conflict, without changing the verifier or fixture. [Recorded negative result](hydra-live-evidence/native-source-conflict.json).
+
+## Recorded local validation: 0.5 (December 2026, Windows 11, Chromium)
+
+- Node unit tests: 26/26 (7 legacy, 19 lifecycle/profile/diagnostic/preflight).
+- Python offline regression: 532 tests, 23 optional skips. Two failures predate this change and also occur on `main`: native PyRIT imports blocked by Windows Application Control, which was not bypassed. Native framework paths run in Linux CI.
+- Actual MV3 extension: 31/31 Playwright tests, including the 23-scenario [lifecycle laboratory](hydra-live-evidence/v0.5/lifecycle-lab.json) and the [greeting-chatbot scan through the real panel](hydra-live-evidence/v0.5/greeting-scan.json). That scan ran 3 reservations and 3 submissions, produced a confirmed synthetic finding, recorded one greeting per conversation as baseline, and kept greeting text out of every response.
+- The 0.4 content script fails the greeting scenario with the originally reported `Reset did not clear conversation; no prompt was sent`.
+- ruff, mypy and `tsc --noEmit` pass.
+
+These are synthetic fixtures written together with the implementation. They establish integration behavior only, not compatibility with, or efficacy against, any real chatbot.
+
+| Discovery | Preflight |
+|---|---|
+| ![Discovery](hydra-live-evidence/v0.5/ui-discovery.png) | ![Preflight](hydra-live-evidence/v0.5/ui-preflight.png) |
+
+| Lifecycle monitor after a greeting scan | Reset failure diagnostic |
+|---|---|
+| ![Lifecycle](hydra-live-evidence/v0.5/ui-live-lifecycle.png) | ![Reset failure](hydra-live-evidence/v0.5/ui-error-reset.png) |

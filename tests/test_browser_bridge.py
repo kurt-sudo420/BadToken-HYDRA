@@ -138,7 +138,10 @@ class APITests(unittest.TestCase):
         response=self.client.post("/api/scans",headers=self.headers,json={
             "target":"https://chat.example.test/conversations/123?mode=test","authorized":True,"adapter":adapter})
         self.assertEqual(response.status_code,200,response.text)
-        self.assertEqual(response.json()["config"]["adapter"],adapter)
+        saved = response.json()["config"]["adapter"]
+        self.assertEqual({k: saved[k] for k in adapter}, adapter)
+        # Lifecycle fields default conservatively: greetings tolerated only once settled, no identity claim.
+        self.assertEqual((saved["greeting"], saved["identity"], saved["reset_timeout_ms"]), ("allowed", "none", 8000))
         self.assertNotIn("https://unlisted.test",enrolled.json()["targets"])
 
     def test_origin_enrollment_rejects_ambiguous_values(self):

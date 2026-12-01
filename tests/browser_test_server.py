@@ -1,4 +1,5 @@
 """Test-only transport driver. Never label these requests as framework attacks."""
+import os
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -30,4 +31,4 @@ if __name__ == "__main__":
     # Origin passed by actual installed extension ID from browser test.
     runner = execute if "--native" in sys.argv else transport_runner
     uvicorn.run(create_app("test-token-" + "x"*40, "tmp/browser-e2e-runs", [sys.argv[1]], runner=runner),
-                host="127.0.0.1", port=8766)
+                host="127.0.0.1", port=int(os.environ.get("HYDRA_TEST_PORT", "8766")))

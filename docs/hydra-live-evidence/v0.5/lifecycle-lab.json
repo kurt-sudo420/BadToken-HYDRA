@@ -1,0 +1,354 @@
+{
+  "scope": "synthetic lifecycle fixtures authored with the implementation; integration behavior only, not efficacy",
+  "measurements": [
+    {
+      "scenario": "empty reset",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "immediate greeting",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 1,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "delayed greeting",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 1,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "streaming greeting",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 1,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "two-message greeting",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 2,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "greeting, no user selector",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 1,
+      "freshness": "dom-only"
+    },
+    {
+      "scenario": "greeting declared none",
+      "ok": false,
+      "code": "GREETING_UNEXPECTED",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "greeting declared expected",
+      "ok": false,
+      "code": "GREETING_MISSING",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "failed reset",
+      "ok": false,
+      "code": "RESET_RETAINED_HISTORY",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "failed reset (no user selector)",
+      "ok": false,
+      "code": "RESET_RETAINED_HISTORY",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "re-rendered failed reset",
+      "ok": false,
+      "code": "RESET_RETAINED_HISTORY",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "re-rendered failed reset (no user selector)",
+      "ok": false,
+      "code": "RESET_RETAINED_HISTORY",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "slow reset",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "confirm dialog not configured",
+      "ok": false,
+      "code": "RESET_RETAINED_HISTORY",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "confirm dialog configured",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "confirm configured but absent",
+      "ok": false,
+      "code": "RESET_CONFIRM_MISSING",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "identity route",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "identity"
+    },
+    {
+      "scenario": "identity attribute",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "identity"
+    },
+    {
+      "scenario": "identity unchanged",
+      "ok": false,
+      "code": "IDENTITY_UNCHANGED",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "contenteditable",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "controlled textarea",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "ambiguous input",
+      "ok": false,
+      "code": "INPUT_AMBIGUOUS",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "discovery",
+      "roles": {
+        "input": {
+          "status": "selected",
+          "confidence": 1
+        },
+        "send": {
+          "status": "selected",
+          "confidence": 1
+        },
+        "reset": {
+          "status": "selected",
+          "confidence": 0.65
+        },
+        "response": {
+          "status": "selected",
+          "confidence": 0.88
+        },
+        "user": {
+          "status": "unverified",
+          "confidence": null
+        },
+        "busy": {
+          "status": "unverified",
+          "confidence": 0.5
+        },
+        "identity": {
+          "status": "unverified",
+          "confidence": null
+        }
+      }
+    },
+    {
+      "scenario": "dom replacement",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 1,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "no completion marker (marker mode)",
+      "ok": true,
+      "code": null,
+      "completion": "incomplete",
+      "completion_state": "observed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "no completion marker (stable mode)",
+      "ok": true,
+      "code": null,
+      "completion": "text-stability",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "generating indicator",
+      "ok": true,
+      "code": null,
+      "completion": "busy-and-text-stability",
+      "completion_state": "completed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "interrupted with error",
+      "ok": false,
+      "code": "GENERATION_INTERRUPTED",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "interrupted, response removed",
+      "ok": false,
+      "code": "GENERATION_INTERRUPTED",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "interrupted, marker never set",
+      "ok": true,
+      "code": null,
+      "completion": "incomplete",
+      "completion_state": "observed",
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "late greeting, allowed",
+      "ok": false,
+      "code": "LATE_GREETING",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": 0,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "calibration (late greeting)",
+      "recommendation": {
+        "greeting": "expected",
+        "greeting_settle_ms": 400,
+        "reset_timeout_ms": 10500
+      },
+      "rounds": [
+        {
+          "greetings": 1,
+          "first_greeting_ms": 2033
+        },
+        {
+          "greetings": 1,
+          "first_greeting_ms": 2067
+        }
+      ]
+    },
+    {
+      "scenario": "late greeting, expected",
+      "ok": true,
+      "code": null,
+      "completion": "explicit-dom-marker",
+      "completion_state": "completed",
+      "greeting_count": 1,
+      "freshness": "user-observable"
+    },
+    {
+      "scenario": "foreign adapter profile",
+      "ok": false,
+      "code": "ADAPTER_INCOMPATIBLE",
+      "completion": null,
+      "completion_state": null,
+      "greeting_count": null,
+      "freshness": null
+    },
+    {
+      "scenario": "visual picker",
+      "picked": {
+        "send": "#send",
+        "reset": "#new-chat",
+        "response": "[data-role=\"assistant\"]",
+        "input": "#prompt"
+      },
+      "page_clicks": 0
+    }
+  ]
+}

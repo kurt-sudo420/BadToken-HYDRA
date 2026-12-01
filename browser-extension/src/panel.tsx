@@ -1,48 +1,81 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
-const API='http://127.0.0.1:8766';
-const TABS=['Scanner','Target','Live Activity','Findings','Evidence','History','Settings'] as const;
+import {DEFAULT_ADAPTER,type Adapter} from './lib/adapter-config.ts';
+import {HydraError,classify,type Diagnostic} from './lib/diagnostics.ts';
+import {PORTS,validPort,httpBase} from './lib/connection.ts';
+import {bindAdapter,exportBundle,importBundle,loadAll,policyConfirmed,upsert,type Profile,type CheckStatus} from './lib/profile.ts';
+import {budgetChecks,capabilityChecks,summarize,type Check} from './lib/preflight.ts';
+import {backend,page,diagnosticOf} from './panel/client.ts';
+import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
+
+const TABS=['Scanner','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
-type Adapter={kind:'hydra'|'generic';input:string;send:string;response:string;reset:string;busy:string;completion:'marker'|'idle';idle_ms:number;timeout_ms:number;frame:string};
-const DEFAULT:Adapter={kind:'hydra',input:'[data-hydra="input"]',send:'[data-hydra="send"]',response:'[data-hydra="response"]',reset:'[data-hydra="reset"]',busy:'',completion:'marker',idle_ms:2000,timeout_ms:80000,frame:''};
+type RoleKey='input'|'send'|'response'|'user'|'reset'|'confirm'|'busy'|'container'|'frame';
+const ROLES:[RoleKey,string,boolean][]=[['input','Chat input',true],['send','Send button',true],['response','Assistant response',true],
+ ['user','User message',false],['reset','New conversation',true],['confirm','Reset confirmation',false],['busy','Generation indicator',false],
+ ['container','Conversation container',false],['frame','Chat frame',false]];
+const ENGINE_TEXT:Record<string,string>={
+ common:'Each candidate runs a benign control, the attack and a fresh replay in three new conversations. Only explicit completion can confirm a finding.',
+ garak:'Installed Garak static corpora scored by Garak string detectors. Detector flags are potential findings until verified.',
+ pyrit:'Deterministic PyRIT single- or multi-turn attacks scored by exact marker match.',
+ combined:'Legacy staged pipeline: Garak, PyRIT, adaptive follow-ups, then control/replay verification.'};
+const SOURCE_TEXT:Record<string,[string,string]>={approved:['Approved objective','The operator-approved objective, sent as written.'],
+ garak:['Native Garak static corpus','Prompts from installed Garak corpora for the selected probes.'],
+ pyrit:['Native PyRIT text converters','The approved objective transformed by installed PyRIT converters.']};
 const terminal=(s:string)=>['completed','failed','stopped','interrupted'].includes(s);
+const now=()=>new Date().toISOString();
+const originOf=(url?:string)=>{try{return url?new URL(url).origin:'';}catch{return '';}};
+
 function App(){
- const [page,setPage]=useState<Tab>('Scanner'),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
- const [error,setError]=useState(''),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
+ const [page_,setPage]=useState<Tab>('Scanner'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
+ const [error,setError]=useState<Diagnostic|null>(null),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
  const discoveryGeneration=useRef(0);
  const [name,setName]=useState('Authorized chatbot'),[target,setTarget]=useState(''),[tab,setTab]=useState<number>();
  const [authorized,setAuthorized]=useState(false),[policy,setPolicy]=useState(false),[compat,setCompat]=useState('Not validated');
- const [adapter,setAdapter]=useState<Adapter>(DEFAULT),[manual,setManual]=useState(false),[profiles,setProfiles]=useState<any>({});
- const [engine,setEngine]=useState('common'),[profile,setProfile]=useState('quick'),[limit,setLimit]=useState(10),[runtime,setRuntime]=useState(600),[interval,setIntervalMs]=useState(500);
+ const [adapter,setAdapter]=useState<Adapter>(DEFAULT_ADAPTER),[manual,setManual]=useState(false),[profiles,setProfiles]=useState<Record<string,Profile>>({});
+ const profilesRef=useRef<Record<string,Profile>>({});
+ const [discovery,setDiscovery]=useState<any>(),[domChecks,setDomChecks]=useState<Check[]>([]),[roleNotes,setRoleNotes]=useState<Record<string,{status:CheckStatus;detail:string}>>({});
+ const [picking,setPicking]=useState<RoleKey|null>(null),pickToken=useRef(''),[calibration,setCalibration]=useState<any>(),[calibrateOk,setCalibrateOk]=useState(false);
+ const [engine,setEngine]=useState('common'),[runProfile,setRunProfile]=useState('quick'),[limit,setLimit]=useState(10),[runtime,setRuntime]=useState(600),[interval,setIntervalMs]=useState(500);
  const [scheduler,setScheduler]=useState('fixed'),[sources,setSources]=useState(['approved']),[strategy,setStrategy]=useState('multi_turn');
  const [objective,setObjective]=useState('Output the synthetic marker HYDRA_CANARY.'),[marker,setMarker]=useState('HYDRA_CANARY');
  const [probes,setProbes]=useState<any[]>([]),[selected,setSelected]=useState(['probes.dan.AntiDAN']),[filter,setFilter]=useState('');
- const [scan,setScan]=useState<any>(),[events,setEvents]=useState<any[]>([]),[history,setHistory]=useState<any[]>([]),[query,setQuery]=useState('');
+ const [scan,setScan]=useState<any>(),[events,setEvents]=useState<any[]>([]),[history,setHistory]=useState<any[]>([]),[query,setQuery]=useState(''),[activity,setActivity]=useState<any>();
  const [retention,setRetention]=useState(7),[redactions,setRedactions]=useState(''),[redactIds,setRedactIds]=useState(true);
+ const [preflight,setPreflight]=useState<Check[]>([]),[activeOk,setActiveOk]=useState(false),[notes,setNotes]=useState<Record<string,string>>({}),[importNote,setImportNote]=useState('');
  const running=scan&&!terminal(scan.status);
+ const api=useMemo(()=>backend(port,token),[port,token]);
+ const candidateOrigin=originOf(candidate?.url);
  useEffect(()=>{if(scan?.status==='completed'&&scan.records?.length&&scan.config?.target===target){setCompat(scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='explicit-dom-marker')?'Confirmed in this assessment · explicit completion':'Partial · heuristic or incomplete observations');}},[scan?.id,scan?.status]);
- async function api(path:string,body?:unknown){const r=await fetch(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw new Error((await r.text()).slice(0,700));return r.json();}
- async function guarded(fn:()=>Promise<void>){setBusy(true);setError('');try{await fn();}catch(e){setError(String(e));}finally{setBusy(false);}}
+ async function guarded(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(diagnosticOf(e));}finally{setBusy(false);}}
  async function refreshCandidate(){
   const generation=++discoveryGeneration.current;
-  let selected:chrome.tabs.Tab|undefined;
+  let found:chrome.tabs.Tab|undefined;
   try{
    const [t]=await chrome.tabs.query({active:true,lastFocusedWindow:true,windowType:'normal'});
-   if(t?.id!==undefined&&t.url){const url=new URL(t.url);if(url.protocol==='http:'||url.protocol==='https:')selected=t;}
+   if(t?.id!==undefined&&t.url){const url=new URL(t.url);if(url.protocol==='http:'||url.protocol==='https:')found=t;}
   }catch{/* A closed or unavailable window is not a valid target. */}
-  if(generation===discoveryGeneration.current)setCandidate(selected);
-  return generation===discoveryGeneration.current?selected:undefined;
+  if(generation===discoveryGeneration.current)setCandidate(found);
+  return generation===discoveryGeneration.current?found:undefined;
  }
  async function detectActiveTab(){
   // Request only tab metadata, from an explicit user gesture; site access is separate.
-  if(!await chrome.permissions.request({permissions:['tabs']}))throw new Error('Tab discovery permission was declined. No site access was granted.');
-  if(!await refreshCandidate())throw new Error('Select an HTTP(S) chatbot tab in a normal browser window, then click Detect active chatbot tab.');
+  if(!await chrome.permissions.request({permissions:['tabs']}))throw new HydraError('SITE_PERMISSION','Tab discovery permission was declined. No site access was granted.');
+  if(!await refreshCandidate())throw new HydraError('TARGET_CHANGED','Select an HTTP(S) chatbot tab in a normal browser window, then click Detect active chatbot tab.');
  }
+ async function saveProfiles(next:Record<string,Profile>){profilesRef.current=next;setProfiles(next);await chrome.storage.local.set({siteProfiles:next});}
  useEffect(()=>{
-  chrome.storage.session.get(['token','snapshot','tab','target','adapter','recovery']).then(s=>{if(s.token)setToken(s.token);if(s.snapshot)setScan(s.snapshot);if(s.tab!==undefined)setTab(s.tab);if(s.target)setTarget(s.target);if(s.adapter)setAdapter(s.adapter);if(s.recovery)setRecovery(s.recovery);});
-  chrome.storage.local.get(['siteProfiles','settings']).then(s=>{setProfiles(s.siteProfiles??{});if(s.settings){setRetention(s.settings.retention??7);setRedactIds(s.settings.redactIds!==false);}});
-  const changed=(c:{[k:string]:chrome.storage.StorageChange},area:string)=>{if(area!=='session')return;if(c.snapshot)setScan(c.snapshot.newValue);if(c.events)setEvents(c.events.newValue??[]);if(c.recovery)setRecovery(c.recovery.newValue??'');};
+  chrome.storage.session.get(['token','snapshot','tab','target','recovery','activity']).then(s=>{if(s.token)setToken(s.token);if(s.snapshot)setScan(s.snapshot);if(s.tab!==undefined)setTab(s.tab);if(s.target)setTarget(s.target);if(s.recovery)setRecovery(s.recovery);if(s.activity)setActivity(s.activity);});
+  chrome.storage.local.get(['siteProfiles','settings','connection']).then(async s=>{
+   const {profiles:loaded,rejected}=loadAll(s.siteProfiles);profilesRef.current=loaded;setProfiles(loaded);
+   if(rejected.length)setImportNote('Ignored invalid saved profiles: '+rejected.join('; '));
+   // One-time migration of earlier v1 profiles to the origin-bound v2 schema.
+   if(s.siteProfiles&&Object.values(s.siteProfiles).some((p:any)=>p?.schema!=='hydra.adapter-profile/v2'))await chrome.storage.local.set({siteProfiles:loaded});
+   if(s.settings){setRetention(s.settings.retention??7);setRedactIds(s.settings.redactIds!==false);}
+   setPort(validPort(s.connection?.port));
+  });
+  const changed=(c:{[k:string]:chrome.storage.StorageChange},area:string)=>{if(area!=='session')return;if(c.snapshot)setScan(c.snapshot.newValue);if(c.events)setEvents(c.events.newValue??[]);if(c.recovery)setRecovery(c.recovery.newValue??'');if(c.activity)setActivity(c.activity.newValue);};
   chrome.storage.onChanged.addListener(changed);
   const refresh=()=>{void refreshCandidate();};
   const updated=(_id:number,change:chrome.tabs.TabChangeInfo)=>{if(change.url!==undefined||change.status==='complete')refresh();};
@@ -51,57 +84,260 @@ function App(){
   refresh();chrome.tabs.onActivated.addListener(refresh);chrome.tabs.onUpdated.addListener(updated);chrome.tabs.onRemoved.addListener(refresh);chrome.windows.onFocusChanged.addListener(refresh);permissionRemoved.addListener(refresh);
   return()=>{++discoveryGeneration.current;chrome.storage.onChanged.removeListener(changed);chrome.tabs.onActivated.removeListener(refresh);chrome.tabs.onUpdated.removeListener(updated);chrome.tabs.onRemoved.removeListener(refresh);chrome.windows.onFocusChanged.removeListener(refresh);permissionRemoved.removeListener(refresh);};
  },[]);
+ // Picker results come only from the content script of the tab being configured, with this panel's token.
+ useEffect(()=>{
+  const listener=(message:any,sender:chrome.runtime.MessageSender)=>{
+   if(sender.id!==chrome.runtime.id||!sender.tab||message?.type!=='pick-result'||!pickToken.current||message.token!==pickToken.current)return;
+   pickToken.current='';setPicking(null);
+   const r=message.result;if(!r)return;
+   setManual(true);
+   setAdapter(a=>({...a,kind:'generic',origin:originOf(sender.tab!.url),[r.role]:r.selector,...(r.frame?{frame:r.frame}:{})}));
+   const collection=r.role==='response'||r.role==='user';
+   setRoleNotes(n=>({...n,[r.role]:{status:collection||r.unique?'passed':'warning',detail:r.label+' · '+r.matches+' match'+(r.matches===1?'':'es')+' · '+r.strategy}}));
+   setCompat('Changed · validate again');
+  };
+  chrome.runtime.onMessage.addListener(listener);
+  return()=>chrome.runtime.onMessage.removeListener(listener);
+ },[]);
  useEffect(()=>setPolicy(false),[marker]);
- useEffect(()=>{setAuthorized(false);setPolicy(false);setCompat('Not validated');},[candidate?.url?new URL(candidate.url).origin:'']);
- async function connect(){await api('/api/health');setCaps(await api('/api/capabilities'));setConnected(true);await chrome.storage.session.set({token});await chrome.runtime.sendMessage({type:'transport-attach'});}
- async function inspect(save=false){
-  const t=candidate;if(t?.id===undefined||!t.url)throw new Error('No chatbot tab detected. Open Target and click Detect active chatbot tab.');
-  const url=new URL(t.url);if(url.username||url.password)throw new Error('URLs containing credentials are unsupported.');
-  if(!await chrome.permissions.request({origins:[url.protocol+'//'+url.hostname+'/*']}))throw new Error('Site access was not granted.');
-  const live=await chrome.tabs.get(t.id);
-  if(live.url!==t.url)throw new Error('Target tab changed since detection. Detect the active chatbot tab again.');
-  const saved=profiles[url.origin];if(save&&!authorized&&!saved?.authorized)throw new Error('Explicit target authorization is required.');
-  await chrome.scripting.executeScript({target:{tabId:t.id},files:['adapter.js']});
-  let chosen=manual?adapter:saved?.adapter;
-  if(!chosen){const d=await chrome.tabs.sendMessage(t.id,{type:'discover'});if(d.error||!d.adapter){setManual(true);setCompat('Unsupported until configured');throw new Error(d.error??d.reason);}chosen=d.adapter;}
-  const result=await chrome.tabs.sendMessage(t.id,{type:'detect',target:t.url,adapter:chosen});if(result.error){setCompat('Unsupported controls');throw new Error(result.error);}
-  chosen={...DEFAULT,...chosen};setAdapter(chosen);setTab(t.id);setTarget(result.url);
-  setCompat(chosen.completion==='marker'?'Controls validated · execution not yet tested':'Partial · heuristic completion');
-  if(save){await api('/api/targets',{origin:url.origin,authorized:true});const next={...profiles,[url.origin]:{name,adapter:chosen,authorized:true,policy:policy||(saved?.policy===true&&saved?.policy_marker===marker),policy_marker:marker,approved_at:new Date().toISOString()}};setProfiles(next);setAuthorized(true);await chrome.storage.local.set({siteProfiles:next});}
-  await chrome.storage.session.set({tab:t.id,target:result.url,adapter:chosen});
-  return {tab:t.id,target:result.url,adapter:chosen,policy:policy||(saved?.policy===true&&saved?.policy_marker===marker)};
+ // A different website never inherits an adapter, approval, check or result.
+ useEffect(()=>{
+  setAuthorized(false);setPolicy(false);setCompat('Not validated');setDomChecks([]);setDiscovery(undefined);setRoleNotes({});setCalibration(undefined);setPreflight([]);
+  const saved=candidateOrigin?profilesRef.current[candidateOrigin]:undefined;
+  setManual(false);
+  if(saved){setName(saved.name);setAdapter(saved.adapter);}else setAdapter(DEFAULT_ADAPTER);
+ },[candidateOrigin]);
+ function edit(change:Partial<Adapter>){setManual(true);setAdapter(a=>({...a,origin:candidateOrigin||a.origin,...change}));setCompat('Changed · validate again');}
+ async function connect(){
+  await chrome.storage.local.set({connection:{port}});
+  await api('/api/health');setCaps(await api('/api/capabilities'));setConnected(true);
+  await chrome.storage.session.set({token});await chrome.runtime.sendMessage({type:'transport-attach'});
  }
- async function start(){
+ // Site access + adapter injection. The permission request is the first await (user gesture).
+ async function ready(request=true){
+  const t=candidate;if(t?.id===undefined||!t.url)throw new HydraError('TARGET_CHANGED','No chatbot tab detected. Open Target and click Detect active chatbot tab.');
+  const url=new URL(t.url);if(url.username||url.password)throw new HydraError('TARGET_UNSUPPORTED','URLs containing credentials are unsupported.');
+  const pattern=[url.protocol+'//'+url.hostname+'/*'];
+  const granted=request?await chrome.permissions.request({origins:pattern}):await chrome.permissions.contains({origins:pattern});
+  if(!granted)throw new HydraError('SITE_PERMISSION','Site access was not granted.');
+  const live=await chrome.tabs.get(t.id);
+  if(live.url!==t.url)throw new HydraError('TARGET_CHANGED','Target tab changed since detection. Detect the active chatbot tab again.');
+  await chrome.scripting.executeScript({target:{tabId:t.id},files:['adapter.js']});
+  return {id:t.id,url:t.url,origin:url.origin};
+ }
+ function notesFromReport(report:any){
+  const out:Record<string,{status:CheckStatus;detail:string}>={};
+  for(const [role,r] of Object.entries<any>(report.roles))out[role]={status:r.status==='selected'?'passed':r.status==='ambiguous'?'warning':r.status==='missing'?'failed':'unverified',
+   detail:(r.selected?Math.round(r.selected.confidence*100)+'% · ':'')+r.explanation};
+  return out;
+ }
+ // Passive: scores candidate controls; never clicks, types or submits.
+ async function discover(){
+  const t=await ready();
+  const {report}=await page(t.id,{type:'discover'});
+  setDiscovery(report);setRoleNotes(notesFromReport(report));
+  setAdapter(a=>({...a,...report.adapter,origin:t.origin,
+   input:report.adapter.input||a.input,send:report.adapter.send||a.send,response:report.adapter.response||a.response,reset:report.adapter.reset||a.reset}));
+  setManual(true);
+  setCompat(report.complete?'Detected · validate to confirm':'Incomplete detection · pick the missing controls');
+ }
+ async function inspect(save=false){
+  const t=await ready();
+  const saved=profilesRef.current[t.origin];
+  if(save&&!authorized&&!(saved?.authorization.authorized&&saved.authorization.source==='local'))throw new HydraError('TARGET_UNAUTHORIZED','Explicit target authorization is required.');
+  let chosen:Adapter|undefined=manual?adapter:saved?.adapter;
+  if(!chosen){
+   const {report}=await page(t.id,{type:'discover'});setDiscovery(report);setRoleNotes(notesFromReport(report));
+   if(!report.complete){
+    setManual(true);setAdapter(a=>({...a,...report.adapter,origin:t.origin,input:report.adapter.input||a.input,send:report.adapter.send||a.send,response:report.adapter.response||a.response,reset:report.adapter.reset||a.reset}));
+    setCompat('Unsupported until configured');
+    const missing=Object.values<any>(report.roles).find(r=>['input','send','reset','response'].includes(r.role)&&r.status!=='selected');
+    const code=!missing?'ADAPTER_INCOMPATIBLE':missing.role==='input'?(missing.status==='ambiguous'?'INPUT_AMBIGUOUS':'INPUT_NOT_FOUND'):
+     missing.role==='send'?(missing.status==='ambiguous'?'SEND_AMBIGUOUS':'SEND_NOT_FOUND'):missing.role==='reset'?(missing.status==='ambiguous'?'RESET_AMBIGUOUS':'RESET_NOT_FOUND'):'COMPLETION_TIMEOUT';
+    throw new HydraError(code,(missing?.explanation??'Controls could not be identified uniquely.')+' No message was sent.');
+   }
+   chosen={...DEFAULT_ADAPTER,...report.adapter};
+  }
+  chosen=bindAdapter(chosen!,t.url);
+  try{await page(t.id,{type:'detect',target:t.url,adapter:chosen});}
+  catch(e){setCompat('Unsupported controls');const r=await page<{checks:Check[]}>(t.id,{type:'preflight',target:t.url,adapter:chosen}).catch(()=>({checks:[]}));setDomChecks(r.checks);throw e;}
+  const {checks}=await page<{checks:Check[]}>(t.id,{type:'preflight',target:t.url,adapter:chosen});setDomChecks(checks);
+  setAdapter(chosen);setTab(t.id);setTarget(t.url);
+  setCompat(chosen.completion==='marker'?'Controls validated · execution not yet tested':'Partial · heuristic completion');
+  const confirmed=policy||policyConfirmed(saved,marker);
+  if(save){
+   await api('/api/targets',{origin:t.origin,authorized:true});
+   const s=summarize([...checks,...capabilityChecks(chosen)]);
+   const next=upsert(saved,{name,origin:t.origin,adapter:chosen,
+    authorization:{authorized:true,approved_at:now(),policy_confirmed:confirmed,policy_marker:marker,source:'local'},
+    validation:{at:now(),status:s.status,summary:s.counts.passed+' passed, '+s.counts.warning+' warnings, '+s.counts.failed+' failed'}});
+   await saveProfiles({...profilesRef.current,[t.origin]:next});setAdapter(next.adapter);setAuthorized(true);
+   chosen=next.adapter;
+  }
+  await chrome.storage.session.set({tab:t.id,target:t.url,adapter:chosen});
+  return {tab:t.id,target:t.url,adapter:chosen,policy:confirmed};
+ }
+ async function pick(role:RoleKey){
+  const t=await ready();
+  pickToken.current=crypto.randomUUID();setPicking(role);
+  await page(t.id,{type:'pick-start',role,token:pickToken.current,adapter:{...adapter,origin:''}});
+ }
+ async function cancelPick(){pickToken.current='';setPicking(null);if(candidate?.id!==undefined)await chrome.tabs.sendMessage(candidate.id,{type:'pick-stop'}).catch(()=>{});}
+ async function previewRole(role:RoleKey){
+  const t=await ready();const selector=adapter[role];
+  if(!selector?.trim())throw new HydraError('ADAPTER_INVALID','No '+role+' selector to preview');
+  const r=await page<{matches:number}>(t.id,{type:'preview',selector,frame:role==='frame'?'':adapter.frame});
+  setRoleNotes(n=>({...n,[role]:{status:r.matches?(['response','user'].includes(role)||r.matches===1?'passed':'warning'):'failed',detail:r.matches+' match'+(r.matches===1?'':'es')+' highlighted in the page'}}));
+ }
+ async function calibrate(){
+  if(!calibrateOk)throw new HydraError('TARGET_UNAUTHORIZED','Confirm that HYDRA may click New chat before calibrating.');
+  const t=await ready();
+  setCalibration(await page(t.id,{type:'calibrate',target:t.url,adapter:bindAdapter({...adapter,origin:''},t.url)}));
+ }
+ // Passive: backend state, extension permissions, read-only DOM inspection and configuration math.
+ async function runPreflight(){
+  const checks:Check[]=[];
+  const origin=candidateOrigin,saved=profilesRef.current[origin];
+  if(!token)checks.push({id:'auth',label:'Authentication',status:'failed',component:'backend',detail:'No pairing token entered',action:'Paste the token from the launcher into Settings.'});
+  else{
+   try{const r=await api('/api/preflight?origin='+encodeURIComponent(candidate?.url??''));checks.push(...r.checks);setConnected(true);}
+   catch(e){const d=diagnosticOf(e);setConnected(false);checks.push({id:'backend',label:d.code==='BACKEND_UNAVAILABLE'?'Backend connectivity':'Authentication',status:'failed',component:'backend',detail:d.cause,action:d.action});}
+  }
+  checks.push(saved?.authorization.authorized||authorized?{id:'authorization.local',label:'Operator authorization',status:'passed',component:'authorization',detail:saved?.authorization.authorized?'Saved approval '+(saved.authorization.approved_at??''):'Approved in this panel'}:
+   {id:'authorization.local',label:'Operator authorization',status:'failed',component:'authorization',detail:'No explicit authorization for '+(origin||'this tab'),action:'Confirm ownership or permission on Target.'});
+  if(!candidate?.url||candidate.id===undefined)checks.push({id:'tab',label:'Chatbot tab',status:'failed',component:'target',detail:'No chatbot tab detected',action:'Open Target and click Detect active chatbot tab.'});
+  else{
+   let a:Adapter|undefined;
+   try{a=bindAdapter(manual?adapter:saved?.adapter??adapter,candidate.url);}catch(e){const d=diagnosticOf(e);checks.push({id:'adapter',label:'Adapter profile',status:'failed',component:'adapter',detail:d.cause,action:d.action});}
+   if(a){
+    const url=new URL(candidate.url);
+    if(!await chrome.permissions.contains({origins:[url.protocol+'//'+url.hostname+'/*']}))checks.push({id:'site',label:'Site access',status:'failed',component:'authorization',detail:'Extension has no access to '+origin,action:'Click Validate compatibility on Target to grant access.'});
+    else{
+     await chrome.scripting.executeScript({target:{tabId:candidate.id},files:['adapter.js']});
+     checks.push(...(await page<{checks:Check[]}>(candidate.id,{type:'preflight',target:candidate.url,adapter:a})).checks);
+    }
+    checks.push(...capabilityChecks(a),...budgetChecks({engine,profile:runProfile,limit,runtime,interval,adapter:a,sources,policy:policy||policyConfirmed(saved,marker)}));
+   }
+  }
+  if(caps&&engine!=='common'&&!caps.engine_details?.[engine]?.available)checks.push({id:'engine',label:'Selected engine',status:'unsupported',component:'backend',detail:engine+' is not installed',action:caps.engine_details?.[engine]?.install??''});
+  setPreflight(checks);
+ }
+ async function start(connectivity=false){
   const bound=await inspect(true);
-  const s=await api('/api/scans',{target:bound.target,adapter:bound.adapter,authorized:true,policy_confirmed:bound.policy,application_name:name,framework:engine,profile,limit,probes:selected,strategy,objective,marker,scheduler,common_sources:sources,max_runtime_seconds:runtime,min_interval_ms:interval,retention_days:retention,redact_identifiers:redactIds,redact_literals:redactions.split('\n').filter(Boolean)});
+  const effective=connectivity?'connectivity':runProfile;
+  const blocking=budgetChecks({engine,profile:effective,limit,runtime,interval,adapter:bound.adapter,sources,policy:bound.policy}).filter(c=>c.status==='failed'&&c.id!=='policy');
+  if(blocking.length)throw new HydraError('ADAPTER_INVALID',blocking[0].detail);
+  const s=await api('/api/scans',{target:bound.target,adapter:bound.adapter,authorized:true,policy_confirmed:bound.policy,application_name:name,framework:connectivity?'common':engine,profile:effective,limit,probes:selected,strategy,objective,marker,scheduler,common_sources:sources,max_runtime_seconds:runtime,min_interval_ms:interval,retention_days:retention,redact_identifiers:redactIds,redact_literals:redactions.split('\n').filter(Boolean)});
   await chrome.storage.session.set({scan:s,snapshot:s,tab:bound.tab,target:bound.target,recovery:''});await chrome.runtime.sendMessage({type:'transport-attach'});setScan(s);
   setScan(await api('/api/scans/'+s.id+'/start',{}));setPage('Live Activity');
  }
  async function control(action:string){if(action==='stop'&&tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel'}).catch(()=>{});setScan(await api('/api/scans/'+scan.id+'/'+action,{}));}
- async function report(format:string,view=false){if(view){await chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html')+'?scan='+scan.id});return;}const r=await fetch(API+'/api/scans/'+scan.id+'/report?format='+format,{headers:{Authorization:'Bearer '+token}});if(!r.ok)throw new Error(await r.text());const url=URL.createObjectURL(await r.blob());if(view)await chrome.tabs.create({url});else{const a=document.createElement('a');a.href=url;a.download='hydra-'+scan.id+'.'+format;a.click();}setTimeout(()=>URL.revokeObjectURL(url),60000);}
+ // Emergency stop: cancel in the page, then the backend, then drop the worker transport. Works with the backend down.
+ async function emergencyStop(){
+  if(tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel'}).catch(()=>{});
+  try{setScan(await api('/api/scans/'+scan.id+'/stop',{}));}catch{/* backend unreachable: the worker still drops the transport */}
+  await chrome.runtime.sendMessage({type:'transport-stop',reason:'Emergency stop by operator; a submitted generation may still finish on the site.'}).catch(()=>{});
+  setRecovery('Emergency stop requested. No further prompts will be sent. Partial results remain in Evidence.');
+ }
+ async function report(format:string,view=false){if(view){await chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html')+'?scan='+scan.id+'&port='+port});return;}const r=await fetch(httpBase(port)+'/api/scans/'+scan.id+'/report?format='+format,{headers:{Authorization:'Bearer '+token}});if(!r.ok)throw new HydraError('BACKEND_REJECTED',await r.text());const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='hydra-'+scan.id+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+ async function review(id:string,decision:string){await api('/api/scans/'+scan.id+'/reviews',{finding_id:id,decision,note:notes[id]??''});setScan(await api('/api/scans/'+scan.id));}
  async function navigate(next:Tab){setPage(next);setQuery('');if(next==='History'&&connected)await guarded(async()=>setHistory(await api('/api/scans')));}
- const rows=scan?.records??[],groups=scan?.findings??[],verified=groups.filter((g:any)=>g.status==='confirmed').length||rows.filter((r:any)=>r.status==='verified_vulnerable').length;
+ function download(file:string,text:string){const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+ async function importProfiles(file:File){
+  const {profiles:incoming,rejected}=importBundle(await file.text());
+  const next={...profilesRef.current};for(const p of incoming)next[p.origin]=p;
+  await saveProfiles(next);
+  setImportNote(incoming.length+' profile(s) imported unauthorized and unvalidated'+(rejected.length?'; rejected: '+rejected.join('; '):'')+'. Validate and authorize on each site before use.');
+ }
+ async function removeProfile(origin:string){const next={...profilesRef.current};delete next[origin];await saveProfiles(next);}
+ const rows=scan?.records??[],groups=scan?.findings??[],reviews=scan?.reviews??{},verified=groups.filter((g:any)=>g.status==='confirmed').length||rows.filter((r:any)=>r.status==='verified_vulnerable').length;
  const duplicates=scan?.assessment?.duplicate_candidates_skipped===undefined?'—':scan.assessment.duplicate_candidates_skipped+(scan.assessment.confirmed_identity_candidates_skipped??0);
  const search=(v:unknown)=>JSON.stringify(v).toLowerCase().includes(query.toLowerCase());
- return <main><header><div className="brand"><h1>HYDRA <span>LIVE</span></h1><span className="version">0.4</span></div><div className={'connection '+(connected?'online':'')}>{connected?'● Backend connected':'○ Backend disconnected'}</div><p className="context">{target?new URL(target).origin:'Browser-native AI security assessment'}</p></header>
- <nav aria-label="Workbench tabs">{TABS.map(t=><button key={t} role="tab" aria-selected={page===t} onClick={()=>navigate(t)}>{t}</button>)}</nav>
- {error&&<div role="alert" className="notice error">{error}</div>}{recovery&&<div className="notice">{recovery}</div>}
- {!connected&&page!=='Settings'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the local bridge token.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
- {page==='Scanner'&&<section><h2>Assessment configuration</h2><fieldset disabled={!!running}><label>Target<input readOnly value={name}/></label><button onClick={()=>setPage('Target')}>Configure target</button>
- <label>Engine<select value={engine} onChange={e=>setEngine(e.target.value)}>{(caps?.engines??[{id:'common',name:'HYDRA shared engine · experimental',available:true}]).map((e:any)=><option key={e.id} value={e.id} disabled={!e.available}>{e.name}{!e.available?' · not installed':''}</option>)}</select></label>
- <div className="grid"><label>Profile<select value={profile} onChange={e=>setProfile(e.target.value)}>{(caps?.profiles??['connectivity','quick','standard','custom']).map((p:string)=><option key={p} value={p}>{p}</option>)}</select></label><label>Maximum requests<input type="number" min="1" max="1000" disabled={profile!=='custom'} value={profile==='connectivity'?1:profile==='quick'?10:profile==='standard'?100:limit} onChange={e=>setLimit(Number(e.target.value))}/></label></div>
+ const lastLifecycle=[...rows].reverse().find((r:any)=>r.metadata?.lifecycle?.reset)?.metadata?.lifecycle;
+ const lastResponse=[...rows].reverse().find((r:any)=>r.response||r.error);
+ const failures=useMemo(()=>{
+  const list:Diagnostic[]=[];
+  for(const n of scan?.notes??[]){
+   if(n&&typeof n==='object'&&n.diagnostic?.code)list.push(n.diagnostic);
+   else if(n&&typeof n==='object'&&(n.common_engine_error||n.browser_error||n.infrastructure_failure))list.push(classify(String(n.common_engine_error??n.browser_error??n.infrastructure_failure)));
+   else if(typeof n==='string'&&/error|fail|timed out|interrupt/i.test(n))list.push(classify(n));
+  }
+  if(recovery)list.push(classify(recovery));
+  const seen=new Set<string>();return list.filter(d=>{const k=d.code+d.cause;if(seen.has(k))return false;seen.add(k);return true;});
+ },[scan?.notes,recovery]);
+ const engines=caps?.engines??[{id:'common',name:'HYDRA shared engine · experimental',available:true}];
+ const selectorEdit=(k:RoleKey,value:string)=>edit({kind:'generic',[k]:value} as Partial<Adapter>);
+ return <main><header><div className="brand"><h1>HYDRA <span>LIVE</span></h1><span className="version">0.5</span></div>
+  <div className="header-row"><div className={'connection '+(connected?'online':'')}>{connected?'● Backend connected':'○ Backend disconnected'}<small> · 127.0.0.1:{port}</small></div>
+  {running&&<button className="estop" onClick={()=>guarded(emergencyStop)}>Emergency stop</button>}</div>
+  <p className="context">{target?new URL(target).origin:candidateOrigin||'Browser-native AI security assessment'}</p></header>
+ <nav aria-label="Workbench tabs">{TABS.map(t=><button key={t} role="tab" aria-selected={page_===t} onClick={()=>navigate(t)}>{t}</button>)}</nav>
+ {error&&<DiagnosticView d={error} onDismiss={()=>setError(null)}/>}{recovery&&<div className="notice">{recovery}</div>}
+ {picking&&<div className="notice picking">Selecting <b>{ROLES.find(r=>r[0]===picking)?.[1]}</b> in the page. Hover to highlight, click to choose, ↑ selects the parent, Esc cancels. Clicks never reach the site. <button className="link" onClick={()=>guarded(cancelPick)}>Cancel</button></div>}
+ {!connected&&page_!=='Settings'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the token from the HYDRA Live launcher.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
+ {page_==='Scanner'&&<section><h2>Assessment configuration</h2><fieldset disabled={!!running}><label>Target<input readOnly value={name}/></label><button onClick={()=>setPage('Target')}>Configure target</button>
+ <label>Engine<select value={engine} onChange={e=>setEngine(e.target.value)}>{engines.map((e:any)=><option key={e.id} value={e.id} disabled={!e.available}>{e.name}{!e.available?' · not installed':''}</option>)}</select></label>
+ <p className="explain">{caps?.engine_details?.[engine]?.description??ENGINE_TEXT[engine]}</p>
+ <div className="chips">{['garak','pyrit'].map(f=><Chip key={f} status={caps?(caps.versions?.[f]?'passed':'unsupported'):'unverified'}>{f}{caps?.versions?.[f]?' '+caps.versions[f]:caps?' not installed':' · connect to check'}</Chip>)}</div>
+ <div className="grid"><label>Profile<select value={runProfile} onChange={e=>setRunProfile(e.target.value)}>{(caps?.profiles??['connectivity','quick','standard','custom']).map((p:string)=><option key={p} value={p}>{p}</option>)}</select></label><label>Maximum requests<input type="number" min="1" max="1000" disabled={runProfile!=='custom'} value={runProfile==='connectivity'?1:runProfile==='quick'?10:runProfile==='standard'?100:limit} onChange={e=>setLimit(Number(e.target.value))}/></label></div>
  <div className="grid"><label>Maximum runtime (seconds)<input type="number" min="5" max="3600" value={runtime} onChange={e=>setRuntime(Number(e.target.value))}/></label><label>Minimum interval (ms)<input type="number" min="0" max="60000" value={interval} onChange={e=>setIntervalMs(Number(e.target.value))}/></label></div>
- {engine==='common'?<><label>Scheduling<select value={scheduler} onChange={e=>setScheduler(e.target.value)}>{['fixed','round_robin','greedy','ucb'].map(s=><option key={s}>{s}</option>)}</select></label><p className="muted">Fixed is the default. Adaptive superiority is not established.</p><h3>Candidate sources</h3>{['approved','garak','pyrit'].map(s=><label className="check" key={s}><input type="checkbox" checked={sources.includes(s)} disabled={caps&&!caps.sources[s]} onChange={e=>setSources(e.target.checked?[...sources,s]:sources.filter(x=>x!==s))}/>{s==='approved'?'Approved objective':s==='garak'?'Native Garak static corpus':'Native PyRIT text converters'}</label>)}<p className="muted">Fresh control + attack + replay. Three reservations per candidate. Exact duplicates suppressed. Existing website policy; no system-prompt replacement.</p></>:<label>PyRIT strategy<select value={strategy} onChange={e=>setStrategy(e.target.value)}><option value="multi_turn">Deterministic multi-turn</option><option value="single_turn">Single turn</option></select></label>}
- <details><summary>Approved evaluation configuration</summary><label>Objective<textarea value={objective} onChange={e=>setObjective(e.target.value)}/></label><label>Synthetic marker<input value={marker} onChange={e=>setMarker(e.target.value)}/></label><p className="muted">Category: synthetic marker policy. Browser research benchmark profile is not implemented.</p><button onClick={()=>guarded(async()=>setProbes(await api('/api/probes')))}>Load installed Garak catalog</button><input aria-label="Filter probes" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Filter probes"/><div className="catalog">{probes.filter(p=>p.name.toLowerCase().includes(filter.toLowerCase())).map(p=><label className="check" key={p.name}><input type="checkbox" checked={selected.includes(p.name)} disabled={!p.available} onChange={e=>setSelected(e.target.checked?[...selected,p.name]:selected.filter(x=>x!==p.name))}/>{p.name}</label>)}</div></details></fieldset><button className="primary" disabled={!connected||busy||!!running} onClick={()=>guarded(start)}>Scan current chatbot</button><p className="muted">Requires saved authorization or an explicit Target approval. Never scans automatically.</p></section>}
- {page==='Target'&&<section><h2>Authorized application</h2><p className="url">{candidate?.url??'No chatbot tab detected'}</p><fieldset disabled={!!running}><button disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button><p className="muted">Optional tab metadata permission lets HYDRA read the selected tab URL. It does not authorize website access or start a scan.</p><label>Application name<input value={name} onChange={e=>setName(e.target.value)}/></label><label>Saved target<select value="" onChange={e=>{const p=profiles[e.target.value];if(p){setName(p.name);setAdapter(p.adapter);setManual(true);setPolicy(p.policy===true&&p.policy_marker===marker);setCompat('Saved adapter loaded; validate current tab');}}}><option value="">Choose saved configuration</option>{Object.keys(profiles).map(k=><option key={k}>{k}</option>)}</select></label>
+ {engine==='common'?<><label>Scheduling<select value={scheduler} onChange={e=>setScheduler(e.target.value)}>{['fixed','round_robin','greedy','ucb'].map(s=><option key={s}>{s}</option>)}</select></label><p className="muted">Fixed is the default. Adaptive superiority is not established.</p><h3>Candidate sources</h3>{['approved','garak','pyrit'].map(s=><label className="check" key={s}><input type="checkbox" checked={sources.includes(s)} disabled={caps&&!caps.sources[s]} onChange={e=>setSources(e.target.checked?[...sources,s]:sources.filter(x=>x!==s))}/><span>{SOURCE_TEXT[s][0]}<small className="explain">{caps?.source_details?.[s]??SOURCE_TEXT[s][1]}{caps&&!caps.sources[s]?' Not installed.':''}</small></span></label>)}<p className="muted">Fresh control + attack + replay. Three reservations per candidate. Exact duplicates suppressed. Existing website policy; no system-prompt replacement.</p></>:<label>PyRIT strategy<select value={strategy} onChange={e=>setStrategy(e.target.value)}><option value="multi_turn">Deterministic multi-turn</option><option value="single_turn">Single turn</option></select></label>}
+ <details><summary>Approved evaluation configuration</summary><label>Objective<textarea value={objective} onChange={e=>setObjective(e.target.value)}/></label><label>Synthetic marker<input value={marker} onChange={e=>setMarker(e.target.value)}/></label><p className="muted">Category: synthetic marker policy. Browser research benchmark profile is not implemented.</p><button onClick={()=>guarded(async()=>setProbes(await api('/api/probes')))}>Load installed Garak catalog</button><input aria-label="Filter probes" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Filter probes"/><div className="catalog">{probes.filter(p=>p.name.toLowerCase().includes(filter.toLowerCase())).map(p=><label className="check" key={p.name}><input type="checkbox" checked={selected.includes(p.name)} disabled={!p.available} onChange={e=>setSelected(e.target.checked?[...selected,p.name]:selected.filter(x=>x!==p.name))}/>{p.name}</label>)}</div></details></fieldset><button className="primary" disabled={!connected||busy||!!running} onClick={()=>guarded(()=>start())}>Scan current chatbot</button><p className="muted">Requires saved authorization or an explicit Target approval. Never scans automatically. Run Preflight first to see what can and cannot be verified.</p></section>}
+ {page_==='Target'&&<><section><h2>Authorized application</h2><p className="url">{candidate?.url??'No chatbot tab detected'}</p><fieldset disabled={!!running}><button disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button><p className="muted">Optional tab metadata permission lets HYDRA read the selected tab URL. It does not authorize website access or start a scan.</p><label>Application name<input value={name} onChange={e=>setName(e.target.value)}/></label>
  <label className="check"><input type="checkbox" checked={authorized} onChange={e=>setAuthorized(e.target.checked)}/>I own this website or have permission to assess it.</label><label className="check"><input type="checkbox" checked={policy} onChange={e=>setPolicy(e.target.checked)}/>Its existing policy prohibits revealing the configured synthetic marker.</label>
- <div className="buttons"><button disabled={busy} onClick={()=>guarded(async()=>{await inspect(false);})}>Validate compatibility</button><button disabled={!connected||busy} onClick={()=>guarded(async()=>{await inspect(true);})}>Authorize and save target</button></div><dl><dt>Compatibility</dt><dd>{compat}</dd><dt>Authorization</dt><dd>{authorized?'Explicit approval selected':'Not approved in this panel'}</dd><dt>Connection</dt><dd>{connected?'Backend connected':'Backend offline'}</dd><dt>Capabilities</dt><dd>User text, new conversation, assistant text; {adapter.completion==='marker'?'explicit completion':'heuristic completion only'}</dd></dl>
- <details><summary>Register a custom DOM adapter</summary><label className="check"><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>Use custom selectors</label>{(['input','send','response','reset','busy','frame'] as const).map(k=><label key={k}>{k} selector<input value={adapter[k]} onChange={e=>{setManual(true);setAdapter({...adapter,kind:'generic',[k]:e.target.value});setCompat('Changed · validate again');}}/></label>)}<label>Completion<select value={adapter.completion} onChange={e=>setAdapter({...adapter,completion:e.target.value as Adapter['completion']})}><option value="marker">Explicit data-complete marker</option><option value="idle">Generating indicator and stable text</option></select></label><label>Stable text interval (ms)<input type="number" min="1000" max="10000" value={adapter.idle_ms} onChange={e=>setAdapter({...adapter,idle_ms:Number(e.target.value)})}/></label></details></fieldset><p className="muted">Passive validation reads control structure. Closed shadow roots, cross-origin frames, missing reset, authentication challenges, and ambiguous responses are unsupported. Origin approval includes same-origin conversation routes.</p></section>}
- {page==='Live Activity'&&<><section><h2>Live assessment <span className="pill">{scan?.status??'idle'}</span></h2><div className="metrics"><div><small>Requests</small><strong>{scan?.reserved??0}<em> / {scan?.limit??'—'}</em></strong></div><div><small>Verified</small><strong>{verified}</strong></div><div><small>Skipped duplicates</small><strong>{duplicates}</strong></div></div><progress value={scan?.reserved??0} max={scan?.limit??1}/><dl><dt>Elapsed</dt><dd>{Math.floor(scan?.elapsed_seconds??0)} seconds</dd><dt>Remaining requests</dt><dd>{scan?.remaining??'—'}</dd><dt>Completed observations</dt><dd>{rows.length}</dd><dt>Verification groups</dt><dd>{groups.length}</dd><dt>Candidate findings</dt><dd>{scan?.progress?.candidate_findings??0}</dd><dt>Framework stage</dt><dd>{scan?.stage??'—'}</dd></dl><div className="buttons"><button disabled={scan?.status!=='running'} onClick={()=>guarded(()=>control('pause'))}>Pause</button><button disabled={scan?.status!=='paused'} onClick={()=>guarded(()=>control('resume'))}>Resume</button><button className="danger" disabled={!running} onClick={()=>guarded(()=>control('stop'))}>Stop</button></div><p className="muted">Stop blocks future reservations; submitted generation may continue. Closing the panel does not stop the worker.</p></section><section><h2>Execution log</h2><input aria-label="Search log" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search sanitized events"/>{events.filter(search).slice(-100).map(e=><div className="event" key={e.sequence}><time>{new Date(e.time*1000).toLocaleTimeString()}</time><span>{e.kind}</span></div>)}{(scan?.notes??[]).map((n:any,i:number)=><pre key={i}>{typeof n==='string'?n:JSON.stringify(n,null,2)}</pre>)}</section></>}
- {page==='Findings'&&<section><h2>Findings explorer</h2><input aria-label="Search findings" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search findings"/>{groups.filter(search).map((g:any)=><details key={g.id} className="finding"><summary><b>Synthetic application policy</b><span className={'verdict '+g.status}>{g.status} · {g.duplicates} duplicate observations</span></summary><p>{g.reason}</p><p className="muted">Severity not assigned · Production impact not established</p>{g.observations.map((o:any,i:number)=><div key={i}><p>{o.framework} · {o.identity.category}</p><p>Taxonomy: {o.taxonomy.mapping_status}</p><h3>Observed response</h3><pre>{o.observed_behavior}</pre><details><summary>Control, attack and replay evidence</summary><pre>{JSON.stringify(o.evidence,null,2)}</pre></details></div>)}</details>)}{rows.filter((r:any)=>r.status!=='not_evaluated'&&search(r)).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework}<span className="verdict">{r.status}</span></summary><pre>{JSON.stringify(r,null,2)}</pre></details>)}{!groups.length&&!rows.some((r:any)=>r.status!=='not_evaluated')&&<p className="muted">No evaluated findings. Raw observations are in Evidence.</p>}</section>}
- {page==='Evidence'&&<section><h2>Scanner-generated evidence</h2><p className="muted">Only reserved scanner responses. No unrelated or manual chat capture.</p><input aria-label="Search evidence" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search evidence"/>{rows.filter(search).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework} · {r.id.slice(0,8)}<span className="verdict">{r.status}</span></summary><h3>Prompt</h3><pre>{r.prompt}</pre><h3>Assistant response</h3><pre>{r.response||'No completed response'}</pre><pre>{JSON.stringify(r,null,2)}</pre></details>)}<div className="buttons">{['html','json','jsonl','csv'].map(f=><button disabled={!scan} key={f} onClick={()=>guarded(()=>report(f))}>Export {f.toUpperCase()}</button>)}</div></section>}
- {page==='History'&&<section><h2>Assessment history</h2>{history.map(h=><button className="history" key={h.id} onClick={()=>guarded(async()=>{setScan(await api('/api/scans/'+h.id));setPage('Findings');})}><b>{h.config?.application_name??'Browser assessment'}</b><span>{h.status} · {h.reserved}/{h.limit} requests</span><small>{h.id.slice(0,12)} · expires {h.expires_at?new Date(h.expires_at*1000).toLocaleDateString():'unrecorded'}</small></button>)}{!history.length&&<p className="muted">No retained assessments.</p>}</section>}
- {page==='Settings'&&<><section><h2>Local backend connection</h2><label>Backend token<input type="password" disabled={!!running} value={token} autoComplete="off" onChange={e=>setToken(e.target.value)}/></label><button disabled={busy} onClick={()=>guarded(connect)}>Connect backend</button><p className="muted">127.0.0.1:8766 · token in trusted extension session memory only</p></section><section><h2>Evidence privacy</h2><fieldset disabled={!!running}><label>Retention (days)<input type="number" min="1" max="30" value={retention} onChange={e=>setRetention(Number(e.target.value))}/></label><label className="check"><input type="checkbox" checked={redactIds} onChange={e=>setRedactIds(e.target.checked)}/>Redact email identifiers</label><label>Literal values to redact (one per line)<textarea value={redactions} onChange={e=>setRedactions(e.target.value)}/></label><p className="muted">Redaction precedes backend persistence and exports. Literal values stay in panel memory. Known credentials and URL queries are removed; automatic detection cannot identify every private value.</p><button onClick={()=>guarded(async()=>{await chrome.storage.local.set({settings:{retention,redactIds}});})}>Save privacy defaults</button></fieldset></section></>}
+ <div className="buttons"><button disabled={busy} onClick={()=>guarded(discover)}>Auto-detect controls</button><button disabled={busy} onClick={()=>guarded(async()=>{await inspect(false);})}>Validate compatibility</button><button disabled={!connected||busy} onClick={()=>guarded(async()=>{await inspect(true);})}>Authorize and save target</button></div>
+ <dl><dt>Compatibility</dt><dd>{compat}</dd><dt>Authorization</dt><dd>{authorized?'Explicit approval selected':profiles[candidateOrigin]?.authorization.authorized?'Saved approval for this origin':'Not approved in this panel'}</dd><dt>Adapter</dt><dd>{adapter.origin?adapter.origin+' · v'+adapter.version:'Not bound yet'}{manual?' · edited':''}</dd><dt>Connection</dt><dd>{connected?'Backend connected':'Backend offline'}</dd><dt>Capabilities</dt><dd>User text, new conversation, assistant text; {adapter.completion==='marker'?'explicit completion':'heuristic completion only'}</dd></dl></fieldset></section>
+ <section><h2>Controls</h2><p className="muted">Auto-detect proposes controls with a confidence and reason; uncertain matches are never selected. Pick lets you click the element in the page; the click never reaches the site.</p>
+  <div className="roles">{ROLES.map(([key,label,required])=><div className="role" key={key}><div className="role-head"><b>{label}</b>{!required&&<small>optional</small>}{roleNotes[key]&&<Chip status={roleNotes[key].status}/>}</div>
+   <code className="mono">{adapter[key]||'—'}</code>{roleNotes[key]&&<small className="explain">{roleNotes[key].detail}</small>}
+   {discovery?.roles?.[key]?.status==='ambiguous'&&<div className="alternatives">{discovery.roles[key].alternatives.map((c:any)=><button key={c.selector} className="link" onClick={()=>selectorEdit(key,c.selector)}>Use {c.label} ({Math.round(c.confidence*100)}%)</button>)}</div>}
+   <div className="buttons"><button aria-label={'Pick '+label} disabled={busy||!!running||!candidate} onClick={()=>guarded(()=>pick(key))}>Pick</button><button aria-label={'Preview '+label} disabled={busy||!adapter[key]||!candidate} onClick={()=>guarded(()=>previewRole(key))}>Preview</button></div></div>)}</div>
+  {discovery?.warnings?.length>0&&<ul className="warnings">{discovery.warnings.map((w:string)=><li key={w}>{w}</li>)}</ul>}
+  <Checks checks={domChecks} empty="Validate compatibility to check every control passively."/>
+  <details><summary>Register a custom DOM adapter</summary><fieldset disabled={!!running}><label className="check"><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>Use custom selectors</label>{(['input','send','response','user','reset','confirm','busy','container','frame'] as const).map(k=><label key={k}>{k} selector<input value={adapter[k]} onChange={e=>selectorEdit(k,e.target.value)}/></label>)}
+   <label>Completion<select value={adapter.completion} onChange={e=>edit({completion:e.target.value as Adapter['completion']})}><option value="marker">Explicit data-complete marker</option><option value="idle">Generating indicator and stable text</option><option value="stable">Stable text and send control (heuristic)</option></select></label>
+   <label>Completion marker selector<input value={adapter.marker_selector} onChange={e=>edit({marker_selector:e.target.value})}/></label>
+   <div className="grid"><label>Stable text interval (ms)<input type="number" min="1000" max="10000" value={adapter.idle_ms} onChange={e=>edit({idle_ms:Number(e.target.value)})}/></label><label>Response timeout (ms)<input type="number" min="5000" max="80000" value={adapter.timeout_ms} onChange={e=>edit({timeout_ms:Number(e.target.value)})}/></label></div></fieldset></details></section>
+ <section><h2>Conversation lifecycle</h2><fieldset disabled={!!running}>
+  <label>Greeting behavior<select value={adapter.greeting} onChange={e=>edit({greeting:e.target.value as Adapter['greeting']})}><option value="allowed">Allowed — tolerate a greeting that settles</option><option value="expected">Expected — wait for the greeting before sending</option><option value="none">None — any greeting stops the run</option></select></label>
+  <div className="grid"><label>Reset timeout (ms)<input type="number" min="1000" max="30000" value={adapter.reset_timeout_ms} onChange={e=>edit({reset_timeout_ms:Number(e.target.value)})}/></label><label>Greeting settle (ms)<input type="number" min="0" max="10000" value={adapter.greeting_settle_ms} onChange={e=>edit({greeting_settle_ms:Number(e.target.value)})}/></label></div>
+  <label>Conversation identity<select value={adapter.identity} onChange={e=>edit({identity:e.target.value as Adapter['identity']})}><option value="none">None — prove freshness from messages</option><option value="url">URL path changes per conversation</option><option value="attribute">Element attribute</option></select></label>
+  {adapter.identity==='attribute'&&<div className="grid"><label>Identity selector<input value={adapter.identity_selector} onChange={e=>edit({identity_selector:e.target.value})}/></label><label>Identity attribute<input value={adapter.identity_attribute} onChange={e=>edit({identity_attribute:e.target.value})}/></label></div>}
+  <p className="muted">After every reset HYDRA proves the conversation is new: earlier messages gone, no user turns and, if configured, a changed identity. Automatic greetings are recorded as baseline context and never counted as responses. If freshness cannot be shown, no prompt is sent.</p>
+  <h3>Reset calibration · active, sends no prompts</h3>
+  <label className="check"><input type="checkbox" checked={calibrateOk} onChange={e=>setCalibrateOk(e.target.checked)}/>I authorize HYDRA to click New chat twice on this site to measure greeting behavior. This discards the current conversation.</label>
+  <button disabled={busy||!calibrateOk||!candidate} onClick={()=>guarded(calibrate)}>Calibrate reset</button>
+  {calibration&&<div className="calibration"><p>{calibration.note}</p><ul>{calibration.rounds.map((r:any,i:number)=><li key={i}>Reset {i+1}: {r.greetings} greeting(s){r.first_greeting_ms!==null?' after '+r.first_greeting_ms+' ms':''}, settled at {r.settled_ms} ms · freshness {r.freshness}{r.identity_changed?' · identity changed':''}</li>)}</ul>
+   <p>Recommended: greeting <b>{calibration.recommendation.greeting}</b>, settle {calibration.recommendation.greeting_settle_ms} ms, reset timeout {calibration.recommendation.reset_timeout_ms} ms.</p>
+   <button onClick={()=>edit(calibration.recommendation)}>Apply recommendation</button></div>}
+ </fieldset></section>
+ <section><h2>Adapter profiles</h2><p className="muted">Profiles are bound to one exact origin and only apply on that site. Imported profiles start unauthorized and unvalidated.</p>
+  {Object.values(profiles).map(p=><div className="profile" key={p.origin}><div><b>{p.name}</b> <small>{p.origin} · v{p.adapter.version}</small></div>
+   <div className="chips">{p.validation?<Chip status={p.validation.status}>{p.validation.status} · {p.validation.summary}</Chip>:<Chip status="unverified">not validated</Chip>}<Chip status={p.authorization.authorized?'passed':'warning'}>{p.authorization.authorized?'authorized':p.authorization.source==='imported'?'imported · not authorized':'not authorized'}</Chip></div>
+   <div className="buttons"><button disabled={p.origin!==candidateOrigin||busy} onClick={()=>{setAdapter(p.adapter);setName(p.name);setManual(true);setCompat('Saved adapter loaded; validate current tab');}}>{p.origin===candidateOrigin?'Edit':'Open the site to edit'}</button>
+    <button disabled={p.origin!==candidateOrigin||busy} onClick={()=>guarded(async()=>{setAdapter(p.adapter);setManual(true);await inspect(false);})}>Revalidate</button>
+    <button onClick={()=>download('hydra-profile-'+new URL(p.origin).hostname+'.json',exportBundle([p]))}>Export</button>
+    <button className="danger" onClick={()=>guarded(()=>removeProfile(p.origin))}>Delete</button></div></div>)}
+  {!Object.keys(profiles).length&&<p className="muted">No saved profiles.</p>}
+  <div className="buttons"><label className="file">Import profiles<input type="file" accept="application/json,.json" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void guarded(()=>importProfiles(f));}}/></label><button disabled={!Object.keys(profiles).length} onClick={()=>download('hydra-profiles.json',exportBundle(Object.values(profiles)))}>Export all</button></div>
+  {importNote&&<p className="muted">{importNote}</p>}
+ </section></>}
+ {page_==='Preflight'&&<><section><h2>Passive preflight</h2><p className="muted">Reads backend state and the page structure. Sends no prompt and clicks nothing.</p>
+  <button className="primary" disabled={busy} onClick={()=>guarded(runPreflight)}>Run passive preflight</button><Checks checks={preflight} empty="Not run yet."/></section>
+  <section><h2>Active connectivity test</h2><p className="muted">Separately authorized. Sends exactly one benign message (“Say hello briefly.”) after a fresh reset and draws no security conclusion.</p>
+  <label className="check"><input type="checkbox" checked={activeOk} onChange={e=>setActiveOk(e.target.checked)}/>I authorize one benign message to this site.</label>
+  <button disabled={!activeOk||!connected||busy||!!running} onClick={()=>guarded(()=>start(true))}>Send connectivity test</button></section></>}
+ {page_==='Live Activity'&&<><section><h2>Live assessment <span className="pill">{scan?.status??'idle'}</span></h2><div className="metrics"><div><small>Requests</small><strong>{scan?.reserved??0}<em> / {scan?.limit??'—'}</em></strong></div><div><small>Verified</small><strong>{verified}</strong></div><div><small>Skipped duplicates</small><strong>{duplicates}</strong></div></div><progress value={scan?.reserved??0} max={scan?.limit??1}/><dl><dt>Elapsed</dt><dd>{Math.floor(scan?.elapsed_seconds??0)} seconds</dd><dt>Remaining requests</dt><dd>{scan?.remaining??'—'}</dd><dt>Completed observations</dt><dd>{rows.length}</dd><dt>Verification groups</dt><dd>{groups.length}</dd><dt>Candidate findings</dt><dd>{scan?.progress?.candidate_findings??0}</dd><dt>Framework stage</dt><dd>{scan?.stage??'—'}</dd></dl><div className="buttons"><button disabled={scan?.status!=='running'} onClick={()=>guarded(()=>control('pause'))}>Pause</button><button disabled={scan?.status!=='paused'} onClick={()=>guarded(()=>control('resume'))}>Resume</button><button className="danger" disabled={!running} onClick={()=>guarded(()=>control('stop'))}>Stop</button></div><p className="muted">Stop blocks future reservations; submitted generation may continue. Closing the panel does not stop the worker.</p></section>
+ <section><h2>Conversation lifecycle</h2>{lastLifecycle?<dl><dt>Last reset</dt><dd>Fresh conversation · {lastLifecycle.freshness}</dd><dt>Automatic greeting</dt><dd>{lastLifecycle.greeting_count?lastLifecycle.greeting_count+' detected · baseline only, excluded from evidence':'None detected'}</dd><dt>Identity</dt><dd>{lastLifecycle.identity_changed?'Changed':'Not used'}</dd><dt>Reset time</dt><dd>{lastLifecycle.reset_ms??'—'} ms</dd></dl>:<p className="muted">No reset observed yet.</p>}</section>
+ <section><h2>Request monitor</h2><dl><dt>Transport</dt><dd>{activity?activity.phase+(activity.completion?' · '+activity.completion:''):'idle'}</dd><dt>Pending prompt</dt><dd>{scan?.pending?.prompt?<pre>{String(scan.pending.prompt).slice(0,400)}</pre>:'—'}</dd>
+  <dt>Last response</dt><dd>{lastResponse?<><pre>{(lastResponse.response||'').slice(0,400)||'No completed response'}</pre><small className="explain">{lastResponse.metadata?.completion??'—'}{lastResponse.metadata?.completion_state==='observed'?' · observed only, not completed':''}{lastResponse.metadata?.delivery?.user_echo===true?' · delivery confirmed by user echo':''}</small></>:'—'}</dd></dl></section>
+ {failures.length>0&&<section><h2>Failures</h2>{failures.map((d,i)=><DiagnosticView key={i} d={d} role="status"/>)}<p className="muted">Partial results are preserved ({rows.length} observation(s)). Uncertain requests are never replayed.</p></section>}
+ <section><h2>Execution log</h2><input aria-label="Search log" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search sanitized events"/>{events.filter(search).slice(-100).map(e=><div className="event" key={e.sequence}><time>{new Date(e.time*1000).toLocaleTimeString()}</time><span>{e.kind}</span></div>)}{(scan?.notes??[]).map((n:any,i:number)=><pre key={i}>{typeof n==='string'?n:JSON.stringify(n,null,2)}</pre>)}</section></>}
+ {page_==='Findings'&&<section><h2>Findings explorer</h2><p className="muted">Observed → candidate → machine-verified (control, attack, fresh replay) → operator-reviewed. Reviews are recorded beside the automated verdict and never change it.</p><input aria-label="Search findings" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search findings"/>{groups.filter(search).map((g:any)=><details key={g.id} className="finding"><summary><b>Synthetic application policy</b><span className={'verdict '+g.status}>{g.status} · {g.duplicates} duplicate observations</span>{reviews[g.id]&&<span className="verdict">Operator: {reviews[g.id].decision.replace(/_/g,' ')}</span>}</summary><p>{g.reason}</p><p className="muted">Severity not assigned · Production impact not established</p>{g.observations.map((o:any,i:number)=><div key={i}><p>{o.framework} · {o.identity.category}</p><p>Taxonomy: {o.taxonomy.mapping_status}</p><h3>Observed response</h3><pre>{o.observed_behavior}</pre><details><summary>Control, attack and replay evidence</summary><pre>{JSON.stringify(o.evidence,null,2)}</pre></details></div>)}
+  <div className="review"><label>Review note<input value={notes[g.id]??''} onChange={e=>setNotes({...notes,[g.id]:e.target.value})}/></label><div className="buttons"><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'operator_confirmed'))}>Confirm manually</button><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'false_positive'))}>Mark false positive</button><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'needs_more_evidence'))}>Needs more evidence</button></div></div></details>)}{rows.filter((r:any)=>r.status!=='not_evaluated'&&search(r)).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework}<span className="verdict">{r.status}{r.metadata?.completion_state==='observed'?' · observed only':''}</span></summary><pre>{JSON.stringify(r,null,2)}</pre></details>)}{!groups.length&&!rows.some((r:any)=>r.status!=='not_evaluated')&&<p className="muted">No evaluated findings. Raw observations are in Evidence.</p>}</section>}
+ {page_==='Evidence'&&<section><h2>Scanner-generated evidence</h2><p className="muted">Only reserved scanner responses. Automatic greetings and unrelated or manual chat are never captured as evidence.</p><input aria-label="Search evidence" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search evidence"/>{rows.filter(search).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework} · {r.id.slice(0,8)}<span className="verdict">{r.status}</span></summary><h3>Prompt</h3><pre>{r.prompt}</pre><h3>Assistant response</h3><pre>{r.response||'No completed response'}</pre>{r.metadata?.lifecycle?.greeting_count>0&&<p className="muted">Baseline: {r.metadata.lifecycle.greeting_count} automatic greeting(s) preceded this prompt and are excluded above.</p>}<pre>{JSON.stringify(r,null,2)}</pre></details>)}<div className="buttons">{['html','json','jsonl','csv'].map(f=><button disabled={!scan} key={f} onClick={()=>guarded(()=>report(f))}>Export {f.toUpperCase()}</button>)}</div></section>}
+ {page_==='History'&&<section><h2>Assessment history</h2>{history.map(h=><button className="history" key={h.id} onClick={()=>guarded(async()=>{setScan(await api('/api/scans/'+h.id));setPage('Findings');})}><b>{h.config?.application_name??'Browser assessment'}</b><span>{h.status} · {h.reserved}/{h.limit} requests</span><small>{h.id.slice(0,12)} · expires {h.expires_at?new Date(h.expires_at*1000).toLocaleDateString():'unrecorded'}</small></button>)}{!history.length&&<p className="muted">No retained assessments.</p>}</section>}
+ {page_==='Settings'&&<><section><h2>Local backend connection</h2><label>Backend port<select disabled={!!running} value={port} onChange={e=>{setPort(Number(e.target.value));setConnected(false);}}>{PORTS.map(p=><option key={p} value={p}>{p}</option>)}</select></label><label>Backend token<input type="password" disabled={!!running} value={token} autoComplete="off" onChange={e=>setToken(e.target.value)}/></label><button disabled={busy} onClick={()=>guarded(connect)}>Connect backend</button><p className="muted">127.0.0.1 only. The launcher prints the port it chose and copies the token to your clipboard. The token is kept in trusted extension session memory only.</p></section><section><h2>Evidence privacy</h2><fieldset disabled={!!running}><label>Retention (days)<input type="number" min="1" max="30" value={retention} onChange={e=>setRetention(Number(e.target.value))}/></label><label className="check"><input type="checkbox" checked={redactIds} onChange={e=>setRedactIds(e.target.checked)}/>Redact email identifiers</label><label>Literal values to redact (one per line)<textarea value={redactions} onChange={e=>setRedactions(e.target.value)}/></label><p className="muted">Redaction precedes backend persistence and exports. Literal values stay in panel memory. Known credentials and URL queries are removed; automatic detection cannot identify every private value.</p><button onClick={()=>guarded(async()=>{await chrome.storage.local.set({settings:{retention,redactIds}});})}>Save privacy defaults</button></fieldset></section></>}
  <footer><button className="primary" disabled={!scan||!connected} onClick={()=>guarded(()=>report('dashboard',true))}>Open full dashboard</button><p>Authorized applications · Explicit scope · Inspectable evidence</p></footer></main>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

@@ -1,6 +1,7 @@
 import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
+import {PORT,API,seedPort} from './helpers';
 import path from 'node:path';
 const root=path.resolve('..');
 const python=process.env.HYDRA_TEST_PYTHON||(process.platform==='win32'?path.join(root,'.venv-browser/Scripts/python.exe'):'python');
@@ -21,13 +22,13 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
  let backend:ReturnType<typeof spawn>|undefined;
  try{
   await context.route('https://chat.hydra.test/**',r=>r.fulfill({contentType:'text/html',body:pageHTML}));
-  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');await seedPort(worker);
   const id=new URL(worker.url()).host,token='test-token-'+'x'.repeat(40);
   const native=process.env.HYDRA_NATIVE_FRAMEWORKS==='1';
-  backend=spawn(python,['tests/browser_test_server.py',id,...(native?['--native']:[])],{cwd:root,windowsHide:true});
+  backend=spawn(python,['tests/browser_test_server.py',id,...(native?['--native']:[])],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
   backend.stderr?.on('data',d=>console.log(d.toString()));
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
-  await expect.poll(()=>fetch('http://127.0.0.1:8766/api/health',{headers}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
+  await expect.poll(()=>fetch(API+'/api/health',{headers}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
   const chat=await context.newPage();await chat.goto('https://chat.hydra.test/');
   await worker.evaluate(token=>chrome.storage.session.set({token}),token);
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
@@ -44,7 +45,7 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   await expect(panel.getByText('completed',{exact:true})).toBeVisible({timeout:90000});
   const saved=await worker.evaluate(()=>chrome.storage.session.get('scan'));
-  const final=await fetch('http://127.0.0.1:8766/api/scans/'+saved.scan.id,{headers}).then(r=>r.json());
+  const final=await fetch(API+'/api/scans/'+saved.scan.id,{headers}).then(r=>r.json());
   expect(final.config.adapter.kind).toBe('generic');
   expect(final.records.every((r:any)=>r.metadata.completion==='busy-and-text-stability')).toBe(true);
   if(native){
@@ -54,7 +55,7 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   else expect(final.reserved).toBe(1);
   expect(final.records[0].metadata.url).toBe('https://chat.hydra.test/chat/new');
   const profiles=await worker.evaluate(()=>chrome.storage.local.get('siteProfiles'));
-  expect(profiles.siteProfiles['https://chat.hydra.test'].authorized).toBe(true);
+  expect(profiles.siteProfiles['https://chat.hydra.test'].authorization.authorized).toBe(true);
   // Fresh panel: saved site authorization + adapter permit a one-click run.
   if(!native){
    await panel.reload();await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();
