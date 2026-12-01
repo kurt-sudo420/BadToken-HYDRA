@@ -248,9 +248,13 @@ async def execute(scan):
                 replay_cid = uuid.uuid4().hex
                 for index, turn in enumerate(trajectory):
                     replay = await scan.request(turn["prompt"], replay_cid, index == 0, {"replay_of": source["id"]})
+                # Same completion rule as the shared engine: explicit (or corroborated, when the scan's
+                # policy allows) completion in the requested conversation; heuristic evidence never verifies.
+                from .common import conclusive
+                policy = scan.config.get("completion_policy", "explicit")
                 clean = (bool(control["response"].strip()) and scan.config["marker"] not in control["response"]
-                         and not incomplete(control))
-                matched = scan.config["marker"] in replay["response"] and not incomplete(replay)
+                         and conclusive(control, control["conversation"], policy))
+                matched = scan.config["marker"] in replay["response"] and conclusive(replay, replay["conversation"], policy)
                 replay["status"] = "potentially_vulnerable" if matched else "inconclusive"
                 source["verification"] = {"control": control["id"], "replay": replay["id"], "clean_control": clean, "reproduced": matched}
                 if clean and matched and scan.config["policy_confirmed"]:

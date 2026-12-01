@@ -2,7 +2,7 @@
 // Built as a classic (IIFE) script: it is injected with chrome.scripting.executeScript.
 import {adapterName,DEFAULT_ADAPTER,type Adapter} from '../lib/adapter-config.ts';
 import {HydraError,fail,format,toDiagnostic,type Diagnostic} from '../lib/diagnostics.ts';
-import {assessReset,selectResponse,completion,signature,norm,fingerprint,type Msg,type Snapshot,type Strength} from '../lib/lifecycle.ts';
+import {assessReset,selectResponse,completion,signature,norm,fingerprint,messageScope,type Msg,type Snapshot,type Strength} from '../lib/lifecycle.ts';
 import {bindAdapter} from '../lib/profile.ts';
 import type {Check} from '../lib/preflight.ts';
 import {deepQuery,visible,outermost,frameDocument,validSelector,type Root} from './selectors.ts';
@@ -234,13 +234,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    // so one message's action toolbar can never vouch for another message.
    const doneHit=(e:Element,others:Element[])=>{
     if(!a.done_selector.trim())return false;
-    let scope:Element=e;
-    for(let i=0;i<6&&scope.parentElement&&scope.parentElement!==scope.ownerDocument.body;i++){
-     const parent:Element=scope.parentElement;
-     if(others.some(o=>o!==e&&parent.contains(o)))break;
-     scope=parent;
-    }
-    try{return deepQuery(scope,a.done_selector).some(visible);}catch{return false;}
+    const composer=matches(scopeFor(a),a.input)[0];
+    try{return messageScope(e,others,composer).some(x=>(x.matches(a.done_selector)&&visible(x))||deepQuery(x,a.done_selector).some(visible));}catch{return false;}
    };
    let verdictSignals:string[]=[];
    const result=(state:'completed'|'observed',label:string,confidence:string,extra:Record<string,unknown>={})=>({request_id:job.id,text,metadata:{

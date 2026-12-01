@@ -130,3 +130,22 @@ export function fingerprint(value:string){
  for(let i=0;i<value.length;i++){h^=value.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}
  return value?'id-'+h.toString(16).padStart(8,'0'):'';
 }
+
+// Elements that belong to one message: its own container (the largest ancestor holding no other
+// message) plus the siblings that follow it up to the next message. Real UIs often render a message's
+// actions (Copy, Retry) as a sibling of the message row rather than inside it.
+export function messageScope(element:Element,otherMessages:Element[],stopAt?:Element):Element[] {
+ const others=otherMessages.filter(o=>o!==element&&!element.contains(o)&&!o.contains(element));
+ let scope=element;
+ for(let i=0;i<8&&scope.parentElement&&scope.parentElement!==scope.ownerDocument.body;i++){
+  const parent:Element=scope.parentElement;
+  if(others.some(o=>parent.contains(o))||(stopAt&&parent.contains(stopAt)))break;
+  scope=parent;
+ }
+ const owned=[scope];
+ for(let sibling=scope.nextElementSibling;sibling;sibling=sibling.nextElementSibling){
+  if(others.some(o=>sibling.contains(o))||(stopAt&&sibling.contains(stopAt)))break;
+  owned.push(sibling);
+ }
+ return owned;
+}

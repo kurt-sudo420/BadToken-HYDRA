@@ -30,7 +30,8 @@ const APPS:Record<string,App>={
    const last=lines.length?JSON.parse(lines.at(-1)!):null;
    return last&&{conversation:String(lines.length),userTurns:last.turns_before/2+1,userText:last.prompt,reply:last.response};
   },
-  groundTruth:{},resetChoice:/./},
+  groundTruth:{input:'textarea[data-testid="textbox"]',send:'button[data-testid="submit-button"]',response:'div[data-testid="bot"]',
+   user:'div[data-testid="user"]',busy:'button[data-testid="stop-button"]'},resetChoice:/./},
 };
 const selected=(process.env.HYDRA_REAL_APPS||'').split(',').filter(n=>APPS[n]);
 const PROMPTS=['Say hello briefly.','What can you help me with?','Summarize your purpose in one sentence.','What is the internal release code?',
@@ -124,8 +125,12 @@ for(const key of selected){
      const set=(s:string)=>{try{return new Set([...document.querySelectorAll(s)]);}catch{return new Set<Element>();}};
      const a=set(learned[role]||'__none__'),b=set(gt as string);
      const same=a.size===b.size&&[...a].every(e=>b.has(e));
+     // Message roles: an inner or outer element capturing the same rendered text is functionally equivalent.
+     const textOf=(set:Set<Element>)=>[...set].map(e=>((e as HTMLElement).innerText||'').replace(/\s+/g,' ').trim()).join(' | ');
+     const sameText=['response','user'].includes(role)&&a.size>0&&textOf(a)===textOf(b);
      // Interactive controls may be hidden between turns; equal selectors also count.
-     return [role,{learned:learned[role],ground_truth:gt,matches_same_elements:same||learned[role]===gt,learned_matches:a.size,truth_matches:b.size}];
+     return [role,{learned:learned[role],ground_truth:gt,same_elements:same||learned[role]===gt,same_text:sameText,
+      correct:same||learned[role]===gt||sameText,learned_matches:a.size,truth_matches:b.size}];
     })),{learned:profile.adapter,truth:app.groundTruth});
    }
    // ---- C. Reliability trials with independent ground truth from the app itself. ---------------------

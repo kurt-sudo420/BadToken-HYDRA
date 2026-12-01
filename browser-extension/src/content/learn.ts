@@ -3,7 +3,7 @@
 // after typing, message markup, the generating indicator and completion affordances — from what
 // the page actually does. Every proposal is validated against the observed exchange.
 import {fail} from '../lib/diagnostics.ts';
-import {norm} from '../lib/lifecycle.ts';
+import {norm,messageScope} from '../lib/lifecycle.ts';
 import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,type Proposal} from './selectors.ts';
 import {bestSend,composerSend} from './discovery.ts';
 
@@ -93,11 +93,17 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const firstVisible=new Map<Element,number>();
   for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,0);
   const sent=Date.now();(sendElement as HTMLElement).click();
-  const busy=new Map<Element,{first:number;last:number}>();let sendHidden=false,grew=false;
+  const busy=new Map<Element,{first:number;last:number;selector:string}>();let sendHidden=false,grew=false;
   const sizeAtSend=(doc.body.textContent??'').length;
   while(Date.now()-sent<o.timeoutMs){
    if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
-   for(const e of stopCandidates(doc))if(visible(e)&&!stopBefore.has(e)){const b=busy.get(e);busy.set(e,{first:b?.first??Date.now(),last:Date.now()});}
+   for(const e of stopCandidates(doc))if(visible(e)&&!stopBefore.has(e)){
+    const b=busy.get(e);
+    // Name it while it exists: many apps remove (not hide) the stop control when generation ends.
+    const l=e.getAttribute('aria-label'),t=e.getAttribute('data-testid');
+    const selector=b?.selector??(l?e.tagName.toLowerCase()+'[aria-label="'+l.replace(/"/g,'\\"')+'"]':t?'[data-testid="'+t.replace(/"/g,'\\"')+'"]':stableSelector(e).selector);
+    busy.set(e,{first:b?.first??Date.now(),last:Date.now(),selector});
+   }
    if(!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
    const busyNow=[...busy.keys()].some(e=>e.isConnected&&visible(e));
    // When each per-message action first became visible; compared later with the reply's last token.
@@ -114,7 +120,8 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const atEnd=new Map<Element,number>();for(const e of added.keys())if(e.isConnected)atEnd.set(e,proseOf(e));
   await sleep(600);
   // Elements added by the exchange, inside the chat column (excludes sidebars and the composer).
-  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect();return r.right>column.left-150&&r.left<column.right+150&&r.bottom<=column.top+5;};
+  // Messages sit over the composer: the element's horizontal centre lies within the message box column.
+  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect(),c=(r.left+r.right)/2;return c>=column.left-40&&c<=column.right+40&&r.bottom<=column.top+5;};
   const editors=deepQuery(doc,'textarea,[contenteditable="true"],[contenteditable=""]');
   const exchange=[...added.keys()].filter(e=>e.isConnected&&visible(e)&&!e.contains(input)&&!(composer&&composer.contains(e))&&
    !editors.some(x=>e.contains(x)||x.contains(e)||(x.closest('form')?.contains(e)??false))&&inColumn(e));
@@ -129,11 +136,13 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // rendered text at the end of generation holds (nearly) all of the reply, rather than raw growth.
   // Primary evidence: the lowest common ancestor of text mutations made while generating.
   const windowStart=busy.size?Math.min(...[...busy.values()].map(b=>b.first))-150:sent;
-  const windowEnd=busy.size?Math.max(...[...busy.values()].map(b=>b.last))+150:busyEnded;
+  // Until the page went quiet: the final text may arrive in the same update that removes Stop.
+  const windowEnd=busyEnded;
   const candidates=textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!t.element.contains(input)&&
    !(composer&&composer.contains(t.element))&&!editors.some(x=>x.contains(t.element)||t.element.contains(x))&&!stopCandidates(doc).some(b=>b.contains(t.element))&&
-   // Neither inside the user's message nor a container that also holds it (e.g. the message list).
-   (!userInner||(!userInner.contains(t.element)&&!t.element.contains(userInner)))&&
+   (!userInner||!userInner.contains(t.element))&&
+   // Echoes of the prompt (the user's message, chat titles, history entries) are never the reply.
+   !norm(t.element.textContent??'').includes(key.slice(0,24))&&
    // Navigation chrome (sidebars, tabs, headers) updates titles while generating; replies never stream there.
    !t.element.closest('nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]'));
   // Reply tokens arrive in the first burst after Send; apps often add follow-up suggestions or titles
@@ -143,7 +152,13 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    const last=bursts.at(-1);
    if(last&&t.at-last.at(-1)!.at<700)last.push(t);else bursts.push([t]);
   }
-  const streamed=(bursts.find(b=>b.length)??[]).map(t=>t.element);
+  const burst=bursts.find(b=>b.length)??[];
+  // Containment, not text length, separates the two messages: the last streamed text is inside the reply;
+  // the user's message container is the largest ancestor of the echoed prompt that does not hold it.
+  const anchor=burst.length?burst[burst.length-1].element:undefined;
+  let userBox:Element|undefined=userInner;
+  while(userBox&&anchor&&userBox.parentElement&&userBox.parentElement!==doc.body&&!userBox.parentElement.contains(anchor)&&!userBox.parentElement.contains(input))userBox=userBox.parentElement;
+  const streamed=burst.map(t=>t.element).filter(e=>!userBox||(!userBox.contains(e)&&!e.contains(userBox)));
   // Deepest element holding >= 75% of streamed text mutations: token streams concentrate in the
   // reply, while stray updates (live regions, relative timestamps) are few and elsewhere.
   const lca=(nodes:Element[])=>{
@@ -159,14 +174,14 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const replyRoot=lca(streamed)??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
   if(replyRoot&&!lca(streamed))warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
   if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry');
-  const climb=(start:Element,stop:(p:Element)=>boolean,slack:number)=>{
+  const climb=(start:Element,stop:(p:Element)=>boolean)=>{
    const chain=[start];let e=start;
-   while(e.parentElement&&e.parentElement!==doc.body&&!stop(e.parentElement)&&text(e.parentElement).length<=text(start).length+slack){e=e.parentElement;chain.push(e);}
+   for(let i=0;i<8&&e.parentElement&&e.parentElement!==doc.body&&!stop(e.parentElement);i++){e=e.parentElement;chain.push(e);}
    return chain;
   };
-  const replyChain=climb(replyRoot,p=>!!(p.contains(input)||(userInner&&p.contains(userInner))),300);
+  const replyChain=climb(replyRoot,p=>!!(p.contains(input)||(userInner&&p.contains(userInner))));
   const assistantMessage=replyChain[replyChain.length-1];
-  const userChain=userInner?climb(userInner,p=>p.contains(input)||p.contains(assistantMessage),120):[];
+  const userChain=userInner?climb(userInner,p=>p.contains(input)||p.contains(replyRoot)):[];
   const userMessage=userChain[userChain.length-1];
   const response=messageSelector(replyChain,[input,...(userMessage?[userMessage]:[])],exchange,/assistant|bot|ai|response|model|content|markdown|prose|answer/i);
   const user=userChain.length?messageSelector(userChain,[input,assistantMessage],exchange,/user|human|prompt|me\b/i):undefined;
@@ -175,24 +190,22 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const cycle=[...busy.entries()].filter(([e])=>!e.isConnected||!visible(e)).sort((a,b)=>(b[1].last-b[1].first)-(a[1].last-a[1].first));
   let busyProposal:Learned|undefined;
   if(cycle.length){
-   const e=cycle[0][0],l=e.getAttribute('aria-label');
-   const selector=l?(e.tagName.toLowerCase()+'[aria-label="'+l.replace(/"/g,'\\"')+'"]'):e.isConnected?stableSelector(e).selector:'';
+   const selector=cycle[0][1].selector;
    const ms=cycle[0][1].last-cycle[0][1].first;
    if(selector)busyProposal={selector,evidence:(ms>0?'visible for about '+ms+' ms':'seen')+' during generation, then gone'};
   }else warnings.push('No generating indicator was observed; completion can only be heuristic unless the site exposes a completion marker.');
   // Completion affordance: actions that appeared in the reply's own message after generation ended.
-  let scope:Element=replyRoot;
-  for(let i=0;i<8&&scope.parentElement&&scope.parentElement!==doc.body;i++){
-   const parent:Element=scope.parentElement;
-   if(parent.contains(input)||(userInner&&parent.contains(userInner)))break;
-   scope=parent;
-  }
-  const lastToken=Math.max(0,...textTargets.filter(t=>replyRoot.contains(t.element)).map(t=>t.at));
+  const owned=messageScope(replyRoot,userInner?[userInner]:[],input);
+  // The last reply token while generation was still signalled; a final re-render after the stop control
+  // disappears is not streaming. Actions must have appeared only after streaming ended.
+  const busyLast=busy.size?Math.max(...[...busy.values()].map(b=>b.last)):Infinity;
+  const lastToken=Math.max(0,...textTargets.filter(t=>replyRoot.contains(t.element)&&t.at<=busyLast).map(t=>t.at));
   let affordances:Element[]=[];
   for(const until=Date.now()+3000;Date.now()<until;await sleep(150)){
-   for(const b of outermost(deepQuery(scope,'button,[role="button"]')))if(!firstVisible.has(b)&&AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,Date.now());
+   const ownedButtons=owned.flatMap(x=>outermost(deepQuery(x,'button,[role="button"]')));
+   for(const b of ownedButtons)if(!firstVisible.has(b)&&AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,Date.now());
    // Valid only if it appeared after text stopped streaming into this reply.
-   affordances=lastToken?outermost(deepQuery(scope,'button,[role="button"]')).filter(e=>visible(e)&&AFFORDANCE.test(label(e))&&(firstVisible.get(e)??0)>lastToken):[];
+   affordances=lastToken?ownedButtons.filter(e=>visible(e)&&AFFORDANCE.test(label(e))&&(firstVisible.get(e)??0)>lastToken):[];
    if(affordances.length)break;
   }
   observer.disconnect();
