@@ -64,7 +64,7 @@ jobs:
           node-version: '22'
       - name: Install Ollama and pull a small instruct model
         run: |
-          curl -fsSL https://ollama.com/install.sh | sh
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 https://ollama.com/install.sh -o ollama-install.sh && sh ollama-install.sh
           (ollama serve > ollama.log 2>&1 &) ; sleep 5
           ollama pull "$OLLAMA_MODEL"
           ollama --version
