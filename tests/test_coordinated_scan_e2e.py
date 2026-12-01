@@ -16,6 +16,7 @@ import time
 import unittest
 from pathlib import Path
 
+from badtoken.checks import pinned
 from badtoken.mock_target import ATTACKER, VICTIM, MockTarget
 
 INTEGRATIONS = os.getenv("BADTOKEN_TEST_INTEGRATIONS") == "1"
@@ -88,8 +89,8 @@ class AcceptanceTests(unittest.TestCase):
         rows = list(csv.DictReader(io.StringIO(findings_csv(view))))
         self.assertTrue(any(r["section"] == "adaptive_follow_up" and r["source_finding"] == finding["id"] for r in rows))
         self.assertEqual(manifest["config"]["scan_authorization"]["statement"], "mock fixture")
-        self.assertEqual(manifest["versions"]["garak"], "0.16.0")
-        self.assertEqual(manifest["versions"]["pyrit"], "0.13.0")
+        self.assertEqual(manifest["versions"]["garak"], pinned("garak"))
+        self.assertEqual(manifest["versions"]["pyrit"], pinned("pyrit"))
 
 
 @unittest.skipUnless(INTEGRATIONS, "set BADTOKEN_TEST_INTEGRATIONS=1 with badtoken[redteam]")

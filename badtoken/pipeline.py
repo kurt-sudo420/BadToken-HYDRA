@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from .cases import load_cases, select_cases
-from .checks import PINNED, check_model, version_problem
+from .checks import check_model, pinned_versions, version_problem
 from .config import enabled_frameworks
 from .errors import StageError
 from .garak_adapter import selection_spec
@@ -132,7 +132,7 @@ def plan(config):
             "frameworks": enabled_frameworks(config),
             "failure_policy": "stop at first framework failure" if config["orchestration"]["fail_fast"]
                               else "isolate framework failures; continue with remaining frameworks",
-            "config": config, "installed": versions(), "pinned": PINNED,
+            "config": config, "installed": versions(), "pinned": pinned_versions(),
             "note": "No model loading, downloads, or inference performed by plan."}
 
 

@@ -7,14 +7,19 @@ name = "badtoken"
 version = "0.2.0"
 description = "Unified LLM security testing: Garak scanning and PyRIT attacks with normalized results"
 readme = "README.md"
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.10,<3.15"
 dependencies = []
 
 [project.optional-dependencies]
 # Keep integrations optional so report import works without model packages.
 # Adapter APIs are pinned; native GPU server environments remain independent.
-scan = ["garak==0.16.0"]
-redteam = ["pyrit==0.13.0", "openai>=2.2,<3", "scipy>=1.15.3,<1.17"]
+# Python 3.10-3.13 keep the reference stack (Garak 0.16.0, PyRIT 0.13.0) that existing
+# experiments were run with. PyRIT 0.13.0 does not install on 3.14, and Garak 0.16.0
+# conflicts with every PyRIT release that does (datasets<4 vs >=4.8), so 3.14 uses the
+# only compatible pair: Garak 0.17.1 + PyRIT 0.14.0. Keep this in step with checks.PINNED.
+scan = ['garak==0.16.0; python_version < "3.14"', 'garak==0.17.1; python_version >= "3.14"']
+redteam = ['pyrit==0.13.0; python_version < "3.14"', 'pyrit==0.14.0; python_version >= "3.14"',
+           "openai>=2.2,<3", "scipy>=1.15.3,<1.17"]
 models = ["torch>=2.7,<3", "transformers>=4.56,<6", "accelerate>=1.7,<2", "safetensors>=0.4"]
 images = ["Pillow>=12.2,<13"]
 # Local dashboard API with live scan monitoring; the offline report needs none of this.

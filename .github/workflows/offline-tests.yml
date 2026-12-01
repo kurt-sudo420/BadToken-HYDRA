@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.12', '3.13']
+        python-version: ['3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -143,5 +143,36 @@ jobs:
         if: always()
         with:
           name: badtoken-smoke-report
+          path: smoke-run
+          retention-days: 14
+
+  integration-py314:
+    # The Python 3.14 framework pair (Garak 0.17.1 + PyRIT 0.14.0) against the same
+    # deterministic mock target, so both supported stacks stay green.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install CPU-only PyTorch (avoids multi-GB CUDA wheels)
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install Garak + PyRIT extras (+ dashboard, for the scan launcher tests)
+        run: python -m pip install -e ".[scan,redteam,images,dashboard]" httpx
+      - name: Doctor
+        run: python -m badtoken doctor
+      - name: Integration tests (real Garak + PyRIT)
+        env:
+          BADTOKEN_TEST_INTEGRATIONS: '1'
+        run: python -m unittest discover -s tests -v
+      - name: Smoke run (badtoken smoke)
+        run: python -m badtoken smoke --output smoke-run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: badtoken-smoke-report-py314
           path: smoke-run
           retention-days: 14
