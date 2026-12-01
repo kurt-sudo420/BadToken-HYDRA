@@ -35,6 +35,7 @@ function App(){
  const [authorized,setAuthorized]=useState(false),[policy,setPolicy]=useState(false),[compat,setCompat]=useState('Not validated');
  const [adapter,setAdapter]=useState<Adapter>(DEFAULT_ADAPTER),[manual,setManual]=useState(false),[profiles,setProfiles]=useState<Record<string,Profile>>({});
  const profilesRef=useRef<Record<string,Profile>>({});
+ const [profilesReady,setProfilesReady]=useState(false);
  const [discovery,setDiscovery]=useState<any>(),[domChecks,setDomChecks]=useState<Check[]>([]),[roleNotes,setRoleNotes]=useState<Record<string,{status:CheckStatus;detail:string}>>({});
  const [picking,setPicking]=useState<RoleKey|null>(null),pickToken=useRef(''),[calibration,setCalibration]=useState<any>(),[calibrateOk,setCalibrateOk]=useState(false);
  const [engine,setEngine]=useState('common'),[runProfile,setRunProfile]=useState('quick'),[limit,setLimit]=useState(10),[runtime,setRuntime]=useState(600),[interval,setIntervalMs]=useState(500);
@@ -70,7 +71,7 @@ function App(){
  useEffect(()=>{
   chrome.storage.session.get(['token','snapshot','tab','target','recovery','activity']).then(s=>{if(s.token)setToken(s.token);if(s.snapshot)setScan(s.snapshot);if(s.tab!==undefined)setTab(s.tab);if(s.target)setTarget(s.target);if(s.recovery)setRecovery(s.recovery);if(s.activity)setActivity(s.activity);});
   chrome.storage.local.get(['siteProfiles','settings','connection']).then(async s=>{
-   const {profiles:loaded,rejected}=loadAll(s.siteProfiles);profilesRef.current=loaded;setProfiles(loaded);
+   const {profiles:loaded,rejected}=loadAll(s.siteProfiles);profilesRef.current=loaded;setProfiles(loaded);setProfilesReady(true);
    if(rejected.length)setImportNote('Ignored invalid saved profiles: '+rejected.join('; '));
    // One-time migration of earlier v1 profiles to the origin-bound v2 schema.
    if(s.siteProfiles&&Object.values(s.siteProfiles).some((p:any)=>p?.schema!=='hydra.adapter-profile/v2'))await chrome.storage.local.set({siteProfiles:loaded});
@@ -109,7 +110,7 @@ function App(){
   const saved=candidateOrigin?profilesRef.current[candidateOrigin]:undefined;
   setManual(false);
   if(saved){setName(saved.name);setAdapter(saved.adapter);}else setAdapter(DEFAULT_ADAPTER);
- },[candidateOrigin]);
+ },[candidateOrigin,profilesReady]);
  function edit(change:Partial<Adapter>){setManual(true);setAdapter(a=>({...a,origin:candidateOrigin||a.origin,...change}));setCompat('Changed · validate again');}
  async function connect(){
   await chrome.storage.local.set({connection:{port}});

@@ -165,8 +165,9 @@ def check_extension(report, extension_id, build=False):
     if node and npm:
         match = re.match(r"v(\d+)", version)
         if not match or int(match.group(1)) < 20:
-            report.line(FAIL, "Node.js", "version 20 or newer is required")
-            return
+            report.line(FAIL if build else WARN, "Node.js", "version 20 or newer is required to build the extension")
+            if build:
+                return
     if build and npm:
         for args in (["ci", "--no-audit", "--no-fund"], ["run", "build"]):
             report.line(INFO, "Extension build", "npm " + " ".join(args))

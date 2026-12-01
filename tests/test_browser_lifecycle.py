@@ -346,6 +346,16 @@ class LauncherTests(unittest.TestCase):
         with mock.patch("os.name", "nt"), mock.patch("shutil.which", side_effect=lambda n: "C:/node/" + n if n == "npm.cmd" else None):
             self.assertTrue(launch.npm_command().endswith("npm.cmd"))
 
+    def test_old_node_blocks_build_but_not_prebuilt_backend_startup(self):
+        from badtoken.browser import launch
+        for build in (False, True):
+            report = launch.Report(io.StringIO())
+            with mock.patch.object(launch, "npm_command", return_value="npm"), \
+                    mock.patch("shutil.which", return_value="node"), \
+                    mock.patch("subprocess.run", return_value=mock.Mock(stdout="v18.20.0", returncode=0)):
+                launch.check_extension(report, "a" * 32, build=build)
+            self.assertEqual(report.failed, build)
+
     def test_check_mode_starts_nothing(self):
         from badtoken.browser import launch
         out = io.StringIO()

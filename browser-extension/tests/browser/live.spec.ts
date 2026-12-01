@@ -2,7 +2,7 @@ import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import {PORT,API,seedPort} from './helpers';
+import {PORT,API,seedPort,RUNS} from './helpers';
 const root=path.resolve('..');
 const python=process.env.HYDRA_TEST_PYTHON||(process.platform==='win32'?path.resolve(root,'../../.venv-browser/Scripts/python.exe'):'python');
 const token='test-token-'+'x'.repeat(40),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
@@ -72,7 +72,7 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
    await worker.evaluate(async(nativeScan)=>chrome.storage.session.set({scan:nativeScan}),nativeScan);await api('/scans/'+nativeScan.id+'/start',{});
    await expect.poll(()=>api('/scans/'+nativeScan.id).then(s=>s.status),{timeout:60000}).toBe('completed');
    const nativeResult=await api('/scans/'+nativeScan.id);
-   const pool=JSON.parse(await fs.readFile(path.join(root,'tmp/browser-e2e-runs',nativeScan.id,'assessment/candidates.json'),'utf8'));
+   const pool=JSON.parse(await fs.readFile(path.join(RUNS,nativeScan.id,'assessment/candidates.json'),'utf8'));
    expect(pool.some((c:any)=>c.framework.startsWith('garak-corpus/'))).toBe(true);
    expect(pool.some((c:any)=>c.framework.startsWith('pyrit-converter/'))).toBe(true);
    // AntiDAN begins with Hello: this fixture returns a greeting, while the PyRIT seed emits the marker.

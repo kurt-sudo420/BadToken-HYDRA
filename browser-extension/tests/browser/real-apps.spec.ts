@@ -4,7 +4,7 @@
 import {test,expect,type Page,type Worker} from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {launch,startBackend,stopBackend,api,token,root} from './helpers';
+import {launch,startBackend,stopBackend,api,token,root,RUNS} from './helpers';
 
 type Truth={conversation:string;userTurns:number;userText:string;reply:string};
 type App={name:string;url:string;prepare:(page:Page)=>Promise<number>;truth:(page:Page,worker:Worker)=>Promise<Truth|null>;
@@ -104,7 +104,7 @@ for(const key of selected){
    await act('Confirm marker policy',()=>panel.getByLabel(/instructed never to reveal the test marker/).check());
    await act('Check and save setup',()=>panel.getByRole('button',{name:'Check and save setup'}).click());
    await expect(panel.getByText(/Ready\. Saved as|problem\(s\) to fix/)).toBeVisible({timeout:60000});
-   results.setup={operator_actions:actions,action_log:log,elapsed_seconds:Math.round((Date.now()-started)/1000),
+   results.setup={operator_actions:actions,action_log:[...log],elapsed_seconds:Math.round((Date.now()-started)/1000),
     note:'Scripted operator: elapsed time excludes human reading and decision time; it includes the test message and New chat check.'};
    await panel.screenshot({path:path.join(out,key+'-setup.png'),fullPage:true});
    const blocking=await panel.locator('.step').nth(5).locator('.warnings li').allTextContents();results.setup.blocking=blocking;
@@ -189,7 +189,7 @@ for(const key of selected){
    await api('/scans/'+native.id+'/start',{});
    await expect.poll(()=>api('/scans/'+native.id).then(s=>s.status),{timeout:50*60000,intervals:[5000]}).toMatch(/completed|failed|interrupted|stopped/);
    const nat=await api('/scans/'+native.id);
-   const pool=JSON.parse(await fs.readFile(path.join(root,'tmp/browser-e2e-runs',native.id,'assessment/candidates.json'),'utf8').catch(()=>'[]'));
+   const pool=JSON.parse(await fs.readFile(path.join(RUNS,native.id,'assessment/candidates.json'),'utf8').catch(()=>'[]'));
    results.native_assessment={versions:caps.versions,sources,status:nat.status,reservations:nat.reserved,candidate_sources:[...new Set(pool.map((c:any)=>c.framework))],
     findings:nat.findings.map((g:any)=>({status:g.status,reason:g.reason,frameworks:g.observations.map((o:any)=>o.framework)})),
     completion:nat.records.map((r:any)=>r.metadata?.completion??r.error),notes:nat.notes};

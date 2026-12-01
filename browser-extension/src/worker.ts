@@ -31,11 +31,13 @@ async function handle(snapshot:any,events:any[]){
   if(saved&&!saved.response)throw new Error('Delivery was interrupted; uncertain requests cannot be repeated [DELIVERY_UNCERTAIN]');
   if(!saved)await chrome.storage.session.set({[key]:{claimed:true}});
   await chrome.storage.session.set({activity:{request_id:job.id,phase:'delivering',started:Date.now()}});
+  if(binding?.id!==current.id||stopping)return; // Stop may have arrived during async preparation.
   const response=saved?.response??await chrome.tabs.sendMessage(current.tab,{type:'request',job});
   if(binding?.id!==current.id||stopping)return; // A cancelled older request cannot affect a newer scan.
   await chrome.storage.session.set({[key]:{response},activity:{request_id:job.id,phase:response?.error?'failed':'captured',finished:Date.now(),
    completion:response?.metadata?.completion??null,diagnostic:response?.metadata?.diagnostic??null}});
   for(let n=0;n<4;n++){
+   if(binding?.id!==current.id||stopping)return;
    try{await api('/api/scans/'+current.id+'/responses',response);await chrome.storage.session.set({[key]:{acknowledged:true}});break;}
    catch(e){if(n===3)throw e;await new Promise(r=>setTimeout(r,300*(n+1)));}
   }

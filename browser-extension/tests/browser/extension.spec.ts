@@ -21,6 +21,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
   let logs='';backend.stderr?.on('data',d=>{logs+=d.toString();console.log(d.toString());});
   await expect.poll(async()=>fetch(API+'/api/health',{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
+  await expect.poll(()=>fetch('http://localhost:3000/').then(r=>r.status).catch(()=>0),{timeout:15000}).toBe(200);
   const chat=await context.newPage();await chat.goto('http://localhost:3000/');
   // Exercise actual content script messaging from the extension origin.
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');

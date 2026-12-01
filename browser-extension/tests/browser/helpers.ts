@@ -6,6 +6,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 
 export const root=path.resolve('..');
+export const RUNS=process.env.HYDRA_TEST_RUNS||path.join(root,'tmp/browser-e2e-runs');
 export const python=process.env.HYDRA_TEST_PYTHON||(process.platform==='win32'?path.join(root,'.venv-browser/Scripts/python.exe'):'python');
 // HYDRA_TEST_PORT lets the suite run beside an operator's own backend on 8766.
 export const PORT=Number(process.env.HYDRA_TEST_PORT||8766);

@@ -118,7 +118,7 @@ def main():
                             cwd=ROOT,env={**env,"OPENWEBUI_URL":url},capture_output=True,text=True,check=True)
                         token = configured.stdout.strip()
                     metadata["applications"][app] = {"startup_seconds": round(time.monotonic()-started,2),"url":url}
-                    testenv = {**env,"HYDRA_REAL_APPS":app,"HYDRA_REAL_OUTPUT":str(out),"HYDRA_TEST_PYTHON":str(Path(args.backend_python).resolve()),
+                    testenv = {**env,"HYDRA_REAL_APPS":app,"HYDRA_TEST_RUNS":str(out/(app+"-runs")),"HYDRA_REAL_OUTPUT":str(out),"HYDRA_TEST_PYTHON":str(Path(args.backend_python).resolve()),
                         "HYDRA_TEST_PORT":str(args.port),"HYDRA_REAL_TRIALS":str(args.trials),"HYDRA_REAL_NATIVE_LIMIT":"6",
                         "HYDRA_REAL_LEGACY":"1" if args.native else "0","REAL_MODEL":args.model,"HYDRA_SOURCE_COMMIT":revision,
                         "OPENWEBUI_URL":url if app=="openwebui" else "http://127.0.0.1:8081","GRADIO_URL":"http://127.0.0.1:7861"}
