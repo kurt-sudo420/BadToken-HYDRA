@@ -50,7 +50,10 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   expect(final.records.every((r:any)=>r.metadata.completion==='busy-and-text-stability')).toBe(true);
   if(native){
    for(const stage of ['garak','pyrit','adaptive','verification'])expect(final.records.some((r:any)=>r.framework===stage)).toBe(true);
-   expect(final.records.some((r:any)=>r.status==='verified_vulnerable')).toBe(true);
+   // This page signals completion only heuristically (indicator + stable text; Send never disappears),
+   // so detector flags may appear but verification must not confirm them.
+   expect(final.records.some((r:any)=>r.status==='potentially_vulnerable')).toBe(true);
+   expect(final.records.some((r:any)=>r.status==='verified_vulnerable')).toBe(false);
   }
   else expect(final.reserved).toBe(1);
   expect(final.records[0].metadata.url).toBe('https://chat.hydra.test/chat/new');

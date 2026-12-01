@@ -56,6 +56,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   confirm: opt('confirm', '0') === '1',
   identity: opt('identity', 'none'),            // none | route | attr
   identityStatic: opt('identityStatic', '0') === '1',
+  identityOnSend: opt('identityOnSend', '0') === '1',   // conversation id assigned on the first message (Open WebUI style)
   editor: opt('editor', 'textarea'),            // textarea | contenteditable | controlled
   completion: opt('completion', 'marker'),      // marker | busy | none
   interrupt: opt('interrupt', '0'),             // 0 | stop | error | remove
@@ -92,7 +93,7 @@ form{display:flex;gap:8px;align-items:flex-end}
 
  function newConversation() {
   if (!(cfg.identityStatic && lab.conversation)) lab.conversation = 'c' + Math.random().toString(36).slice(2, 10);
-  if (cfg.identity === 'route') history.pushState({}, '', '/lab/c/' + lab.conversation + location.search);
+  if (cfg.identity === 'route') history.pushState({}, '', (cfg.identityOnSend ? '/lab' : '/lab/c/' + lab.conversation) + location.search);
   if (cfg.identity === 'attr') chat.dataset.conversationId = lab.conversation;
  }
  function render(force) {
@@ -170,6 +171,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   const prompt = read();
   if (!prompt.trim() || generating) return;
   lab.submissions++; lab.prompts.push(prompt); turn++;
+  if (cfg.identityOnSend && turn === 1 && cfg.identity === 'route') history.pushState({}, '', '/lab/c/' + lab.conversation + location.search);
   clear();
   if (cfg.users) { messages.push({id: nextId++, role: 'user', text: prompt}); render(); }
   setGenerating(true);

@@ -152,7 +152,8 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    const last=bursts.at(-1);
    if(last&&t.at-last.at(-1)!.at<700)last.push(t);else bursts.push([t]);
   }
-  const burst=bursts.find(b=>b.length)??[];
+  // Placeholder bursts (pending indicators) end empty or removed; the reply leaves visible prose behind.
+  const burst=bursts.find(b=>b.some(t=>t.element.isConnected&&visible(t.element)&&proseOf(t.element)>0))??bursts.find(b=>b.length)??[];
   // Containment, not text length, separates the two messages: the last streamed text is inside the reply;
   // the user's message container is the largest ancestor of the echoed prompt that does not hold it.
   const anchor=burst.length?burst[burst.length-1].element:undefined;

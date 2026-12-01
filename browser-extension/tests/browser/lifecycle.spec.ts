@@ -137,6 +137,17 @@ test('continuation turns keep the same conversation identity',async()=>{
  expect(lost.metadata.diagnostic.code).toBe('CONVERSATION_LOST');expect((await lab()).submissions).toBe(2);
 });
 
+test('multi-turn works when the app assigns the conversation id on the first message',async()=>{
+ await open({identity:'route',identityOnSend:1});
+ const first=await request(labAdapter({identity:'url'}),'hello',true,'conv-a');
+ const second=await request(labAdapter({identity:'url'}),'hello again',false,'conv-a');
+ record('identity assigned on first message, multi-turn',second);
+ expect(first.error).toBeUndefined();expect(second.error).toBeUndefined();
+ // And a new independent conversation still gets a new id.
+ const third=await request(labAdapter({identity:'url'}),'hello',true,'conv-b');
+ expect(third.error).toBeUndefined();expect(third.metadata.lifecycle.identity_after).not.toBe(first.metadata.lifecycle.identity_after);
+});
+
 test('contenteditable and React-style controlled editors',async()=>{
  await open({editor:'contenteditable'});
  const multiline='hello\n\nsecond line';

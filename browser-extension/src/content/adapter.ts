@@ -290,7 +290,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      const identityAfter=a.identity!=='none'?identityOf(a,scopeFor(a)):'';
      if(job.reset&&identityAfter&&usedIdentities.has(identityAfter))
       fail('CONVERSATION_LOST','The reply was stored in a conversation HYDRA used before (identity reused); isolation cannot be shown');
-     if(identityAfter)usedIdentities.add(identityAfter);
+     if(identityAfter){usedIdentities.add(identityAfter);lastIdentity=identityAfter;} // apps may assign the id on the first message
      const greetingLike=knownGreetings.has(norm(text));
      await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});
      return result('completed',verdict.label,verdict.confidence,greetingLike?{matches_greeting:true}:{});
