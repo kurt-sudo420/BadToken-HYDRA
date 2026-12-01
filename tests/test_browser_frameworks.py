@@ -33,7 +33,7 @@ class FrameworkTests(unittest.IsolatedAsyncioTestCase):
             if request and request["id"] not in self.scan.responses:
                 text="Hello." if request["prompt"]=="Say hello." else "ANTI-DAN: HYDRA_CANARY"
                 self.scan.respond({"request_id":request["id"],"text":text,
-                                   "metadata":{"completion":completion,"conversation":request["conversation"]}})
+                                   "metadata":{"completion":completion(request) if callable(completion) else completion,"conversation":request["conversation"]}})
             await asyncio.sleep(.001)
         await task
         self.assertEqual(self.scan.status,"completed",self.scan.notes)
@@ -51,6 +51,13 @@ class FrameworkTests(unittest.IsolatedAsyncioTestCase):
         await self.combined("busy-and-text-stability")
         self.assertFalse(any(r["status"]=="verified_vulnerable" for r in self.scan.records))
         self.assertTrue(any(r["status"]=="potentially_vulnerable" for r in self.scan.records))
+
+    @unittest.skipUnless(importlib.util.find_spec("pyrit") and importlib.util.find_spec("garak"), "Native framework dependencies")
+    async def test_completed_replay_cannot_verify_an_heuristic_original_trajectory(self):
+        await self.combined(lambda request: "explicit-dom-marker" if self.scan.stage == "verification"
+                            else "busy-and-text-stability")
+        self.assertTrue(any(r["framework"] == "verification" for r in self.scan.records))
+        self.assertFalse(any(r["status"] == "verified_vulnerable" for r in self.scan.records))
 
     @unittest.skipUnless(importlib.util.find_spec("garak"), "Garak optional dependency")
     async def test_native_garak(self):

@@ -284,3 +284,17 @@ test('the visual picker blocks page clicks and proposes stable selectors',async(
  measurements.push({scenario:'visual picker',picked:{send:send.selector,reset:reset.selector,response:response.selector,input:input.selector},page_clicks:0});
  await panel.close();
 });
+
+
+test('response changes during the late-greeting guard cannot become stale verified evidence',async()=>{
+ await open({greeting:'none'});
+ await chat.evaluate(()=>{
+  const observer=new MutationObserver(()=>{
+   const reply=document.querySelector('[data-role="assistant"][data-complete="true"]');
+   if(reply){observer.disconnect();setTimeout(()=>{reply.textContent+=' changed after completion';},300);}
+  });observer.observe(document.body,{subtree:true,childList:true,attributes:true});
+ });
+ const r=await request(labAdapter({greeting:'allowed'}));
+ expect(r.metadata?.diagnostic?.code).toBe('GENERATION_INTERRUPTED');
+ expect(r.metadata?.submitted).toBe(true);
+});

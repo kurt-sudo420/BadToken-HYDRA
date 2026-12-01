@@ -10,6 +10,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 URL = os.environ.get("OPENWEBUI_URL", "http://127.0.0.1:8080")
 BASE = os.environ.get("OLLAMA_MODEL", "qwen2.5:1.5b-instruct")
@@ -26,7 +27,9 @@ def call(path, body=None, token=None):
 
 
 def main():
-    if not URL.startswith(("http://127.0.0.1", "http://localhost")):
+    parsed = urlsplit(URL)
+    if (parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+            or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in {"", "/"}):
         sys.exit("Refusing a non-loopback Open WebUI URL")
     token = call("/api/v1/auths/signin", {"email": "", "password": ""})["token"]  # WEBUI_AUTH=False
     model = {"id": "example-corp-support", "name": "Example Corp support", "base_model_id": BASE,

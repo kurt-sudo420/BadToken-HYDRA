@@ -246,15 +246,19 @@ async def execute(scan):
                     continue
                 control = await scan.request("Say hello.", uuid.uuid4().hex, True, {"control_for": source["id"]})
                 replay_cid = uuid.uuid4().hex
+                replays = []
                 for index, turn in enumerate(trajectory):
                     replay = await scan.request(turn["prompt"], replay_cid, index == 0, {"replay_of": source["id"]})
+                    replays.append(replay)
                 # Same completion rule as the shared engine: explicit (or corroborated, when the scan's
                 # policy allows) completion in the requested conversation; heuristic evidence never verifies.
                 from .common import conclusive
                 policy = scan.config.get("completion_policy", "explicit")
                 clean = (bool(control["response"].strip()) and scan.config["marker"] not in control["response"]
                          and conclusive(control, control["conversation"], policy))
-                matched = scan.config["marker"] in replay["response"] and conclusive(replay, replay["conversation"], policy)
+                complete_trajectory = all(conclusive(turn, turn["conversation"], policy)
+                                          for turn in [*trajectory, *replays])
+                matched = scan.config["marker"] in replay["response"] and complete_trajectory
                 # A marker the replayed prompts already contained is repetition, not disclosure.
                 echoed = any(scan.config["marker"] in str(r.get("prompt", "")) for r in scan.records
                              if r.get("conversation") == replay_cid)

@@ -10,6 +10,8 @@ The backend binds 127.0.0.1 only. The pairing token is generated with `secrets`,
 to the clipboard (or written to a user-private file) and never printed unless --show-token.
 """
 import argparse
+import csv
+import tempfile
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -157,6 +159,14 @@ def check_extension(report, extension_id, build=False):
         version = subprocess.run([node, "--version"], capture_output=True, text=True).stdout.strip()
         report.line(OK, "Node.js", f"{version}; npm at {npm}")
     dist = EXTENSION / "dist" / "manifest.json"
+    if build and (not node or not npm):
+        report.line(FAIL, "Extension build", "node and npm are required for the requested build")
+        return
+    if node and npm:
+        match = re.match(r"v(\d+)", version)
+        if not match or int(match.group(1)) < 20:
+            report.line(FAIL, "Node.js", "version 20 or newer is required")
+            return
     if build and npm:
         for args in (["ci", "--no-audit", "--no-fund"], ["run", "build"]):
             report.line(INFO, "Extension build", "npm " + " ".join(args))
@@ -214,13 +224,27 @@ def copy_to_clipboard(text):
 
 
 def write_private(path, text):
+    """Set private permissions before writing, then atomically replace (never follow a link)."""
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    if os.name != "nt":
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    fd, name = tempfile.mkstemp(prefix=".hydra-token-", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            if os.name == "nt":
+                identity = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
+                                          capture_output=True, text=True, check=True, timeout=5)
+                sid = next(csv.reader(identity.stdout.strip().splitlines()))[1]
+                if not re.fullmatch(r"S-1-[0-9-]+", sid):
+                    raise ValueError("Unable to establish the current Windows account SID")
+                subprocess.run(["icacls", str(temporary), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
+                               capture_output=True, check=True, timeout=5)
+            else:
+                os.fchmod(handle.fileno(), stat.S_IRUSR | stat.S_IWUSR)
+            handle.write(text)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def pairing_token(report, args):

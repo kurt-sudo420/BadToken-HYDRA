@@ -95,8 +95,8 @@ export function selectResponse(before:Msg[],now:Msg[]):Selection {
 // doneHit: a site-native per-message completion affordance (e.g. Copy/Regenerate actions) is
 // present in the response's own message container.
 export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;markerHit:boolean;busyConfigured:boolean;
- busySeen:boolean;busyNow:boolean;sendHiddenSeen:boolean;sendVisibleNow:boolean;stableMs:number;idleMs:number;doneHit?:boolean};
-// conclusive: explicit site marker. corroborated: three independent interface signals agree
+ busySeen:boolean;busyNow:boolean;sendHiddenSeen:boolean;sendVisibleNow:boolean;stableMs:number;idleMs:number;doneHit?:boolean;userEcho?:boolean};
+// conclusive: explicit site marker. corroborated: multiple interface signals agree, with an attributed user turn
 // (generation cycle, quiescence, and send-control return or a completion affordance).
 // heuristic: fewer signals; never sufficient to confirm a finding.
 export type CompletionVerdict={complete:boolean;label:string;confidence:'conclusive'|'corroborated'|'heuristic'|'none';stopped?:boolean;signals?:string[]};
@@ -114,7 +114,7 @@ export function completion(c:CompletionInput):CompletionVerdict {
    const signals=['generation cycle','quiescence '+c.stableMs+' ms'];
    if(c.sendHiddenSeen&&c.sendVisibleNow)signals.push('send control restored');
    if(c.doneHit)signals.push('completion affordance');
-   return signals.length>=3?{complete:true,label:'corroborated-interface-signals',confidence:'corroborated',signals}:
+   return signals.length>=3&&c.userEcho===true?{complete:true,label:'corroborated-interface-signals',confidence:'corroborated',signals}:
     {complete:true,label:'busy-and-text-stability',confidence:'heuristic',signals};
   }
   return {complete:false,label:'pending',confidence:'none'};

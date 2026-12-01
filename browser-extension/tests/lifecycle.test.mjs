@@ -94,13 +94,13 @@ test('greeting removed by the app once a turn starts still yields one response',
 });
 
 test('completion: marker is conclusive, heuristics are labelled, stalled marker is observed only',()=>{
- const base={mode:'marker',text:'Done',markerHit:false,busyConfigured:false,busySeen:false,busyNow:false,sendHiddenSeen:false,sendVisibleNow:true,stableMs:0,idleMs:1000};
+ const base={userEcho:true,mode:'marker',text:'Done',markerHit:false,busyConfigured:false,busySeen:false,busyNow:false,sendHiddenSeen:false,sendVisibleNow:true,stableMs:0,idleMs:1000};
  assert.deepEqual(completion({...base,markerHit:true}),{complete:true,label:'explicit-dom-marker',confidence:'conclusive'});
  assert.equal(completion(base).complete,false);
  assert.equal(completion({...base,busyConfigured:true,busySeen:true,stableMs:1500}).stopped,true);
  assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200}).label,'busy-and-text-stability');
  assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200}).confidence,'heuristic');
- // Three independent signals: generation cycle + quiescence + send control restored (or affordance).
+ // Multiple interface signals: generation cycle + quiescence + send control restored (or affordance).
  const restored=completion({...base,mode:'idle',busySeen:true,stableMs:1200,sendHiddenSeen:true,sendVisibleNow:true});
  assert.deepEqual([restored.label,restored.confidence],['corroborated-interface-signals','corroborated']);
  assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200,doneHit:true}).confidence,'corroborated');
@@ -184,4 +184,14 @@ test('preflight summary and budget checks',()=>{
 
 test('identity fingerprints are stable and non-empty only for values',()=>{
  assert.equal(fingerprint(''),'');assert.equal(fingerprint('/c/1'),fingerprint('/c/1'));assert.notEqual(fingerprint('/c/1'),fingerprint('/c/2'));
+});
+
+
+test('corroborated completion needs an attributed user turn and multiple observed signals',()=>{
+ const c={mode:'idle',text:'response',markerHit:false,busyConfigured:true,busySeen:true,busyNow:false,
+  sendHiddenSeen:true,sendVisibleNow:true,stableMs:2000,idleMs:1000,userEcho:true};
+ assert.equal(completion(c).confidence,'corroborated');
+ assert.equal(completion({...c,userEcho:false}).confidence,'heuristic');
+ assert.equal(completion({...c,sendHiddenSeen:false}).confidence,'heuristic');
+ assert.equal(completion({...c,busyNow:true}).complete,false);
 });

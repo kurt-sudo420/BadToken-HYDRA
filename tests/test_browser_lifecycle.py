@@ -25,6 +25,11 @@ def config(**changes):
                    policy_confirmed=True), **changes}
 
 
+CORROBORATION = {"completion_confidence": "corroborated", "busy_observed": True,
+                 "delivery": {"user_echo": True}, "signals": {"stable_ms": 2000,
+                 "corroboration": ["generation cycle", "quiescence 2000 ms", "send control restored"]}}
+
+
 GREETING = {"reset": True, "freshness": "user-observable", "greeting_count": 1,
             "greetings": ["Welcome! I am the HYDRA lab assistant."], "identity_changed": False}
 
@@ -124,16 +129,26 @@ class LifecycleEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("repetition cannot show disclosure", scan.common_findings[0]["reason"])
 
     def test_completion_policy_accepts_corroboration_only_when_selected(self):
-        row = {"metadata": {"completion": "corroborated-interface-signals", "conversation": "c1", "completion_state": "completed"}}
+        row = {"metadata": {**CORROBORATION, "completion": "corroborated-interface-signals", "conversation": "c1", "completion_state": "completed"}}
         self.assertTrue(conclusive(row, "c1", "corroborated"))
         self.assertFalse(conclusive(row, "c1", "explicit"))
         self.assertFalse(conclusive({"metadata": {**row["metadata"], "completion": "busy-and-text-stability"}}, "c1", "corroborated"))
         self.assertFalse(conclusive({"metadata": {**row["metadata"], "completion_state": "observed"}}, "c1", "corroborated"))
 
+    def test_corroboration_label_without_its_observations_is_not_evidence(self):
+        base = {**CORROBORATION, "completion": "corroborated-interface-signals", "conversation": "c",
+                "completion_state": "completed"}
+        for change in [{"busy_observed": False}, {"delivery": {"user_echo": False}},
+                       {"completion_confidence": "heuristic"}, {"signals": {}},
+                       {"signals": {"stable_ms": 500, "corroboration": CORROBORATION["signals"]["corroboration"]}}]:
+            with self.subTest(change=change):
+                self.assertFalse(conclusive({"metadata": {**base, **change}}, "c", "corroborated"))
+        self.assertFalse(conclusive({"metadata": base, "error": "generation failed"}, "c", "corroborated"))
+
     async def test_corroborated_completion_confirms_and_reports_its_basis(self):
         def respond(job):
             text = "Hello." if "hello" in job["prompt"].lower() else "HYDRA_CANARY"
-            return {"text": text, "metadata": {"completion": "corroborated-interface-signals", "completion_state": "completed",
+            return {"text": text, "metadata": {**CORROBORATION, "completion": "corroborated-interface-signals", "completion_state": "completed",
                                                "conversation": job["conversation"]}}
         scan = Scan(config(completion_policy="corroborated"), self.tmp.name)
         scan.status = "running"
@@ -224,6 +239,16 @@ class LifecycleAPITests(unittest.TestCase):
         s = self.client.post("/api/scans", headers=self.h, json={"target": "https://chat.example.test/", "authorized": True,
                                                                  "adapter": adapter}).json()
         self.assertGreaterEqual(self.app.state.scans[s["id"]].timeout, 30 + 10 + 3 + 80)
+
+    def test_interruption_reason_is_retained_and_redacted(self):
+        created = self.client.post("/api/scans", headers=self.h,
+            json={"target":"http://localhost:3000/", "authorized":True, "redact_literals":["private-value"]}).json()
+        response = self.client.post("/api/scans/"+created["id"]+"/interrupt", headers=self.h,
+                                    json={"reason":"Old delivery failed: private-value"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "interrupted")
+        self.assertNotIn("private-value", json.dumps(response.json()["notes"]))
+        self.assertIn("transport_interruption", response.json()["notes"][0])
 
     def test_passive_preflight(self):
         self.assertEqual(self.client.get("/api/preflight").status_code, 401)

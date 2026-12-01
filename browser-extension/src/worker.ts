@@ -8,12 +8,12 @@ async function api(path:string,body?:unknown){
  const r=await fetch(httpBase(port)+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
  if(!r.ok)throw new Error('Backend request failed ('+r.status+')');return r.json();
 }
-async function interrupt(reason:string){
- if(!binding||stopping)return;stopping=true;
+async function interrupt(reason:string,expectedId?:string){
+ if(!binding||stopping||(expectedId&&binding.id!==expectedId))return;stopping=true;
  const current=binding;clearTimeout(retry);socket?.close();
  await chrome.tabs.sendMessage(current.tab,{type:'cancel'}).catch(()=>{});
  await chrome.storage.session.set({recovery:reason,interruptedBinding:current});
- try{const snapshot=await api('/api/scans/'+current.id+'/interrupt',{});await chrome.storage.session.set({snapshot,scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}catch{try{const old=await api('/api/scans/'+current.id);if(terminal(old.status))await chrome.storage.session.remove('interruptedBinding');}catch{/* retry only interruption on reconnect */}}
+ try{const snapshot=await api('/api/scans/'+current.id+'/interrupt',{reason});await chrome.storage.session.set({snapshot,scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}catch{try{const old=await api('/api/scans/'+current.id);if(terminal(old.status))await chrome.storage.session.remove('interruptedBinding');}catch{/* retry only interruption on reconnect */}}
  binding=undefined;await chrome.storage.session.remove('binding');stopping=false;
 }
 async function handle(snapshot:any,events:any[]){
@@ -32,19 +32,20 @@ async function handle(snapshot:any,events:any[]){
   if(!saved)await chrome.storage.session.set({[key]:{claimed:true}});
   await chrome.storage.session.set({activity:{request_id:job.id,phase:'delivering',started:Date.now()}});
   const response=saved?.response??await chrome.tabs.sendMessage(current.tab,{type:'request',job});
+  if(binding?.id!==current.id||stopping)return; // A cancelled older request cannot affect a newer scan.
   await chrome.storage.session.set({[key]:{response},activity:{request_id:job.id,phase:response?.error?'failed':'captured',finished:Date.now(),
    completion:response?.metadata?.completion??null,diagnostic:response?.metadata?.diagnostic??null}});
   for(let n=0;n<4;n++){
    try{await api('/api/scans/'+current.id+'/responses',response);await chrome.storage.session.set({[key]:{acknowledged:true}});break;}
    catch(e){if(n===3)throw e;await new Promise(r=>setTimeout(r,300*(n+1)));}
   }
- }catch(e){await interrupt(String(e));}
+ }catch(e){await interrupt(String(e),current.id);}
 }
 function open(){
  if(!binding||stopping)return;
  const sid=binding.id,client=new WebSocket(wsBase(port)+'/api/scans/'+sid+'/events');socket=client;
  client.onopen=()=>client.send(JSON.stringify({token,after:0}));
- client.onmessage=e=>{try{const data=JSON.parse(e.data);void handle(data.snapshot,data.events).catch(()=>interrupt('Session transport failed'));}catch{void interrupt('Invalid backend event');}};
+ client.onmessage=e=>{try{const data=JSON.parse(e.data);void handle(data.snapshot,data.events).catch(()=>interrupt('Session transport failed',sid));}catch{void interrupt('Invalid backend event',sid);}};
  client.onclose=()=>{if(socket===client&&binding?.id===sid&&!stopping)retry=setTimeout(open,2000);};
  client.onerror=()=>chrome.storage.session.set({recovery:'Backend connection interrupted. No prompt will be replayed. [BACKEND_UNAVAILABLE]'});
 }
@@ -58,7 +59,7 @@ async function attach(){
  if(binding?.id===s.scan.id)return;
  clearTimeout(retry);socket?.close();binding={id:s.scan.id,tab:s.tab,target:s.target};handling=new Set();
  const current=binding;
- try{current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'})).page_id;}catch{await interrupt('Target document unavailable; validate again.');return;}
+ try{current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'})).page_id;}catch{await interrupt('Target document unavailable; validate again.',current.id);return;}
  if(binding?.id!==current.id)return;await chrome.storage.session.set({binding});open();
 }
 chrome.runtime.onInstalled.addListener(()=>{

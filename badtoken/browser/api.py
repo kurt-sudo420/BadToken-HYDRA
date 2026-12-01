@@ -293,12 +293,12 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             "sources": {"approved": True, "garak": bool(versions["garak"]), "pyrit": bool(versions["pyrit"])},
             "source_details": SOURCES, "versions": versions,
             "profiles": ["connectivity", "quick", "standard", "custom"], "schedulers": ["fixed", "round_robin", "greedy", "ucb"],
-            "completion_modes": {"marker": "conclusive", "idle": "heuristic", "stable": "heuristic"},
+            "completion_modes": {"marker": "conclusive", "idle": "corroborated when supported; otherwise heuristic", "stable": "heuristic"},
             "lifecycle": ["reset confirmation", "automatic greeting baseline", "conversation identity", "user-message freshness",
                           "reset calibration"],
             "categories": ["Operator-approved synthetic marker policy"],
             "limitations": ["Installed packages still undergo runtime adapter checks", "No universal website support",
-                             "Common engine: fresh single-turn control/attack/replay; explicit completion required",
+                             "Common engine: fresh single-turn control/attack/replay; selected completion policy enforced",
                              "Heuristic completion and incomplete observations are always inconclusive",
                              "DOM reset cannot prove that server-side conversation memory was discarded",
                              "Research benchmark profile is not implemented for browser targets"]}
@@ -462,12 +462,14 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         return entry
 
     @app.post("/api/scans/{sid}/{action}", dependencies=[Depends(auth)])
-    async def control(sid: str, action: str):
+    async def control(sid: str, action: str, request: Request):
         if action not in {"pause", "resume", "stop", "interrupt"}:
             raise HTTPException(404)
         s = scan(sid)
         try:
-            s.transition(action)
+            payload = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+            reason = payload.get("reason") if isinstance(payload, dict) else None
+            s.transition(action, reason=reason if isinstance(reason, str) else None)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return s.snapshot()

@@ -112,7 +112,7 @@ test('failures are explained: reset failure, bad token, backend unavailable, eme
   await panel.getByLabel('I own this website or have permission to assess it.').check();await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
   await panel.getByRole('button',{name:'Authorize and save target'}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
   await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
-  await expect(panel.getByText('failed',{exact:true})).toBeVisible({timeout:30000});
+  await expect(panel.getByRole('heading',{name:'Live assessment failed'})).toBeVisible({timeout:30000});
   const failure=panel.locator('section').filter({has:panel.getByRole('heading',{name:'Failures'})});
   await expect(failure).toContainText('Reset did not clear the conversation');await expect(failure).toContainText('#new-chat');
   await expect(failure).toContainText('No prompt was sent');

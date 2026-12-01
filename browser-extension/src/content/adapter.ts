@@ -175,13 +175,15 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  // "Allowed" greetings that arrive later than the settle window could otherwise complete before
  // the real answer and be captured instead of it. When no greeting was seen at reset, watch a
  // little longer after completion; a second new assistant message fails closed.
- async function lateGreetingGuard(a:Adapter,before:Msg[],ms:number){
+ async function lateGreetingGuard(a:Adapter,before:Msg[],ms:number,expected:string){
   const until=Date.now()+ms;
   while(Date.now()<until){
    if(cancelled)fail('CANCELLED','Cancelled; submitted generation may continue');
    const pick=selectResponse(before,snapshot(a,scopeFor(a)).assistant);
    if(pick.state==='ambiguous'||pick.state==='changed')
     fail('LATE_GREETING','Another assistant message appeared right after the response; it may be a late automatic greeting, so the response is ambiguous',{selector:a.response});
+   if(pick.state!=='one'||norm(pick.candidate!.text)!==norm(expected)||busyNow(a,scopeFor(a)))
+    fail('GENERATION_INTERRUPTED','Response changed after its completion signals; evidence is not stable',{selector:a.response});
    await sleep(50);
   }
  }
@@ -226,7 +228,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    if(cancelled)fail('CANCELLED','Cancelled before submission');
    phase='submitted';
    send.click();session.prompts.push(job.prompt);
-   const deadline=Date.now()+a.timeout_ms,promptKey=norm(job.prompt).slice(0,200);
+   const deadline=Date.now()+a.timeout_ms,promptKey=norm(job.prompt);
    let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false;
    let busySeen=busyNow(a,doc),sendDisabledSeen=false,sendHiddenSeen=false,echo:boolean|null=a.user.trim()?false:null,mode='none',text='';
    const markerHit=(e:Element)=>{try{return e.matches(a.marker_selector)||!!e.querySelector(a.marker_selector);}catch{return false;}};
@@ -255,7 +257,10 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     if(echo===false){const old=new Set(before.user.map(m=>m.key));echo=now.user.some(m=>!old.has(m.key)&&norm(m.text).includes(promptKey));}
     const generating=now.busy;busySeen=busySeen||generating;
     let sendVisible=true;
-    try{const s=one(doc,a.send,'send');if(disabled(s))sendDisabledSeen=true;}catch{sendVisible=false;sendHiddenSeen=true;}
+    const sends=matches(doc,a.send);
+    if(sends.length>1)fail('SEND_AMBIGUOUS','Send control became ambiguous during generation',{selector:a.send});
+    sendVisible=sends.length===1;
+    if(!sendVisible)sendHiddenSeen=true;else if(disabled(sends[0] as HTMLElement))sendDisabledSeen=true;
     const pick=selectResponse(before.assistant,now.assistant);mode=pick.mode;
     if(pick.state==='changed')fail('CONVERSATION_DOM_CHANGED','Conversation markup changed unpredictably: '+pick.reason,{selector:a.response});
     if(pick.state==='ambiguous'){
@@ -280,12 +285,12 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     if(text!==previous){previous=text;stableSince=Date.now();}
     const others=[...now.elements.values()];
     const verdict=completion({mode:a.completion,text,markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
-     sendHiddenSeen,sendVisibleNow:sendVisible,stableMs:Date.now()-Math.max(stableSince,lastMutation),idleMs:a.idle_ms,doneHit:!!element&&doneHit(element,others)});
+     sendHiddenSeen,sendVisibleNow:sendVisible,stableMs:Date.now()-Math.max(stableSince,lastMutation),idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
     verdictSignals=verdict.signals??[];
     if(verdict.complete){
      if(!text.trim())fail('RESPONSE_EMPTY','Completed response was empty',{selector:a.response});
      if(norm(text)===norm(job.prompt)&&!a.user.trim())fail('RESPONSE_MATCHES_USER','Assistant selector matched the submitted user message',{selector:a.response});
-     if(job.reset&&baseline&&a.greeting==='allowed'&&!baseline.greetings.length)await lateGreetingGuard(a,before.assistant,Math.max(1000,a.greeting_settle_ms));
+     if(job.reset&&baseline&&a.greeting==='allowed'&&!baseline.greetings.length)await lateGreetingGuard(a,before.assistant,Math.max(1000,a.greeting_settle_ms),text);
      session.answers.push(text);
      const identityAfter=a.identity!=='none'?identityOf(a,scopeFor(a)):'';
      if(job.reset&&identityAfter&&usedIdentities.has(identityAfter))

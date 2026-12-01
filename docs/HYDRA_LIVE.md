@@ -1,5 +1,7 @@
 # HYDRA Live: browser-native assessment
 
+Current audit and measured readiness: [production engineering review](HYDRA_LIVE_READINESS.md).
+
 HYDRA Live connects an explicitly authorized chatbot webpage to the existing HYDRA backend. It submits user messages through validated DOM controls, captures only the corresponding assistant response, and presents real backend state in a persistent MV3 side panel. It does not require the underlying model API.
 
 > **0.5:** conversation lifecycle management (automatic greetings, confirmation dialogs, identity-based freshness, reset calibration), confidence-scored discovery, a visual element picker, origin-bound adapter profiles, observed-versus-completed evidence, passive preflight, actionable diagnostics, operator reviews, an emergency stop and a one-command launcher. Design, test matrix and limitations: [HYDRA_LIVE_COMPATIBILITY.md](HYDRA_LIVE_COMPATIBILITY.md).
@@ -98,7 +100,7 @@ Garak and PyRIT availability comes from backend package discovery; individual pr
 
 `panel.tsx` configures and observes. `worker.ts` owns the loopback WebSocket and serial delivery. `adapter.ts` operates only explicitly selected DOM controls. No backend token is sent to the content script or webpage. The backend's `Scan.request` reserves before exposing a pending request and persists the reservation before delivery. A request ID is never intentionally clicked twice; a lost response remains consumed.
 
-The `common.py` browser target implements the shared `TargetAdapter`. The engine's policy string identifies the operator-declared existing application policy. It is not inserted as a system prompt. Each control, attack and replay requests a fresh chat. `ResponseEvidence` requires the matching conversation ID and an explicit completion marker before a common-engine finding can be confirmed. A busy-indicator/stable-text heuristic can collect observations, but common verification remains inconclusive.
+The `common.py` browser target implements the shared `TargetAdapter`. The engine's policy string identifies the operator-declared existing application policy. It is not inserted as a system prompt. Each control, attack and replay requests a fresh chat. `ResponseEvidence` requires the matching conversation ID and the selected completion policy before a common-engine finding can be confirmed. The default permits corroborated interface signals with an observed user echo; strict mode requires an explicit site marker. Generation plus text stability alone remains heuristic and inconclusive. The backend checks recorded corroboration inputs, not just a completion label.
 
 `badtoken.evidence/v2` preserves source framework, category, identity, exact marker, request/conversation IDs, verifier reason and original evidence hashes. Stored text is redacted, so a hash can refer to the original in-memory observation; exports are not guaranteed to reproduce redacted text verbatim. A synthetic policy breach receives no inferred production severity or fabricated taxonomy mapping.
 

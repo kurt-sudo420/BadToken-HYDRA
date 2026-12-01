@@ -12,6 +12,7 @@ setlocal
 set "ROOT=%~dp0..\.."
 pushd "%ROOT%" || exit /b 1
 set "PY="
+set "PYARGS="
 if defined HYDRA_PYTHON set "PY=%HYDRA_PYTHON%"
 if not defined PY if exist ".venv-browser\Scripts\python.exe" set "PY=.venv-browser\Scripts\python.exe"
 if not defined PY if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
@@ -19,7 +20,7 @@ if not defined PY (
   where python >nul 2>nul && set "PY=python"
 )
 if not defined PY (
-  where py >nul 2>nul && set "PY=py -3"
+  where py >nul 2>nul && (set "PY=py" & set "PYARGS=-3")
 )
 if not defined PY (
   echo [FAIL] Python not found. Install Python 3.10-3.14 from python.org, then run:
@@ -27,7 +28,7 @@ if not defined PY (
   popd
   exit /b 1
 )
-%PY% -m badtoken.browser.launch %*
+"%PY%" %PYARGS% -m badtoken.browser.launch %*
 set "CODE=%ERRORLEVEL%"
 popd
 exit /b %CODE%

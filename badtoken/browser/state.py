@@ -115,11 +115,13 @@ class Scan:
         temp.write_text(json.dumps(self.snapshot(), indent=2), encoding="utf-8")
         temp.replace(self.directory / "state.json")
 
-    def transition(self, action):
+    def transition(self, action, reason=None):
         allowed = {"pause": {"running"}, "resume": {"paused"}, "stop": {"created", "running", "paused"},
                    "interrupt": {"created", "running", "paused"}}
         if self.status not in allowed.get(action, set()):
             raise ValueError("Invalid state transition")
+        if reason and action in {"stop", "interrupt"}:
+            self.notes.append({"transport_interruption": reason[:1000]})
         self.status = {"pause": "paused", "resume": "running", "stop": "stopped", "interrupt": "interrupted"}[action]
         if action in {"stop", "interrupt"}:
             self.finished_at = time.time()

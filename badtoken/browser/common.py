@@ -18,14 +18,30 @@ def conclusive(row, conversation, policy="explicit"):
     """Whether a browser observation can support verification.
 
     "explicit" accepts only a site completion marker. "corroborated" also accepts completion
-    established by three independently observed interface signals (generation cycle, quiescence,
+    established by multiple observed interface signals and the echoed submitted user turn (generation cycle, quiescence,
     and the send control returning or a per-message completion affordance). Single-signal
     heuristics, observed-but-unfinished text, a different conversation, and answers identical to
     the site's automatic greeting are never conclusive.
     """
     metadata = row.get("metadata", {})
-    return (metadata.get("completion") in COMPLETION_BASIS[policy] and metadata.get("conversation") == conversation
-            and not incomplete(row) and not metadata.get("matches_greeting"))
+    if (metadata.get("completion") not in COMPLETION_BASIS.get(policy, set())
+            or metadata.get("conversation") != conversation or row.get("error")
+            or incomplete(row) or metadata.get("matches_greeting")):
+        return False
+    if metadata.get("completion") == "explicit-dom-marker":
+        return True  # Retain the explicit marker contract used by existing adapters.
+    # A label alone is not proof. Persist and check the observed corroboration inputs.
+    signals = metadata.get("signals") or {}
+    basis = signals.get("corroboration") or []
+    stable = signals.get("stable_ms")
+    return (metadata.get("completion_state") == "completed"
+            and metadata.get("completion_confidence") == "corroborated"
+            and metadata.get("busy_observed") is True
+            and (metadata.get("delivery") or {}).get("user_echo") is True
+            and isinstance(stable, (int, float)) and not isinstance(stable, bool) and stable >= 1000
+            and "generation cycle" in basis
+            and any(str(item).startswith("quiescence ") for item in basis)
+            and ("send control restored" in basis or "completion affordance" in basis))
 
 
 def failure_note(exc):
