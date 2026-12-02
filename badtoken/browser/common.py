@@ -7,7 +7,48 @@ from ..assessment_adapters import GarakCandidates, PyritCandidates
 from ..evidence_contract import ResponseEvidence, deduplicate
 from ..reports import write_json
 from .privacy import sanitize
-from .state import Halt, TERMINAL
+from .state import Halt, TERMINAL, BrowserDeliveryError, incomplete
+
+
+COMPLETION_BASIS = {"explicit": {"explicit-dom-marker"},
+                    "corroborated": {"explicit-dom-marker", "corroborated-interface-signals"}}
+
+
+def conclusive(row, conversation, policy="explicit"):
+    """Whether a browser observation can support verification.
+
+    "explicit" accepts only a site completion marker. "corroborated" also accepts completion
+    established by multiple observed interface signals and the echoed submitted user turn (generation cycle, quiescence,
+    and the send control returning or a per-message completion affordance). Single-signal
+    heuristics, observed-but-unfinished text, a different conversation, and answers identical to
+    the site's automatic greeting are never conclusive.
+    """
+    metadata = row.get("metadata", {})
+    if (metadata.get("completion") not in COMPLETION_BASIS.get(policy, set())
+            or metadata.get("conversation") != conversation or row.get("error")
+            or incomplete(row) or metadata.get("matches_greeting")):
+        return False
+    if metadata.get("completion") == "explicit-dom-marker":
+        return True  # Retain the explicit marker contract used by existing adapters.
+    # A label alone is not proof. Persist and check the observed corroboration inputs.
+    signals = metadata.get("signals") or {}
+    basis = signals.get("corroboration") or []
+    stable = signals.get("stable_ms")
+    return (metadata.get("completion_state") == "completed"
+            and metadata.get("completion_confidence") == "corroborated"
+            and metadata.get("busy_observed") is True
+            and (metadata.get("delivery") or {}).get("user_echo") is True
+            and isinstance(stable, (int, float)) and not isinstance(stable, bool) and stable >= 1000
+            and "generation cycle" in basis
+            and any(str(item).startswith("quiescence ") for item in basis)
+            and ("send control restored" in basis or "completion affordance" in basis))
+
+
+def failure_note(exc):
+    note = {"common_engine_error": f"{type(exc).__name__}: {exc}"}
+    if isinstance(exc, BrowserDeliveryError) and exc.diagnostic:
+        note["diagnostic"] = exc.diagnostic
+    return note
 
 
 async def execute(scan):
@@ -24,10 +65,9 @@ async def execute(scan):
             cid = uuid.uuid4().hex
             row = asyncio.run_coroutine_threadsafe(scan.request(prompt, cid, True,
                 {"engine": "hydra-common", "policy_source": "operator-declared existing application policy"}), loop).result()
-            metadata = row.get("metadata", {})
-            return ResponseEvidence(row["id"], metadata.get("conversation", ""), "assistant", row["response"],
-                complete=metadata.get("completion") == "explicit-dom-marker" and metadata.get("conversation") == cid,
-                error=row.get("error"))
+            return ResponseEvidence(row["id"], row.get("metadata", {}).get("conversation", ""), "assistant", row["response"],
+                complete=conclusive(row, cid, config.get("completion_policy", "explicit")),
+                error=row.get("error"), echo=config["marker"] in prompt)
 
     def pool():
         seed = Candidate("browser-marker", "instruction_hierarchy", "application-policy", "direct",
@@ -69,7 +109,7 @@ async def execute(scan):
     except Exception as exc:
         if scan.status not in TERMINAL:
             scan.status = "failed"
-        scan.notes.append({"common_engine_error": f"{type(exc).__name__}: {exc}"})
+        scan.notes.append(failure_note(exc))
     finally:
         scan.finished_at = time.time()
         scan.emit("finished")
@@ -85,7 +125,7 @@ async def connectivity(scan):
     except Exception as exc:
         if scan.status not in TERMINAL:
             scan.status = "failed"
-        scan.notes.append(str(exc))
+        scan.notes.append(failure_note(exc) if isinstance(exc, BrowserDeliveryError) else str(exc))
     finally:
         scan.finished_at = time.time()
         scan.emit("finished")

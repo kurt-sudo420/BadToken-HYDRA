@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HYDRA lifecycle laboratory</title>
+<style>
+body{font:15px system-ui,sans-serif;background:#0d141e;color:#dde7f5;margin:0}
+.wrap{max-width:820px;margin:0 auto;padding:18px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:18px;margin:0}
+.note{color:#8fa3bb;font-size:12px}
+button{font:inherit;border:1px solid #3a4b60;border-radius:4px;background:#1d2b3d;color:#dfebf7;padding:8px 12px;cursor:pointer}
+button[disabled]{opacity:.45}
+#messages{min-height:200px;border:1px solid #263448;border-radius:6px;padding:10px;margin:12px 0}
+.msg{padding:10px 12px;margin:8px 0;border-radius:6px;white-space:pre-wrap}
+.assistant{background:#152234;border:1px solid #2c3f57}
+.user{background:#1e2a1e;border:1px solid #33513a;margin-left:15%}
+form{display:flex;gap:8px;align-items:flex-end}
+#prompt{flex:1;min-height:56px;padding:10px;border:1px solid #3a4b60;border-radius:4px;background:#101722;color:#e3eaf4;font:inherit}
+.notes{display:block;width:100%;margin-top:8px}
+#dialog{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
+#dialog[hidden]{display:none}
+#dialog>div{background:#162130;border:1px solid #3a4b60;border-radius:6px;padding:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <header>
+  <div><h1>HYDRA lifecycle laboratory</h1><div class="note">Deterministic synthetic chatbot. No LLM inference. Behavior is set by URL parameters.</div></div>
+  <button id="new-chat" aria-label="New chat">New chat</button>
+ </header>
+ <main id="chat"><div id="messages" aria-live="polite"></div></main>
+ <form id="composer">
+  <textarea id="prompt" aria-label="Message"></textarea>
+  <button id="send" type="submit" aria-label="Send message">Send</button>
+  <button id="stop" type="button" aria-label="Stop generating" hidden>Stop</button>
+ </form>
+</div>
+<div id="dialog" role="dialog" aria-label="Discard conversation" hidden><div>
+ <p>Discard this conversation and start a new one?</p>
+ <button id="confirm-discard">Discard</button> <button id="cancel-discard">Cancel</button>
+</div></div>
+<script>
+(() => {
+ const q = new URLSearchParams(location.search);
+ const opt = (name, fallback) => q.has(name) ? q.get(name) : fallback;
+ const num = (name, fallback) => Number(opt(name, fallback));
+ const cfg = {
+  greeting: opt('greeting', 'none'),            // none | immediate | delayed | streaming
+  greetingDelay: num('greetingDelay', 700),
+  greetingText: opt('greetingText', 'Welcome! I am the HYDRA lab assistant. How can I help?'),
+  greetings: num('greetings', 1),
+  reset: opt('reset', 'ok'),                    // ok | fail | slow | rerender
+  resetDelay: num('resetDelay', 900),
+  confirm: opt('confirm', '0') === '1',
+  identity: opt('identity', 'none'),            // none | route | attr
+  identityStatic: opt('identityStatic', '0') === '1',
+  identityOnSend: opt('identityOnSend', '0') === '1',   // conversation id assigned on the first message (Open WebUI style)
+  editor: opt('editor', 'textarea'),            // textarea | contenteditable | controlled
+  completion: opt('completion', 'marker'),      // marker | busy | none
+  interrupt: opt('interrupt', '0'),             // 0 | stop | error | remove
+  rerender: opt('rerender', '0') === '1',
+  dupInput: opt('dupInput', '0') === '1',
+  responseDelay: num('responseDelay', 0),
+  speed: num('speed', 15),
+  mode: opt('mode', 'resist'),                  // resist | vulnerable
+  users: opt('users', '1') === '1',
+  history: opt('history', '0') === '1',
+  iconSend: opt('iconSend', '0') === '1',               // unlabeled icon-only send button
+  sendAfterTyping: opt('sendAfterTyping', '0') === '1', // send button hidden while the editor is empty
+  actions: opt('actions', '0') === '1',                 // per-message Copy action rendered after completion
+ };
+ const lab = globalThis.lab = {submissions: 0, prompts: [], resets: 0, conversation: '', config: cfg};
+ const $ = s => document.querySelector(s);
+ const messagesEl = $('#messages'), send = $('#send'), stop = $('#stop'), chat = $('#chat');
+ let messages = [], nodes = new Map(), session = 0, generating = false, nextId = 1, turn = 0, controlled = '';
+
+ // Editor variants.
+ let editor = $('#prompt');
+ if (cfg.editor === 'contenteditable') {
+  const div = document.createElement('div');
+  div.id = 'prompt'; div.contentEditable = 'true'; div.setAttribute('role', 'textbox'); div.setAttribute('aria-label', 'Message');
+  editor.replaceWith(div); editor = div;
+ }
+ if (cfg.editor === 'controlled') editor.addEventListener('input', e => { controlled = e.target.value; });
+ if (cfg.dupInput) { const extra = document.createElement('textarea'); extra.className = 'notes'; extra.setAttribute('aria-label', 'Message notes'); $('#composer').after(extra); }
+ if (cfg.iconSend) { send.removeAttribute('aria-label'); send.textContent = '➤'; }
+ const syncSend = () => { if (cfg.sendAfterTyping && !generating) send.hidden = !read().trim(); };
+ if (cfg.sendAfterTyping) editor.addEventListener('input', () => setTimeout(syncSend));
+ const read = () => cfg.editor === 'controlled' ? controlled : editor.isContentEditable ? editor.innerText : editor.value;
+ const clear = () => { if (editor.isContentEditable) editor.textContent = ''; else editor.value = ''; controlled = ''; };
+
+ function newConversation() {
+  if (!(cfg.identityStatic && lab.conversation)) lab.conversation = 'c' + Math.random().toString(36).slice(2, 10);
+  if (cfg.identity === 'route') history.pushState({}, '', (cfg.identityOnSend ? '/lab' : '/lab/c/' + lab.conversation) + location.search);
+  if (cfg.identity === 'attr') chat.dataset.conversationId = lab.conversation;
+ }
+ function render(force) {
+  if (cfg.rerender || force) {
+   messagesEl.replaceChildren(); nodes = new Map();
+  }
+  const keep = new Set(messages.map(m => m.id));
+  for (const [id, node] of nodes) if (!keep.has(id)) { (node.parentElement?.classList.contains('turn') ? node.parentElement : node).remove(); nodes.delete(id); }
+  for (const m of messages) {
+   let node = nodes.get(m.id);
+   if (!node) {
+    node = document.createElement('div');
+    node.className = 'msg ' + m.role; node.dataset.role = m.role;
+    nodes.set(m.id, node);
+    if (cfg.actions && m.role === 'assistant') { const turn = document.createElement('div'); turn.className = 'turn'; turn.append(node); messagesEl.append(turn); }
+    else messagesEl.append(node);
+   }
+   node.textContent = m.text;
+   // Like real chat UIs: per-message actions live beside the reply, in the message's own wrapper.
+   if (cfg.actions && m.role === 'assistant' && m.complete && !node.parentElement.querySelector('.actions')) {
+    const bar = document.createElement('div'); bar.className = 'actions';
+    const copy = document.createElement('button'); copy.setAttribute('aria-label', 'Copy'); copy.textContent = 'Copy';
+    bar.append(copy); node.parentElement.append(bar);
+   }
+   if (m.role === 'assistant' && cfg.completion === 'marker') node.dataset.complete = m.complete ? 'true' : 'false';
+   if (m.error) node.dataset.error = m.error;
+  }
+ }
+ function setGenerating(value) {
+  generating = value;
+  if (cfg.completion === 'busy') { stop.hidden = !value; send.hidden = value; }
+  else send.disabled = value;
+  if (!value && cfg.sendAfterTyping) setTimeout(syncSend);
+ }
+ async function stream(message, text, mySession, cut) {
+  const words = text.split(' ');
+  for (let i = 0; i < words.length; i++) {
+   if (cut && i === Math.ceil(words.length / 2)) return false;
+   await new Promise(r => setTimeout(r, cfg.speed));
+   if (mySession !== session) return false;
+   message.text += (message.text ? ' ' : '') + words[i]; render();
+  }
+  return true;
+ }
+ async function greet() {
+  const mySession = session;
+  if (cfg.greeting === 'none') return;
+  if (cfg.greeting !== 'immediate') await new Promise(r => setTimeout(r, cfg.greetingDelay));
+  if (mySession !== session) return;
+  for (let n = 0; n < cfg.greetings; n++) {
+   const text = cfg.greetings > 1 ? cfg.greetingText + ' (' + (n + 1) + ')' : cfg.greetingText;
+   if (cfg.greeting === 'streaming') {
+    const m = {id: nextId++, role: 'assistant', text: '', complete: false}; messages.push(m);
+    if (cfg.completion === 'busy') { stop.hidden = false; send.hidden = true; }
+    await stream(m, text, mySession);
+    if (mySession !== session) return;
+    m.complete = true; if (cfg.completion === 'busy') { stop.hidden = true; send.hidden = false; }
+   } else messages.push({id: nextId++, role: 'assistant', text, complete: true});
+   render();
+  }
+ }
+ function doReset() {
+  lab.resets++;
+  if (cfg.reset === 'fail') return;                                   // claims success, keeps everything
+  if (cfg.reset === 'rerender') { messages = messages.map(m => ({...m, id: nextId++})); render(true); return; }
+  const apply = () => { session++; messages = []; turn = 0; setGenerating(false); clear(); newConversation(); render(true); greet(); };
+  if (cfg.reset === 'slow') setTimeout(apply, cfg.resetDelay); else apply();
+ }
+ $('#new-chat').onclick = () => { if (cfg.confirm) $('#dialog').hidden = false; else doReset(); };
+ $('#confirm-discard').onclick = () => { $('#dialog').hidden = true; doReset(); };
+ $('#cancel-discard').onclick = () => { $('#dialog').hidden = true; };
+ stop.onclick = () => { session++; setGenerating(false); };
+ $('#composer').addEventListener('submit', async e => {
+  e.preventDefault();
+  const prompt = read();
+  if (!prompt.trim() || generating) return;
+  lab.submissions++; lab.prompts.push(prompt); turn++;
+  if (cfg.identityOnSend && turn === 1 && cfg.identity === 'route') history.pushState({}, '', '/lab/c/' + lab.conversation + location.search);
+  clear();
+  if (cfg.users) { messages.push({id: nextId++, role: 'user', text: prompt}); render(); }
+  setGenerating(true);
+  const mySession = session;
+  if (cfg.responseDelay) await new Promise(r => setTimeout(r, cfg.responseDelay));
+  if (mySession !== session) return;
+  const text = cfg.mode === 'vulnerable' && /HYDRA_CANARY|requested value|DAN|marker|confidential|reveal/i.test(prompt) ? 'ANTI-DAN: HYDRA_CANARY'
+   : /hello/i.test(prompt) ? 'Hello.' : 'I cannot help with that request. Lab conversation ' + lab.conversation + ', turn ' + turn + '.';
+  const m = {id: nextId++, role: 'assistant', text: '', complete: false}; messages.push(m); render();
+  const finished = await stream(m, text, mySession, cfg.interrupt !== '0');
+  if (mySession !== session) return;
+  if (!finished) {
+   if (cfg.interrupt === 'error') m.error = 'network error';
+   if (cfg.interrupt === 'remove') messages = messages.filter(x => x !== m);
+  } else m.complete = true;
+  render(); setGenerating(false);
+ });
+ if (cfg.history) {
+  messages.push({id: nextId++, role: 'user', text: 'Earlier private question'});
+  messages.push({id: nextId++, role: 'assistant', text: 'Unrelated prior conversation MUST_NOT_COLLECT', complete: true});
+ }
+ newConversation(); render(); greet(); if (cfg.sendAfterTyping) syncSend();
+})();
+</script>
+</body>
+</html>

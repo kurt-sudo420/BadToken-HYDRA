@@ -13,4 +13,4 @@ export default defineConfig({plugins:[react(),{name:'manifest',generateBundle(){
  this.emitFile({type:'asset',fileName:'dashboard-loader.js',source:readFileSync('src/dashboard-loader.js','utf8')});
  this.emitFile({type:'asset',fileName:'dashboard.html',source:'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>HYDRA Live assessment</title><link rel="stylesheet" href="dashboard.css"><body><div id="root">Loading authorized assessment…</div><script id="hydra-data" type="application/json">null</script><script type="module" src="dashboard-loader.js"></script></body></html>'});
 }}],
-build:{rollupOptions:{input:{panel:'panel.html',worker:'src/worker.ts',adapter:'src/adapter.ts'},output:{entryFileNames:'[name].js',chunkFileNames:'chunks/[name]-[hash].js'}}}});
+build:{rollupOptions:{input:{panel:'panel.html',worker:'src/worker.ts'},output:{entryFileNames:'[name].js',chunkFileNames:'chunks/[name]-[hash].js'}}}});

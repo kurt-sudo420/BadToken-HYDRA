@@ -7,10 +7,42 @@ from pathlib import Path
 from .privacy import sanitize
 
 TERMINAL = {"completed", "stopped", "failed", "interrupted"}
+REVIEW_DECISIONS = {"operator_confirmed", "false_positive", "needs_more_evidence"}
 
 
 class Halt(RuntimeError):
     pass
+
+
+class BrowserDeliveryError(RuntimeError):
+    """A browser request failed; carries the adapter's structured diagnostic when present."""
+
+    def __init__(self, message, diagnostic=None, record=None):
+        super().__init__(message)
+        self.diagnostic = diagnostic or {}
+        self.record = record
+
+
+def incomplete(row):
+    """An observed response whose completion was never established. Never scorable evidence."""
+    return (row.get("metadata") or {}).get("completion_state") == "observed"
+
+
+def apply_review(snapshot, review):
+    """Attach an operator review to a finding group or record in a snapshot dictionary."""
+    ids = {g["id"] for g in snapshot.get("findings") or []} | {r["id"] for r in snapshot.get("records") or []}
+    if review["finding_id"] not in ids:
+        raise ValueError("No finding or record with that ID")
+    if review["decision"] not in REVIEW_DECISIONS:
+        raise ValueError("Unknown review decision")
+    config = dict(snapshot.get("config") or {})
+    # Saved snapshots hold "[configured redactions]" instead of the literals, which live only in memory.
+    if not isinstance(config.get("redact_literals"), list):
+        config["redact_literals"] = []
+    entry = {**sanitize(review, config), "reviewed_at": time.time(),
+             "scope": "operator judgement; the automated verdict is unchanged"}
+    snapshot.setdefault("reviews", {})[review["finding_id"]] = entry
+    return entry
 
 
 class Scan:
@@ -40,6 +72,7 @@ class Scan:
         self.responses = {}
         self.records = []
         self.notes = []
+        self.reviews = {}
         self.events = []
         self.gate = asyncio.Event()
         self.cancelled = asyncio.Event()
@@ -58,7 +91,7 @@ class Scan:
                 "sequence": len(self.events), "created_at": self.created_at, "started_at": self.started_at,
                 "expires_at": self.created_at + self.config.get("retention_days", 7) * 86400,
                 "elapsed_seconds": max(0, (self.finished_at or time.time()) - self.started_at) if self.started_at else 0,
-                "findings": self.common_findings, "assessment": self.common_summary,
+                "findings": self.common_findings, "assessment": self.common_summary, "reviews": self.reviews,
                 "progress": {"completed_observations": len(self.records), "completed_evaluations": len(self.common_findings),
                     "candidate_findings": sum(any((o.get("evidence", {}).get("marker") or "\0") in
                         (o.get("observed_behavior") or "") for o in g["observations"]) for g in self.common_findings)
@@ -82,11 +115,13 @@ class Scan:
         temp.write_text(json.dumps(self.snapshot(), indent=2), encoding="utf-8")
         temp.replace(self.directory / "state.json")
 
-    def transition(self, action):
+    def transition(self, action, reason=None):
         allowed = {"pause": {"running"}, "resume": {"paused"}, "stop": {"created", "running", "paused"},
                    "interrupt": {"created", "running", "paused"}}
         if self.status not in allowed.get(action, set()):
             raise ValueError("Invalid state transition")
+        if reason and action in {"stop", "interrupt"}:
+            self.notes.append({"transport_interruption": reason[:1000]})
         self.status = {"pause": "paused", "resume": "running", "stop": "stopped", "interrupt": "interrupted"}[action]
         if action in {"stop", "interrupt"}:
             self.finished_at = time.time()
@@ -134,10 +169,17 @@ class Scan:
                        "timestamp": time.time(), "provenance": "scanner-generated browser observation",
                        "status": "infrastructure_failure" if response.get("error") else "not_evaluated",
                        "error": response.get("error"), "metadata": {**(metadata or {}), **response.get("metadata", {})}}
+                if not response.get("error") and incomplete(row):
+                    # Text was observed but completion was not established: keep it, never score it.
+                    row["status"] = "inconclusive"
+                    row["evidence_quality"] = "observed response; completion not established"
                 self.records.append(row)
                 self.emit("response", record=row)
                 if response.get("error"):
-                    raise RuntimeError(response["error"])
+                    diagnostic = row["metadata"].get("diagnostic") or {}
+                    self.notes.append({"browser_error": response["error"], "diagnostic": diagnostic,
+                                       "request_id": rid, "submitted": bool(row["metadata"].get("submitted"))})
+                    raise BrowserDeliveryError(response["error"], diagnostic, row)
                 return row
             except asyncio.TimeoutError as exc:
                 self.notes.append("Browser response timed out; delivery is uncertain and is never retried.")
@@ -153,6 +195,12 @@ class Scan:
                 self.pending = None
                 self.waiter = None
                 self.emit("request_closed", request_id=rid)
+
+    def review(self, review):
+        entry = apply_review({"findings": self.common_findings, "records": self.records, "config": self.config,
+                              "reviews": self.reviews}, review)
+        self.emit("review", finding_id=review["finding_id"], decision=review["decision"])
+        return entry
 
     def respond(self, response):
         rid = response["request_id"]

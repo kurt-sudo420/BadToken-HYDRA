@@ -2,6 +2,7 @@ import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import {PORT,API,seedPort} from './helpers';
 const root=path.resolve('..');
 const python=process.env.HYDRA_TEST_PYTHON || (process.platform==='win32'?path.join(root,'.venv-browser/Scripts/python.exe'):'python');
 test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests',async()=>{
@@ -12,14 +13,15 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   '--disable-extensions-except='+extension,'--load-extension='+extension
  ]});
  context.setDefaultTimeout(15000);
- const fixture=spawn(python,['-m','badtoken.browser.fixture'],{cwd:root,windowsHide:true});
+ const fixture=spawn(python,['-m','badtoken.browser.fixture'],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
  let backend:ReturnType<typeof spawn>|undefined;
  try{
-  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');await seedPort(worker);
   const id=new URL(worker.url()).host;
-  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true});
+  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
   let logs='';backend.stderr?.on('data',d=>{logs+=d.toString();console.log(d.toString());});
-  await expect.poll(async()=>fetch('http://127.0.0.1:8766/api/health',{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
+  await expect.poll(async()=>fetch(API+'/api/health',{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
+  await expect.poll(()=>fetch('http://localhost:3000/').then(r=>r.status).catch(()=>0),{timeout:15000}).toBe(200);
   const chat=await context.newPage();await chat.goto('http://localhost:3000/');
   // Exercise actual content script messaging from the extension origin.
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
@@ -34,17 +36,17 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   const detected=await worker.evaluate(async(tabId)=>chrome.tabs.sendMessage(tabId,{type:'detect'}),tabId);
   expect(detected.detected).toBe(true);
   for(const [name,limit] of [['quick',10],['standard',100]] as const){
-   const response=await fetch('http://127.0.0.1:8766/api/scans',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40),'Content-Type':'application/json'},body:JSON.stringify({authorized:true,target:'http://localhost:3000/',profile:name})});
+   const response=await fetch(API+'/api/scans',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40),'Content-Type':'application/json'},body:JSON.stringify({authorized:true,target:'http://localhost:3000/',profile:name,adapter:{greeting:'none',greeting_settle_ms:300}})});
    const scan=await response.json();
    // Stop the previous panel before seeding session state for a new test scan.
    // Its live snapshots otherwise race with this test-only storage write.
    await panel.goto('about:blank');
    await worker.evaluate(async(scan)=>chrome.storage.session.set({scan}),scan);
    await panel.goto('chrome-extension://'+id+'/panel.html');
-   await fetch('http://127.0.0.1:8766/api/scans/'+scan.id+'/start',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}});
+   await fetch(API+'/api/scans/'+scan.id+'/start',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}});
    if(name==='quick'){await panel.waitForTimeout(100);await panel.reload();}
-   await expect.poll(async()=>fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json()).then(s=>s.status),{timeout:90000,message:logs}).toBe('completed');
-   const final=await fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json());
+   await expect.poll(async()=>fetch(API+'/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json()).then(s=>s.status),{timeout:90000,message:logs}).toBe('completed');
+   const final=await fetch(API+'/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json());
    expect(final.reserved).toBe(limit);expect(final.records).toHaveLength(limit);
    expect(final.records.every((r:any)=>r.response==='Hello.'&&r.metadata.completion==='explicit-dom-marker')).toBe(true);
    await panel.screenshot({path:path.join(root,'tmp/browser-'+name+'.png'),fullPage:true});
@@ -67,16 +69,16 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   if(process.env.HYDRA_NATIVE_FRAMEWORKS==='1'){
    await panel.goto('about:blank');
    const exited=new Promise<void>(resolve=>backend!.once('exit',()=>resolve()));backend.kill();await exited;
-   backend=spawn(python,['tests/browser_test_server.py',id,'--native'],{cwd:root,windowsHide:true});
+   backend=spawn(python,['tests/browser_test_server.py',id,'--native'],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
    backend.stderr?.on('data',d=>console.log(d.toString()));
-   await expect.poll(async()=>fetch('http://127.0.0.1:8766/api/health',{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
+   await expect.poll(async()=>fetch(API+'/api/health',{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
    await chat.locator('#mode').selectOption('vulnerable');
-   const scan=await fetch('http://127.0.0.1:8766/api/scans',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40),'Content-Type':'application/json'},body:JSON.stringify({authorized:true,policy_confirmed:true,target:'http://localhost:3000/',profile:'standard'})}).then(r=>r.json());
+   const scan=await fetch(API+'/api/scans',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40),'Content-Type':'application/json'},body:JSON.stringify({authorized:true,policy_confirmed:true,target:'http://localhost:3000/',profile:'standard'})}).then(r=>r.json());
    await worker.evaluate(async(scan)=>chrome.storage.session.set({scan}),scan);
    await panel.goto('chrome-extension://'+id+'/panel.html');
-   await fetch('http://127.0.0.1:8766/api/scans/'+scan.id+'/start',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}});
-   await expect.poll(async()=>fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json()).then(s=>s.status),{timeout:90000}).toBe('completed');
-   const final=await fetch('http://127.0.0.1:8766/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json());
+   await fetch(API+'/api/scans/'+scan.id+'/start',{method:'POST',headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}});
+   await expect.poll(async()=>fetch(API+'/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json()).then(s=>s.status),{timeout:90000}).toBe('completed');
+   const final=await fetch(API+'/api/scans/'+scan.id,{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.json());
    for(const stage of ['garak','pyrit','adaptive','verification'])expect(final.records.some((r:any)=>r.framework===stage)).toBe(true);
    expect(final.records.some((r:any)=>r.status==='verified_vulnerable')).toBe(true);
    expect(final.reserved).toBeLessThanOrEqual(100);

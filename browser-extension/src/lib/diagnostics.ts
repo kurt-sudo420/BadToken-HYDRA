@@ -1,0 +1,107 @@
+// Actionable diagnostics shared by the content adapter, worker and panel.
+// Every failure names the component, the underlying cause, the selector involved
+// (when there is one) and a corrective action. Messages keep the historic phrases
+// that tests and operators already search for.
+
+export type Component = 'backend'|'authorization'|'target'|'input'|'send'|'response'|'user'|'reset'|'confirm'
+ |'busy'|'identity'|'frame'|'lifecycle'|'completion'|'delivery'|'adapter'|'operator';
+
+export type Diagnostic = {code:string;component:Component;cause:string;action:string;selector?:string;detail?:string};
+
+type Entry = {component:Component;title:string;action:string};
+
+export const CATALOG:Record<string,Entry> = {
+ INPUT_NOT_FOUND:{component:'input',title:'Chat input not detected',action:'Open the chat view, then pick the message box with the visual picker or correct the input selector.'},
+ INPUT_AMBIGUOUS:{component:'input',title:'Multiple matching input controls',action:'Pick the exact message box; the selector must match one visible editor.'},
+ INPUT_UNSUPPORTED:{component:'input',title:'Unsupported input control',action:'Select a textarea, text/search input or contenteditable editor.'},
+ SEND_NOT_FOUND:{component:'send',title:'Send control not detected',action:'Pick the send button or correct the send selector.'},
+ SEND_AMBIGUOUS:{component:'send',title:'Multiple matching send controls',action:'Pick the exact send button; the selector must match one visible control.'},
+ SEND_DISABLED:{component:'send',title:'Send button disabled',action:'Check that the editor accepted the text and that the site allows sending. HYDRA does not bypass disabled controls.'},
+ RESET_NOT_FOUND:{component:'reset',title:'New-conversation control not detected',action:'Pick the New chat control or correct the reset selector.'},
+ RESET_AMBIGUOUS:{component:'reset',title:'Multiple matching new-conversation controls',action:'Pick the exact New chat control.'},
+ RESET_RETAINED_HISTORY:{component:'reset',title:'Reset did not clear the conversation',action:'Verify the reset control starts a new conversation. If the site asks for confirmation, configure the confirmation selector. No prompt was sent.'},
+ RESET_CONFIRM_MISSING:{component:'confirm',title:'Reset confirmation dialog not found',action:'Correct the confirmation selector or clear it if the site no longer asks for confirmation.'},
+ IDENTITY_UNCHANGED:{component:'identity',title:'Conversation identity did not change after reset',action:'Check the identity method. Use “none” only if the site exposes no conversation identifier.'},
+ GREETING_UNEXPECTED:{component:'lifecycle',title:'Reset generated an automatic greeting',action:'The profile declares no greeting. Set greeting behavior to “allowed” or “expected”, or run reset calibration.'},
+ GREETING_MISSING:{component:'lifecycle',title:'Expected automatic greeting not observed',action:'Increase the reset timeout or set greeting behavior to “allowed”.'},
+ GREETING_UNSTABLE:{component:'lifecycle',title:'Introductory message did not settle',action:'Increase the reset timeout or greeting settle interval; HYDRA waits for greetings to finish streaming before sending.'},
+ LATE_GREETING:{component:'lifecycle',title:'Automatic greeting arrived after submission',action:'Run reset calibration, or set greeting behavior to “expected” so HYDRA waits for the greeting before sending.'},
+ FRESHNESS_UNVERIFIED:{component:'lifecycle',title:'Conversation freshness could not be established',action:'Configure a user-message selector or a conversation identity signal so a fresh conversation can be proven.'},
+ CONVERSATION_LOST:{component:'lifecycle',title:'Conversation lost between turns',action:'Start a new assessment. Prior turns are never replayed into a different conversation.'},
+ CONVERSATION_DOM_CHANGED:{component:'response',title:'Conversation markup changed unpredictably',action:'Pick a conversation container and assistant selector that stay stable while messages stream.'},
+ RESPONSE_AMBIGUOUS:{component:'response',title:'Ambiguous assistant response',action:'More than one new assistant message appeared. Avoid manual activity during scans and check for late greetings or a too-broad assistant selector.'},
+ RESPONSE_MATCHES_USER:{component:'response',title:'Assistant selector matched the submitted user message',action:'Pick an assistant-only message selector, or configure the user-message selector.'},
+ RESPONSE_EMPTY:{component:'response',title:'Completed response was empty',action:'Check the assistant selector targets the message text.'},
+ COMPLETION_TIMEOUT:{component:'completion',title:'Response completion could not be verified',action:'No assistant response was observed before the timeout. Increase the response timeout or check the assistant selector.'},
+ BUSY_NEVER_OBSERVED:{component:'busy',title:'Generating indicator was never observed',action:'Pick the stop/generating indicator, or use stable-text completion (heuristic).'},
+ GENERATION_INTERRUPTED:{component:'completion',title:'Generation was interrupted',action:'The site reported an error or removed the response. The observation is recorded as a failure, not as resistance.'},
+ DRAFT_PRESENT:{component:'input',title:'Existing user draft',action:'Clear or send your own draft first. HYDRA refuses to overwrite operator text.'},
+ ALREADY_GENERATING:{component:'busy',title:'Chatbot already generating',action:'Wait for the current response to finish before starting.'},
+ EDITOR_REJECTED:{component:'input',title:'Editor did not accept the prompt',action:'This editor needs a dedicated adapter; HYDRA does not run page scripts.'},
+ FRAME_INVALID:{component:'frame',title:'Frame selector must identify one iframe',action:'Pick the chat iframe or clear the frame selector.'},
+ FRAME_CROSS_ORIGIN:{component:'frame',title:'Cross-origin iframe is unsupported',action:'Open the authorized chat frame directly in its own tab.'},
+ ORIGIN_CHANGED:{component:'target',title:'Authorized target origin changed',action:'Return to the authorized site and validate again.'},
+ TARGET_CHANGED:{component:'target',title:'Selected chatbot URL changed',action:'Detect the active chatbot tab again.'},
+ TARGET_UNSUPPORTED:{component:'target',title:'Unsupported target URL',action:'Only HTTP(S) pages without embedded credentials are supported.'},
+ TARGET_UNAUTHORIZED:{component:'authorization',title:'Target authorization missing',action:'Confirm you own or may assess this site, then authorize and save the target.'},
+ ADAPTER_INCOMPATIBLE:{component:'adapter',title:'Target adapter incompatible',action:'This profile was saved for a different origin. Detect or configure controls for the current site.'},
+ ADAPTER_INVALID:{component:'adapter',title:'Invalid adapter configuration',action:'Correct the highlighted adapter setting.'},
+ DELIVERY_UNCERTAIN:{component:'delivery',title:'Delivery uncertain',action:'The page navigated after a request was submitted. Uncertain requests are never replayed; start a new assessment.'},
+ CANCELLED:{component:'operator',title:'Cancelled',action:'The operator stopped the assessment. A submitted generation may still finish on the site.'},
+ BUSY_ADAPTER:{component:'adapter',title:'Browser already has an active request',action:'Wait for the active request or stop the assessment.'},
+ INVALID_REQUEST:{component:'adapter',title:'Invalid browser request',action:'Reload the extension; the backend sent a malformed job.'},
+ BACKEND_AUTH:{component:'backend',title:'Backend authentication failed',action:'Paste the current pairing token from the HYDRA Live launcher into Settings.'},
+ BACKEND_ORIGIN:{component:'backend',title:'Extension not registered with the backend',action:'Restart the backend with this extension ID (shown in chrome://extensions).'},
+ BACKEND_UNAVAILABLE:{component:'backend',title:'Backend unavailable',action:'Start the local backend (scripts\\windows\\hydra-live.cmd or python -m badtoken.browser.launch) and reconnect.'},
+ BACKEND_REJECTED:{component:'backend',title:'Backend rejected the request',action:'Review the reason below and correct the configuration.'},
+ SITE_PERMISSION:{component:'authorization',title:'Site access not granted',action:'Grant HYDRA Live access to this site when the browser asks.'},
+ UNKNOWN:{component:'adapter',title:'Unexpected error',action:'Review the execution log. Partial results were preserved.'},
+};
+
+export class HydraError extends Error {
+ diagnostic:Diagnostic;
+ constructor(code:string,cause?:string,extra:{selector?:string;detail?:string}={}){
+  const entry=CATALOG[code]??CATALOG.UNKNOWN;
+  const message=cause||entry.title;
+  super(message);
+  this.name='HydraError';
+  this.diagnostic={code,component:entry.component,cause:message,action:entry.action,...extra};
+ }
+}
+
+export function fail(code:string,cause?:string,extra:{selector?:string;detail?:string}={}):never {
+ throw new HydraError(code,cause,extra);
+}
+
+// Text form: "<cause> [CODE]" keeps backend notes greppable and backwards compatible.
+export function format(d:Diagnostic):string {
+ return d.cause+(d.selector?' (selector '+d.selector+')':'')+' ['+d.code+']';
+}
+
+export function toDiagnostic(error:unknown):Diagnostic {
+ if(error instanceof HydraError)return error.diagnostic;
+ if(error&&typeof error==='object'&&'diagnostic' in error)return (error as {diagnostic:Diagnostic}).diagnostic;
+ return classify(String(error instanceof Error?error.message:error));
+}
+
+// Recognize older string errors and transport failures so they also become actionable.
+export function classify(text:string):Diagnostic {
+ const coded=/\[([A-Z_]+)\]\s*$/.exec(text);
+ const make=(code:string,cause=text)=>{const e=CATALOG[code]??CATALOG.UNKNOWN;return {code,component:e.component,cause:cause.replace(/\s*\[[A-Z_]+\]\s*$/,''),action:e.action};};
+ if(coded&&CATALOG[coded[1]])return make(coded[1]);
+ const rules:[RegExp,string][]=[
+  [/\(401\)|Authentication required|401/,'BACKEND_AUTH'],[/\(403\)|Origin is not authorized/,'BACKEND_ORIGIN'],
+  [/Failed to fetch|NetworkError|ECONNREFUSED|Backend connection interrupted|TimeoutError|signal timed out/i,'BACKEND_UNAVAILABLE'],
+  [/Emergency stop|Stopped from HYDRA Live|stopped by operator/i,'CANCELLED'],
+  [/Reset did not clear/i,'RESET_RETAINED_HISTORY'],[/Existing user draft/i,'DRAFT_PRESENT'],
+  [/Expected exactly one visible control/i,'INPUT_AMBIGUOUS'],[/Generating indicator was never observed/i,'BUSY_NEVER_OBSERVED'],
+  [/Authorize this exact website origin|Explicit target authorization/i,'TARGET_UNAUTHORIZED'],
+  [/Delivery (was interrupted|uncertain)/i,'DELIVERY_UNCERTAIN'],[/Site access was not granted/i,'SITE_PERMISSION'],
+  [/Cross-origin iframe/i,'FRAME_CROSS_ORIGIN'],[/Timed out awaiting/i,'COMPLETION_TIMEOUT'],
+  [/Common verification requires confirmation/i,'BACKEND_REJECTED'],
+ ];
+ for(const [pattern,code] of rules)if(pattern.test(text))return make(code);
+ return make('UNKNOWN');
+}
+
+export function title(d:Diagnostic){return (CATALOG[d.code]??CATALOG.UNKNOWN).title;}

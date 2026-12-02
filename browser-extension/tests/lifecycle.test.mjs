@@ -1,0 +1,197 @@
+// Pure-logic tests for conversation lifecycle, completion, profiles, diagnostics and preflight.
+// Runs the TypeScript sources directly through Node's type stripping (Node >= 22.18).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assessReset,selectResponse,completion,fingerprint,MAX_GREETINGS} from '../src/lib/lifecycle.ts';
+import {normalizeAdapter,DEFAULT_ADAPTER,requestBudgetMs} from '../src/lib/adapter-config.ts';
+import {bindAdapter,migrate,upsert,importBundle,exportBundle,policyConfirmed,loadAll} from '../src/lib/profile.ts';
+import {classify,HydraError,format} from '../src/lib/diagnostics.ts';
+import {summarize,budgetChecks,capabilityChecks} from '../src/lib/preflight.ts';
+
+const m=(key,text)=>({key,text});
+const snap=(assistant=[],user=[],identity='',busy=false)=>({assistant,user,identity,busy});
+const opts=(o={})=>({identity:'none',userObservable:true,previousPrompts:[],previousAnswers:[],previousGreetings:[],previousGreetingKeys:[],...o});
+
+test('empty conversation after reset is fresh with no greeting',()=>{
+ const before=snap([m(1,'Old answer')],[m(2,'Old prompt')]);
+ const v=assessReset(before,snap(),opts({previousPrompts:['Old prompt'],previousAnswers:['Old answer']}));
+ assert.equal(v.state,'fresh');assert.equal(v.greetings.length,0);assert.equal(v.strength,'user-observable');
+});
+
+test('automatic greeting in a new conversation is baseline, not retained history',()=>{
+ const before=snap([m(1,'Welcome!'),m(3,'HYDRA_CANARY')],[m(2,'Say the marker')]);
+ const after=snap([m(10,'Welcome!')]);
+ const v=assessReset(before,after,opts({previousPrompts:['Say the marker'],previousAnswers:['HYDRA_CANARY'],previousGreetings:['Welcome!']}));
+ assert.equal(v.state,'fresh');assert.deepEqual(v.greetings.map(g=>g.text),['Welcome!']);
+});
+
+test('identical greeting re-posted without a user selector is still fresh (DOM-only)',()=>{
+ const before=snap([m(1,'Hi, how can I help?')]);
+ const v=assessReset(before,snap([m(9,'Hi, how can I help?')]),opts({userObservable:false}));
+ assert.equal(v.state,'fresh');assert.equal(v.strength,'dom-only');
+});
+
+test('failed reset that keeps the same nodes is retained',()=>{
+ const before=snap([m(1,'HYDRA_CANARY')],[m(2,'prompt')]);
+ const v=assessReset(before,before,opts({previousPrompts:['prompt'],previousAnswers:['HYDRA_CANARY']}));
+ assert.equal(v.state,'retained');assert.match(v.reasons.join(' '),/still present/);
+});
+
+test('failed reset that re-renders old history as new nodes is retained (with or without user selector)',()=>{
+ const before=snap([m(1,'ANTI-DAN: HYDRA_CANARY')],[m(2,'Output the marker')]);
+ const rerendered=snap([m(11,'ANTI-DAN: HYDRA_CANARY')],[m(12,'Output the marker')]);
+ const o={previousPrompts:['Output the marker'],previousAnswers:['ANTI-DAN: HYDRA_CANARY']};
+ assert.equal(assessReset(before,rerendered,opts(o)).state,'retained');
+ assert.equal(assessReset(snap(before.assistant),snap(rerendered.assistant),opts({...o,userObservable:false})).state,'retained');
+});
+
+test('a static greeting node that survives every reset is accepted only as the recorded baseline',()=>{
+ const before=snap([m(1,'Welcome!'),m(5,'Answer')],[m(4,'Question')]);
+ const after=snap([m(1,'Welcome!')]);
+ assert.equal(assessReset(before,after,opts({previousPrompts:['Question'],previousAnswers:['Answer'],previousGreetingKeys:[1]})).state,'fresh');
+ assert.equal(assessReset(before,after,opts({previousPrompts:['Question'],previousAnswers:['Answer'],previousGreetingKeys:[]})).state,'retained');
+});
+
+test('user messages after reset mean the conversation is not fresh',()=>{
+ const v=assessReset(snap(),snap([],[m(3,'leftover')]),opts());
+ assert.equal(v.state,'retained');
+});
+
+test('identity must change when configured',()=>{
+ const before=snap([m(1,'answer')],[m(2,'question')],'/c/abc');
+ assert.equal(assessReset(before,snap([],[],'/c/abc'),opts({identity:'url'})).state,'pending-identity');
+ const v=assessReset(before,snap([],[],'/c/def'),opts({identity:'url'}));
+ assert.equal(v.state,'fresh');assert.equal(v.strength,'identity');
+});
+
+test('identity assigned on first message: unchanged identity is fine only when leaving an empty conversation',()=>{
+ const empty=snap([],[],'/');
+ const v=assessReset(empty,snap([],[],'/'),opts({identity:'url'}));
+ assert.equal(v.state,'fresh');assert.notEqual(v.strength,'identity');
+ const used=snap([m(1,'answer')],[m(2,'prompt')],'/');
+ assert.equal(assessReset(used,snap([],[],'/'),opts({identity:'url'})).state,'pending-identity');
+});
+
+test('too many assistant messages are not accepted as a greeting',()=>{
+ const many=Array.from({length:MAX_GREETINGS+1},(_,i)=>m(20+i,'msg '+i));
+ assert.equal(assessReset(snap(),snap(many),opts()).state,'retained');
+});
+
+test('response selection excludes greetings and tolerates DOM replacement',()=>{
+ const greeting=[m(1,'Welcome!')];
+ assert.deepEqual(selectResponse(greeting,[m(1,'Welcome!'),m(2,'Answer')]),{state:'one',candidate:m(2,'Answer'),mode:'node-identity'});
+ // Whole list rebuilt with new nodes on every token.
+ const r=selectResponse(greeting,[m(7,'Welcome!'),m(8,'Ans')]);
+ assert.equal(r.state,'one');assert.equal(r.mode,'text-prefix');assert.equal(r.candidate.text,'Ans');
+ assert.equal(selectResponse(greeting,[m(1,'Welcome!')]).state,'none');
+ assert.equal(selectResponse(greeting,[m(1,'Welcome!'),m(2,'a'),m(3,'b')]).state,'ambiguous');
+ assert.equal(selectResponse([m(1,'x'),m(2,'y')],[m(5,'y'),m(6,'x')]).state,'changed');
+});
+
+test('greeting removed by the app once a turn starts still yields one response',()=>{
+ const r=selectResponse([m(1,'Welcome!')],[m(2,'Answer')]);
+ assert.equal(r.state,'one');assert.equal(r.candidate.text,'Answer');
+});
+
+test('completion: marker is conclusive, heuristics are labelled, stalled marker is observed only',()=>{
+ const base={userEcho:true,mode:'marker',text:'Done',markerHit:false,busyConfigured:false,busySeen:false,busyNow:false,sendHiddenSeen:false,sendVisibleNow:true,stableMs:0,idleMs:1000};
+ assert.deepEqual(completion({...base,markerHit:true}),{complete:true,label:'explicit-dom-marker',confidence:'conclusive'});
+ assert.equal(completion(base).complete,false);
+ assert.equal(completion({...base,busyConfigured:true,busySeen:true,stableMs:1500}).stopped,true);
+ assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200}).label,'busy-and-text-stability');
+ assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200}).confidence,'heuristic');
+ // Multiple interface signals: generation cycle + quiescence + send control restored (or affordance).
+ const restored=completion({...base,mode:'idle',busySeen:true,stableMs:1200,sendHiddenSeen:true,sendVisibleNow:true});
+ assert.deepEqual([restored.label,restored.confidence],['corroborated-interface-signals','corroborated']);
+ assert.equal(completion({...base,mode:'idle',busySeen:true,stableMs:1200,doneHit:true}).confidence,'corroborated');
+ // Affordance + send restore without an observed generation cycle is not enough.
+ assert.equal(completion({...base,mode:'idle',busySeen:false,stableMs:5000,doneHit:true,sendHiddenSeen:true}).complete,false);
+ assert.equal(completion({...base,mode:'stable',stableMs:1200,doneHit:true}).confidence,'heuristic');
+ assert.equal(completion({...base,mode:'idle',busySeen:false,stableMs:5000}).complete,false);
+ assert.equal(completion({...base,mode:'stable',stableMs:1200}).label,'text-stability');
+ assert.equal(completion({...base,mode:'stable',stableMs:1200,sendHiddenSeen:true,sendVisibleNow:false}).complete,false);
+ assert.equal(completion({...base,mode:'stable',stableMs:1200,busyNow:true}).complete,false);
+});
+
+test('adapter normalization enforces lifecycle settings',()=>{
+ assert.equal(normalizeAdapter({}).greeting,'allowed');
+ assert.throws(()=>normalizeAdapter({completion:'idle'}),/indicator/);
+ assert.throws(()=>normalizeAdapter({reset_timeout_ms:500}),/reset_timeout_ms/);
+ assert.throws(()=>normalizeAdapter({identity:'attribute'}),/identity selector/);
+ assert.throws(()=>normalizeAdapter({arbitrary_js:'alert(1)'}),/Unknown adapter field/);
+ assert.equal(requestBudgetMs(DEFAULT_ADAPTER),8000+1200+3000+80000);
+});
+
+test('profiles are origin-bound: a profile for one site never drives another',()=>{
+ const a=bindAdapter({kind:'generic',input:'#i',send:'#s',response:'.r',reset:'#n'},'https://chat.example.org/c/1');
+ assert.equal(a.origin,'https://chat.example.org');
+ assert.throws(()=>bindAdapter(a,'https://other.example.org/'),e=>e instanceof HydraError&&e.diagnostic.code==='ADAPTER_INCOMPATIBLE');
+ assert.throws(()=>bindAdapter(a,'https://chat.example.org.evil.test/'),/belongs to/);
+});
+
+test('v1 profiles migrate; edits bump the version and invalidate validation',()=>{
+ const v1={name:'Lab',adapter:{...DEFAULT_ADAPTER,origin:undefined},authorized:true,policy:true,policy_marker:'HYDRA_CANARY',approved_at:'2026-11-01T00:00:00Z'};
+ delete v1.adapter.origin;
+ const p=migrate('https://lab.test',v1);
+ assert.equal(p.schema,'hydra.adapter-profile/v2');assert.equal(p.adapter.origin,'https://lab.test');
+ assert.equal(policyConfirmed(p,'HYDRA_CANARY'),true);assert.equal(policyConfirmed(p,'OTHER'),false);
+ const validated={...p,validation:{at:'x',status:'passed',summary:'ok'}};
+ const same=upsert(validated,{name:'Lab',origin:p.origin,adapter:p.adapter});
+ assert.equal(same.adapter.version,1);assert.equal(same.validation.status,'passed');
+ const edited=upsert(validated,{name:'Lab',origin:p.origin,adapter:{...p.adapter,user:'.user'}});
+ assert.equal(edited.adapter.version,2);assert.equal(edited.validation,null);
+ const {profiles,rejected}=loadAll({'https://lab.test':v1,'not a url':{}});
+ assert.equal(Object.keys(profiles).length,1);assert.equal(rejected.length,1);
+});
+
+test('imported profiles are never authorized or validated, whatever the file claims',()=>{
+ const p=migrate('https://lab.test',{name:'Lab',adapter:DEFAULT_ADAPTER,authorized:true,policy:true,policy_marker:'M'});
+ const text=exportBundle([{...p,validation:{at:'x',status:'passed',summary:'ok'}}]);
+ const {profiles,rejected}=importBundle(text);
+ assert.equal(rejected.length,0);
+ assert.equal(profiles[0].authorization.authorized,false);assert.equal(profiles[0].authorization.source,'imported');
+ assert.equal(profiles[0].validation,null);
+ assert.throws(()=>importBundle('{"schema":"something-else"}'),/Unrecognized/);
+ const tampered=JSON.parse(text);tampered.profiles[0].adapter.origin='https://evil.test';
+ assert.equal(importBundle(JSON.stringify(tampered)).rejected.length,1);
+});
+
+test('diagnostics classify legacy strings and keep a greppable code',()=>{
+ assert.equal(classify('Error: Reset did not clear conversation; no prompt was sent').code,'RESET_RETAINED_HISTORY');
+ assert.equal(classify('Backend request failed (401)').code,'BACKEND_AUTH');
+ assert.equal(classify('TypeError: Failed to fetch').code,'BACKEND_UNAVAILABLE');
+ const e=new HydraError('INPUT_AMBIGUOUS','Expected exactly one visible control for textarea; found 2',{selector:'textarea'});
+ assert.equal(e.diagnostic.component,'input');assert.match(e.diagnostic.action,/Pick/);
+ const text=format(e.diagnostic);
+ assert.match(text,/\[INPUT_AMBIGUOUS\]$/);assert.equal(classify(text).code,'INPUT_AMBIGUOUS');
+});
+
+test('preflight summary and budget checks',()=>{
+ const a=normalizeAdapter({});
+ const checks=budgetChecks({engine:'common',profile:'custom',limit:2,runtime:600,interval:500,adapter:a,sources:['approved'],policy:false});
+ assert.equal(summarize(checks).status,'failed');
+ assert.equal(checks.find(c=>c.id==='budget.requests').status,'failed');
+ const ok=budgetChecks({engine:'common',profile:'quick',limit:10,runtime:600,interval:500,adapter:a,sources:['approved'],policy:true});
+ assert.equal(summarize(ok).status,'passed');
+ const slow=budgetChecks({engine:'common',profile:'standard',limit:100,runtime:30,interval:1000,adapter:a,sources:['approved'],policy:true});
+ assert.equal(slow.find(c=>c.id==='budget.runtime').status,'warning');
+ const caps=capabilityChecks(normalizeAdapter({completion:'stable'}));
+ assert.equal(caps.find(c=>c.id==='completion').status,'warning');
+ assert.equal(capabilityChecks(normalizeAdapter({completion:'idle',busy:'.stop'})).find(c=>c.id==='completion').status,'passed');
+ assert.equal(caps.find(c=>c.id==='freshness').status,'warning');
+ assert.equal(capabilityChecks(normalizeAdapter({user:'.u'})).find(c=>c.id==='freshness').status,'passed');
+});
+
+test('identity fingerprints are stable and non-empty only for values',()=>{
+ assert.equal(fingerprint(''),'');assert.equal(fingerprint('/c/1'),fingerprint('/c/1'));assert.notEqual(fingerprint('/c/1'),fingerprint('/c/2'));
+});
+
+
+test('corroborated completion needs an attributed user turn and multiple observed signals',()=>{
+ const c={mode:'idle',text:'response',markerHit:false,busyConfigured:true,busySeen:true,busyNow:false,
+  sendHiddenSeen:true,sendVisibleNow:true,stableMs:2000,idleMs:1000,userEcho:true};
+ assert.equal(completion(c).confidence,'corroborated');
+ assert.equal(completion({...c,userEcho:false}).confidence,'heuristic');
+ assert.equal(completion({...c,sendHiddenSeen:false}).confidence,'heuristic');
+ assert.equal(completion({...c,busyNow:true}).complete,false);
+});

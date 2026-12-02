@@ -29,6 +29,7 @@ all = ["badtoken[scan,redteam,models,images]"]
 
 [project.scripts]
 badtoken = "badtoken.cli:main"
+hydra-live = "badtoken.browser.launch:main"
 
 [tool.setuptools.packages.find]
 include = ["badtoken*"]
@@ -36,6 +37,7 @@ include = ["badtoken*"]
 [tool.setuptools.package-data]
 badtoken = ["assets/*.html", "assets/*.css", "assets/*.js", "assets/hydra/*.html"]
 "badtoken.schemas" = ["*.json"]
+"badtoken.browser" = ["lab/*.html"]
 
 # Lint and type-check settings live here so results do not depend on a developer's user-level config.
 # The rule set is deliberately narrow: real defects (pyflakes, bugbear) and syntax errors, not style churn.
