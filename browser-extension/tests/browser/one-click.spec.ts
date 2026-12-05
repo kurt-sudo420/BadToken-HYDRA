@@ -104,3 +104,30 @@ test('imported and different-origin setups never enable one-click scanning',asyn
   expect(await api('/scans')).toHaveLength(0);
  }finally{await stopBackend(backend);await context.close();}
 });
+
+
+test('finishing setup checks the combined preset without requiring shared-engine policy confirmation',async()=>{
+ const {context,worker,id}=await launch('one-click-setup');
+ let backend:Awaited<ReturnType<typeof startBackend>>|undefined;
+ try{
+  await routeLab(context);backend=await startBackend(id);await savedSetup(worker);
+  await worker.evaluate(async origin=>{
+   const {siteProfiles}=await chrome.storage.local.get('siteProfiles');
+   siteProfiles[origin].authorization.policy_confirmed=false;siteProfiles[origin].validation=null;
+   await chrome.storage.local.set({siteProfiles});
+  },origin);
+  const chat=await context.newPage();await chat.goto(labUrl({history:1}));
+  const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
+  await expect(panel.getByText('● Backend connected')).toBeVisible();
+  await panel.getByRole('tab',{name:'Target',exact:true}).click();
+  await panel.getByRole('button',{name:'Auto-detect controls',exact:true}).click();
+  await expect(panel.getByText('Detected · validate to confirm')).toBeVisible();
+  await panel.getByRole('tab',{name:'Setup',exact:true}).click();
+  await panel.getByRole('button',{name:'Check and save setup',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toBeVisible();
+  await expect(panel.locator('.warnings')).not.toContainText('Shared verification requires');
+  const saved=(await worker.evaluate(()=>chrome.storage.local.get('siteProfiles'))).siteProfiles[origin];
+  expect(saved.authorization.policy_confirmed).toBe(false);
+  expect(await api('/scans')).toHaveLength(0);expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
+ }finally{await stopBackend(backend);await context.close();}
+});
