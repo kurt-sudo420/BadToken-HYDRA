@@ -54,7 +54,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   // Exercise actual lifecycle buttons, not only direct API calls.
   await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();await expect(panel.getByText('http://localhost:3000/',{exact:true})).toBeVisible();
   await panel.getByLabel('I own this website or have permission to assess it.').check();await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
-  await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('3000');await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
+  await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('3000');await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
   await panel.getByRole('button',{name:'Pause',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();

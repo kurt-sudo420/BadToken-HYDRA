@@ -39,7 +39,7 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
   await panel.getByLabel('I own this website or have permission to assess it.').check();await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
   await panel.getByRole('button',{name:'Authorize and save target'}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
   await panel.screenshot({path:path.join(root,'tmp/browser-live-target.png'),fullPage:true});
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('1500');
+  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('1500');
   // Changing the marker cannot reuse an approval for a different policy.
   await panel.getByText('Approved evaluation configuration',{exact:true}).click();
   await panel.getByLabel('Synthetic marker',{exact:true}).fill('DIFFERENT_CANARY');
@@ -51,7 +51,7 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
   await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
   await panel.getByRole('button',{name:'Authorize and save target'}).click();
   await expect(panel.getByRole('alert')).toHaveCount(0);
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();
+  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByText('Advanced scan settings',{exact:true}).click();
   await panel.screenshot({path:path.join(root,'tmp/browser-live-scanner.png'),fullPage:true});
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();await expect(panel.getByText('running',{exact:true})).toBeVisible();
   await panel.screenshot({path:path.join(root,'tmp/browser-live-monitor.png'),fullPage:true});

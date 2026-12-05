@@ -43,3 +43,5 @@ dl.compact{grid-template-columns:80px 1fr;gap:4px 8px;margin:0}
 .setup-roles .chip{justify-self:start;align-self:start}
 .callout{margin-top:12px;padding:10px 12px;border:1px dashed #35506e;border-radius:5px;background:#111a25}.callout p{margin:6px 0}
 .step-summary{margin:6px 0 0 29px;font-size:11px;color:#8fa3bb;overflow-wrap:anywhere}
+
+.quick-scan{border-color:#2c98c1;background:linear-gradient(145deg,#122436,#101923)}.quick-scan h2{font-size:25px;margin:4px 0 12px}.quick-scan .eyebrow{color:#57c6f3;font-size:10px;letter-spacing:2px;font-weight:700}.scan-target{display:grid;gap:5px;padding:14px 0;overflow-wrap:anywhere}.scan-target small,.scan-target span{color:#a5b5c9;font-size:12px}.scan-button{width:100%;min-height:48px;font-size:15px;margin:8px 0}.advanced-scan>summary{padding:14px;color:#a5b5c9;cursor:pointer}.quick-scan code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}

@@ -11,7 +11,7 @@ HYDRA Live connects an explicitly authorized chatbot webpage to the existing HYD
 Requirements: Python 3.10–3.14, Node.js 20+ (only to build the extension), Chrome or Edge 116+.
 
 ```bash
-python -m pip install -e ".[browser]"           # browser-only install; add ,scan / ,redteam for Garak / PyRIT
+python -m pip install -e ".[browser,scan,redteam]"  # backend plus both Garak and PyRIT
 python -m badtoken.browser.launch --check --build-extension
 ```
 
@@ -31,7 +31,21 @@ scripts\windows\hydra-live.cmd --extension-id YOUR_EXTENSION_ID          # add -
 
 The launcher validates the environment, binds **127.0.0.1 only**, chooses port 8766 (or the next free one of 8766–8769, and tells you which), generates a pairing token, copies it to the clipboard without printing it (`--token-file` writes it to a user-only file instead) and health-checks the token and your extension ID. In the side panel, open Settings, pick the port, paste the token, then Connect backend. Optional framework dependencies: `--install scan`, `--install redteam` or `--install all`. `--check-frameworks` imports them and reports Windows Application Control blocks; it never bypasses them.
 
-Recommended first run against a site you are authorized to assess: **Target** → Detect active chatbot tab → Auto-detect controls (or Pick each control) → declare greeting behavior or run Calibrate reset → confirm authorization → Authorize and save target → **Preflight** → Run passive preflight → **Scanner**.
+## One-click Garak + PyRIT
+
+The extension opens on **Scanner** with one main action: **Scan with Garak + PyRIT**. After first-time setup, open your chatbot, open HYDRA, and click that button. No engine, probe or source selection is needed.
+
+First use:
+1. Install both frameworks using the command above and start the backend with your extension ID.
+2. Click **Connect backend** in the extension. In Setup, find the backend, paste its pairing token and connect.
+3. Confirm permission for this website, detect its chat controls, and complete any requested learning or New chat checks. Confirm the protected-marker policy only if the application actually has that policy.
+4. Click **Check and save setup**, then **Scan with Garak + PyRIT**.
+
+Repeat use: keep the backend running, open the same website and click **Scan with Garak + PyRIT**. The extension restores the saved site profile and reconnects with the session token when reopened. Browser restarts or a new backend token require pairing again. Imported profiles and different origins require their own setup. Opening the extension never starts a scan by itself.
+
+The combined button runs native Garak probes, native PyRIT attacks, adaptive follow-ups and control/replay verification, with **up to 10 messages**, a **10-minute runtime cap**, and at least **500 ms between messages**. It starts fresh conversations and may discard the current visible chat. Missing dependencies stop the combined action and show the install command; there is no silent fallback. Some findings may remain unverified when the small budget runs out. This preset evaluates the configured synthetic marker policy; it is not a comprehensive security certification.
+
+The combined preset reuses the saved policy marker and uses its own bounded settings even if you previously changed advanced controls. **Advanced scan settings** retains the shared engine, individual frameworks, larger budgets and custom objectives; **Scan current chatbot** runs those custom settings. Use **Live Activity** to stop or inspect progress, then **Open full dashboard** to review results.
 
 ## Current implementation and audit
 

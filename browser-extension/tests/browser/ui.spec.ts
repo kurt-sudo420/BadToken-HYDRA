@@ -51,7 +51,7 @@ test('greeting chatbot: detect, preflight, scan and verify through the panel (re
   await expect(checks.locator('li').filter({hasText:'Automatic greeting'})).toContainText('Greeting expected');
   expect(await lab(chat)).toMatchObject({submissions:0});
   await shot(panel,'preflight');
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('0');
+  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('0');
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   await expect(panel.getByText('running',{exact:true})).toBeVisible();
   const sid=(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id;
@@ -111,7 +111,7 @@ test('failures are explained: reset failure, bad token, backend unavailable, eme
   await panel.getByLabel('Reset timeout (ms)').fill('1500');
   await panel.getByLabel('I own this website or have permission to assess it.').check();await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
   await panel.getByRole('button',{name:'Authorize and save target'}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
+  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   await expect(panel.getByRole('heading',{name:'Live assessment failed'})).toBeVisible({timeout:30000});
   const failure=panel.locator('section').filter({has:panel.getByRole('heading',{name:'Failures'})});
   await expect(failure).toContainText('Reset did not clear the conversation');await expect(failure).toContainText('#new-chat');
@@ -122,7 +122,7 @@ test('failures are explained: reset failure, bad token, backend unavailable, eme
   await chat.goto(labUrl({}));await chat.bringToFront();
   await panel.getByRole('tab',{name:'Target',exact:true}).click();await expect(panel.locator('.url')).toContainText('/lab');
   await panel.getByRole('button',{name:'Validate compatibility'}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('8000');
+  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('8000');
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   const sid=await expect.poll(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.status,{timeout:10000}).toBe('running').then(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id);
   await expect.poll(()=>lab(chat).then(l=>l.submissions),{timeout:20000}).toBe(1);

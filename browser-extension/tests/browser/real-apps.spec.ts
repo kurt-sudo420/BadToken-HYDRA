@@ -68,6 +68,7 @@ for(const key of selected){
    const act=async(what:string,fn:()=>Promise<unknown>)=>{actions++;log.push(what);console.log('[setup] '+what);await fn();};
    const started=Date.now();
    await panel.goto('chrome-extension://'+id+'/panel.html');
+   await act('Open first-time setup',()=>panel.getByRole('tab',{name:'Setup',exact:true}).click());
    await act('Find backend',()=>panel.getByRole('button',{name:'Find backend'}).click());
    await expect(panel.getByText(/Backend found on port|Backends found/)).toBeVisible();
    await act('Paste token',()=>panel.getByLabel('Pairing token').fill(token));
@@ -114,7 +115,9 @@ for(const key of selected){
    results.adapter=profile.adapter;
    // ---- D. Quick shared-engine assessment from the wizard. ------------------------------------------
    const scanStarted=Date.now();
-   await act('Start a quick assessment',()=>panel.getByRole('button',{name:/Start a quick assessment/}).click());
+   await panel.getByRole('tab',{name:'Scanner',exact:true}).click();
+   await panel.getByText('Advanced scan settings',{exact:true}).click();
+   await act('Start a quick shared assessment',()=>panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click());
    const sid=await expect.poll(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.id,{timeout:30000}).not.toBeUndefined()
     .then(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id);
    await expect.poll(()=>api('/scans/'+sid).then(s=>s.status),{timeout:20*60000,intervals:[3000]}).toMatch(/completed|failed|interrupted/);

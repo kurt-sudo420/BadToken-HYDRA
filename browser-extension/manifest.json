@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HYDRA Live",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "minimum_chrome_version": "116",
   "description": "Browser-native assessments of explicitly authorized chatbot applications with shared HYDRA verification.",
   "permissions": [
