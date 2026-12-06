@@ -69,7 +69,7 @@ for(const key of selected){
    const act=async(what:string,fn:()=>Promise<unknown>)=>{actions++;log.push(what);console.log('[setup] '+what);await fn();};
    const started=Date.now();
    await panel.goto('chrome-extension://'+id+'/panel.html');
-   await act('Open first-time setup',()=>openPanelTab(panel,'Setup'));
+   await act('Open first-time setup',()=>panel.getByRole('button',{name:'Connect backend',exact:true}).click());
    await act('Find backend',()=>panel.getByRole('button',{name:'Find backend'}).click());
    await expect(panel.getByText(/Backend found on port|Backends found/)).toBeVisible();
    await act('Paste token',()=>panel.getByLabel('Pairing token').fill(token));
