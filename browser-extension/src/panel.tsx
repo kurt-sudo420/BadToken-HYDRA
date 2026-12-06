@@ -374,7 +374,8 @@ function App(){
   const resolved=(k:RoleKey)=>roleState(k)==='passed'||(k==='send'&&roleState(k)==='unverified');
   const detected=adapter.origin===candidateOrigin&&!!candidateOrigin;
   const controlsOk=detected&&required.every(([k])=>resolved(k));
-  const steps=[connected,!!candidate,detected&&(authorized||!!saved?.authorization.authorized&&saved.authorization.source==='local'),controlsOk,!!calibration||adapter.greeting!=='allowed',setupReady];
+  const accessChecked=detected&&(!!discovery||!!saved?.validation&&saved.authorization.authorized&&saved.authorization.source==='local');
+  const steps=[connected,!!candidate,accessChecked&&(authorized||!!saved?.authorization.authorized&&saved.authorization.source==='local'),controlsOk,!!calibration||adapter.greeting!=='allowed',setupReady];
   const current=steps.findIndex(x=>!x);
   // A render helper, not a component: a component defined here would remount (and drop input focus) on every render.
   const summaries=['Connected on port '+port,(candidate?.url??'')+(saved&&adapter.origin===saved.origin&&adapter.version===saved.adapter.version?' · using saved setup “'+saved.name+'” v'+saved.adapter.version:''),adapter.origin===candidateOrigin?'Controls detected on '+candidateOrigin:'',

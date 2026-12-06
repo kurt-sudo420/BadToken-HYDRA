@@ -109,6 +109,11 @@ test('imported and different-origin setups never enable one-click scanning',asyn
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
   await expect(panel.getByRole('button',{name:'Set up this website',exact:true})).toBeVisible();
   await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Set up this website',exact:true}).click();
+  await panel.getByLabel('I own this website or have permission to assess it.').check();
+  // Checking permission alone must not skip the actual access/detection action for imported selectors.
+  await expect(panel.getByRole('button',{name:'Allow access and detect controls',exact:true})).toBeEnabled();
+  await expect(panel.getByRole('button',{name:'Check and save setup',exact:true})).toBeHidden();
   await savedSetup(worker);await panel.reload();await chat.bringToFront();
   await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toBeVisible();
   await chat.goto(labUrl({},'https://other.hydra.test'));await chat.bringToFront();
@@ -132,7 +137,8 @@ test('finishing setup checks the combined preset without requiring shared-engine
   const chat=await context.newPage();await chat.goto(labUrl({history:1}));
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
-  await openPanelTab(panel,'Target');
+  await openPanelTab(panel,'Target');await chat.bringToFront();
+  await expect(panel.locator('.url')).toContainText(origin);
   await panel.getByRole('button',{name:'Auto-detect controls',exact:true}).click();
   await expect(panel.getByText('Detected · validate to confirm')).toBeVisible();
   await openPanelTab(panel,'Setup');
