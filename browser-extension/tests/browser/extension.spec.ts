@@ -1,3 +1,4 @@
+import {openPanelTab} from './helpers';
 import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
@@ -31,7 +32,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
    await chrome.scripting.executeScript({target:{tabId},files:['adapter.js']});
    await chrome.storage.session.set({token:'test-token-'+'x'.repeat(40),tab:tabId,target:'http://localhost:3000/'});
   },{tabId});
-  await panel.reload();await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();
+  await panel.reload();await openPanelTab(panel,'Settings');await panel.getByRole('button',{name:'Connect backend'}).click();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
   const detected=await worker.evaluate(async(tabId)=>chrome.tabs.sendMessage(tabId,{type:'detect'}),tabId);
   expect(detected.detected).toBe(true);
@@ -52,9 +53,9 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
    await panel.screenshot({path:path.join(root,'tmp/browser-'+name+'.png'),fullPage:true});
   }
   // Exercise actual lifecycle buttons, not only direct API calls.
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();await expect(panel.getByText('http://localhost:3000/',{exact:true})).toBeVisible();
+  await openPanelTab(panel,'Target');await chat.bringToFront();await expect(panel.getByText('http://localhost:3000/',{exact:true})).toBeVisible();
   await panel.getByLabel('I own this website or have permission to assess it.').check();await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
-  await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('3000');await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
+  await openPanelTab(panel,'Settings');await panel.getByRole('button',{name:'Connect backend'}).click();await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('3000');await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
   await panel.getByRole('button',{name:'Pause',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
@@ -62,7 +63,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
   await panel.getByRole('button',{name:'Stop',exact:true}).click();
   await expect(panel.getByText('stopped',{exact:true})).toBeVisible();
-  await panel.getByRole('tab',{name:'Evidence',exact:true}).click();
+  await openPanelTab(panel,'Evidence');
   const download=panel.waitForEvent('download');
   await panel.getByRole('button',{name:'Export JSON',exact:true}).click();
   expect((await download).suggestedFilename()).toMatch(/hydra-.*\.json/);

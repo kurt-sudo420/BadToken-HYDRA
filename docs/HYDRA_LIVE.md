@@ -29,11 +29,11 @@ Load `browser-extension/dist` as an unpacked extension (Developer mode in `chrom
 scripts\windows\hydra-live.cmd --extension-id YOUR_EXTENSION_ID          # add --fixture for the local synthetic chatbot and lab
 ```
 
-The launcher validates the environment, binds **127.0.0.1 only**, chooses port 8766 (or the next free one of 8766–8769, and tells you which), generates a pairing token, copies it to the clipboard without printing it (`--token-file` writes it to a user-only file instead) and health-checks the token and your extension ID. In the side panel, open Settings, pick the port, paste the token, then Connect backend. Optional framework dependencies: `--install scan`, `--install redteam` or `--install all`. `--check-frameworks` imports them and reports Windows Application Control blocks; it never bypasses them.
+The launcher validates the environment, binds **127.0.0.1 only**, chooses port 8766 (or the next free one of 8766–8769, and tells you which), generates a pairing token, copies it to the clipboard without printing it (`--token-file` writes it to a user-only file instead) and health-checks the token and your extension ID. In the side panel, click Connect backend for guided pairing, or open More → Settings to set the port and token manually. Optional framework dependencies: `--install scan`, `--install redteam` or `--install all`. `--check-frameworks` imports them and reports Windows Application Control blocks; it never bypasses them.
 
-## One-click Garak + PyRIT
+## Everyday use: Scan, Activity, Results
 
-The extension opens on **Scanner** with one main action: **Scan with Garak + PyRIT**. After first-time setup, open your chatbot, open HYDRA, and click that button. No engine, probe or source selection is needed.
+The extension opens on **Scan** with one main action: **Scan with Garak + PyRIT**. After first-time setup, open your chatbot, open HYDRA, and click that button. No engine, probe or source selection is needed.
 
 First use:
 1. Install both frameworks using the command above and start the backend with your extension ID.
@@ -45,7 +45,9 @@ Repeat use: keep the backend running, open the same website and click **Scan wit
 
 The combined button runs native Garak probes, native PyRIT attacks, adaptive follow-ups and control/replay verification, with **up to 10 messages**, a **10-minute runtime cap**, and at least **500 ms between messages**. It starts fresh conversations and may discard the current visible chat. Missing dependencies stop the combined action and show the install command; there is no silent fallback. Some findings may remain unverified when the small budget runs out. This preset evaluates the configured synthetic marker policy; it is not a comprehensive security certification.
 
-The combined preset reuses the saved policy marker and uses its own bounded settings even if you previously changed advanced controls. **Advanced scan settings** retains the shared engine, individual frameworks, larger budgets and custom objectives; **Scan current chatbot** runs those custom settings. Use **Live Activity** to stop or inspect progress, then **Open full dashboard** to review results.
+The combined preset reuses the saved policy marker and uses its own bounded settings even if you previously changed advanced controls. **More** contains setup, website controls, connection checks, evidence, past scans and settings. First-time setup reveals the next required action and lets you edit completed steps. **Activity** keeps technical logs collapsed. **Results** summarizes verified findings and tests needing review, with a direct HTML download and evidence access. A scan with no verified findings is never presented as a security certification.
+
+**Advanced scan settings** retains the shared engine, individual frameworks, larger budgets and custom objectives; **Scan current chatbot** runs those custom settings. Use **Activity** to stop or inspect progress, then **Open full dashboard** to review results.
 
 ## Current implementation and audit
 
@@ -53,7 +55,7 @@ Work started from main `10396f9`, after PRs #36, #37 and #38. PR #36 supplied th
 
 | Component | Before | Current change |
 |---|---|---|
-| MV3 side panel | Working, one long form | Seven tabs: Scanner, Target, Live Activity, Findings, Evidence, History, Settings |
+| MV3 side panel | Working, one long form | Three main views: Scan, Activity, Results; setup and technical tools in More |
 | Transport owner | React panel WebSocket; closing panel stopped delivery | Service worker owns authenticated events and delivery; panel can close |
 | Native frameworks | Existing Garak static probes/detectors and PyRIT browser attacks | Preserved as selectable legacy engines |
 | Common engine | CLI/API model transport only | Actual `Assessment` uses a browser target adapter, common verifier and duplicate suppression |

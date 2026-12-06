@@ -1,3 +1,4 @@
+import {openPanelTab} from './helpers';
 import {test,expect,type Worker} from '@playwright/test';
 import path from 'node:path';
 import {launch,routeLab,labUrl,labAdapter,startBackend,stopBackend,api,token,root,API} from './helpers';
@@ -29,12 +30,15 @@ test('one click starts the combined pipeline with saved setup and session reconn
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:980});
   await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
-  await expect(panel.getByRole('tab',{name:'Scanner',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(panel.getByRole('tab',{name:'Scan',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(panel.getByRole('tab')).toHaveCount(3);
+  await openPanelTab(panel,'Findings');await expect(panel.getByRole('heading',{name:'No scan yet'})).toBeVisible();
+  await openPanelTab(panel,'Scanner');
   const scan=panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true});
   await expect(scan).toBeEnabled();await expect(panel.getByRole('combobox',{name:/^Engine/})).toBeHidden();
   expect(await api('/scans')).toHaveLength(0);
   expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
-  await panel.screenshot({path:path.join(root,'tmp/one-click-ready.png'),fullPage:true});
+  await panel.screenshot({path:path.join(root,'tmp/browser-simple-scan.png'),fullPage:true});
   // Custom advanced settings must not silently change the clearly labelled combined preset.
   await panel.getByText('Advanced scan settings',{exact:true}).click();
   await panel.getByRole('combobox',{name:/^Profile/}).selectOption('custom');
@@ -42,6 +46,7 @@ test('one click starts the combined pipeline with saved setup and session reconn
   await panel.getByText('Advanced scan settings',{exact:true}).click();
   await scan.click();
   await expect(panel.getByRole('heading',{name:/Live assessment/})).toBeVisible();
+  await expect(panel.getByRole('heading',{name:'Execution log',exact:true})).toBeHidden();
   const sid=(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id;
   await expect.poll(()=>api('/scans/'+sid).then(s=>s.status),{timeout:150000}).toMatch(/completed|failed|interrupted/);
   const result=await api('/scans/'+sid);
@@ -53,6 +58,14 @@ test('one click starts the combined pipeline with saved setup and session reconn
   expect(result.records.every((r:any)=>!r.error)).toBe(true);
   expect(result.records.every((r:any)=>native?!r.metadata?.not_framework_execution:r.metadata?.not_framework_execution===true)).toBe(true);
   expect(Object.keys(result.used)).toEqual(['garak','pyrit','adaptive','verification']);
+  await panel.getByRole('button',{name:'Review results',exact:true}).click();
+  await expect(panel.locator('.result-summary')).toContainText('completed');
+  if(!native)await expect(panel.locator('.result-summary')).toContainText('does not certify');
+  const download=panel.waitForEvent('download');await panel.getByRole('button',{name:'Download HTML report',exact:true}).click();
+  expect((await download).suggestedFilename()).toMatch(/\.html$/);
+  await panel.setViewportSize({width:360,height:900});
+  expect(await panel.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await panel.screenshot({path:path.join(root,'tmp/browser-simple-results.png'),fullPage:true});
   const count=await chat.evaluate(()=>(globalThis as any).lab.submissions);
   await panel.reload();await chat.bringToFront();
   await expect(panel.getByText('● Backend connected')).toBeVisible();await expect(scan).toBeEnabled();
@@ -119,15 +132,42 @@ test('finishing setup checks the combined preset without requiring shared-engine
   const chat=await context.newPage();await chat.goto(labUrl({history:1}));
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();
+  await openPanelTab(panel,'Target');
   await panel.getByRole('button',{name:'Auto-detect controls',exact:true}).click();
   await expect(panel.getByText('Detected · validate to confirm')).toBeVisible();
-  await panel.getByRole('tab',{name:'Setup',exact:true}).click();
+  await openPanelTab(panel,'Setup');
   await panel.getByRole('button',{name:'Check and save setup',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toBeVisible();
   await expect(panel.locator('.warnings')).not.toContainText('Shared verification requires');
   const saved=(await worker.evaluate(()=>chrome.storage.local.get('siteProfiles'))).siteProfiles[origin];
   expect(saved.authorization.policy_confirmed).toBe(false);
   expect(await api('/scans')).toHaveLength(0);expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
+ }finally{await stopBackend(backend);await context.close();}
+});
+
+
+test('simple navigation and setup expose only the next required action',async()=>{
+ const {context,worker,id}=await launch('simple-setup');
+ let backend:Awaited<ReturnType<typeof startBackend>>|undefined;
+ try{
+  await routeLab(context);backend=await startBackend(id);
+  const chat=await context.newPage();await chat.goto(labUrl({history:1}));
+  const panel=await context.newPage();await panel.setViewportSize({width:360,height:900});
+  await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
+  await expect(panel.getByRole('tab')).toHaveCount(3);
+  await panel.getByRole('button',{name:'Connect backend',exact:true}).click();
+  await expect(panel.getByLabel('Pairing token')).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Check and save setup',exact:true})).toBeHidden();
+  await expect(panel.getByLabel('I own this website or have permission to assess it.')).toBeHidden();
+  await panel.getByLabel('Pairing token').fill(token);await panel.getByRole('button',{name:'Connect',exact:true}).click();
+  await expect(panel.getByLabel('I own this website or have permission to assess it.')).toBeVisible();
+  await expect(panel.getByLabel('Pairing token')).toBeHidden();
+  expect(await panel.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await panel.screenshot({path:path.join(root,'tmp/browser-simple-setup.png'),fullPage:true});
+  await openPanelTab(panel,'Settings');await expect(panel.getByRole('heading',{name:'Local backend connection'})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'More',exact:true})).toHaveAttribute('aria-expanded','false');
+  await panel.getByRole('button',{name:'← Back to scan',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Set up this website',exact:true})).toBeVisible();
+  expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
  }finally{await stopBackend(backend);await context.close();}
 });
