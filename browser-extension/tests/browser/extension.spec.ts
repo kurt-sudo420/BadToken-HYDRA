@@ -61,7 +61,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   await expect(panel.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
   await panel.getByRole('button',{name:'Resume',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
-  await panel.getByRole('button',{name:'Stop',exact:true}).click();
+  await panel.getByRole('button',{name:'Stop scan',exact:true}).click();
   await expect(panel.getByText('stopped',{exact:true})).toBeVisible();
   await openPanelTab(panel,'Evidence');
   const download=panel.waitForEvent('download');

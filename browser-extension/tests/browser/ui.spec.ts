@@ -132,7 +132,7 @@ test('failures are explained: reset failure, bad token, backend unavailable, eme
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   const sid=await expect.poll(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.status,{timeout:10000}).toBe('running').then(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id);
   await expect.poll(()=>lab(chat).then(l=>l.submissions),{timeout:20000}).toBe(1);
-  await panel.getByRole('button',{name:'Emergency stop',exact:true}).click();
+  await panel.getByRole('button',{name:'Stop scan',exact:true}).click();
   await expect.poll(()=>api('/scans/'+sid).then(s=>s.status)).toBe('stopped');
   await chat.waitForTimeout(9000);expect((await lab(chat)).submissions).toBe(1);
   await expect(panel.locator('.notice').filter({hasText:'Emergency stop requested'}).first()).toBeVisible();
