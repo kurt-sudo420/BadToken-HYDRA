@@ -55,6 +55,12 @@ export const CATALOG:Record<string,Entry> = {
  BACKEND_UNAVAILABLE:{component:'backend',title:'Backend unavailable',action:'Start the local backend (scripts\\windows\\hydra-live.cmd or python -m badtoken.browser.launch) and reconnect.'},
  BACKEND_REJECTED:{component:'backend',title:'Backend rejected the request',action:'Review the reason below and correct the configuration.'},
  SITE_PERMISSION:{component:'authorization',title:'Site access not granted',action:'Grant HYDRA Live access to this site when the browser asks.'},
+ EMERGENCY_STOP:{component:'operator',title:'Emergency stop is active',action:'An operator stopped every assessment on this backend. Clear the emergency stop in the HYDRA dashboard (or POST /api/emergency-stop/clear) before starting again.'},
+ CONTRACT_MISMATCH:{component:'backend',title:'Extension and backend versions are incompatible',action:'Update the extension and the backend from the same HYDRA checkout, then reconnect.'},
+ TRANSPORT_BUSY:{component:'backend',title:'Another assessment owns the browser transport',action:'Stop or wait for the active assessment.'},
+ HANDOFF_EXPIRED:{component:'backend',title:'Dashboard scan expired',action:'Configure the scan again in the HYDRA dashboard.'},
+ HANDOFF_CANCELLED:{component:'backend',title:'Dashboard scan was cancelled',action:'Configure the scan again in the HYDRA dashboard if it is still wanted.'},
+ HANDOFF_ACCEPTED:{component:'backend',title:'Dashboard scan already started',action:'Open Live Activity or History to follow it.'},
  UNKNOWN:{component:'adapter',title:'Unexpected error',action:'Review the execution log. Partial results were preserved.'},
 };
 

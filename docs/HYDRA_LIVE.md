@@ -2,6 +2,8 @@
 
 Current audit and measured readiness: [production engineering review](HYDRA_LIVE_READINESS.md).
 
+Dashboard control of browser assessments (configure, hand off, monitor, stop, findings, exports, audit): [HYDRA_BROWSER_SCANNER.md](HYDRA_BROWSER_SCANNER.md).
+
 HYDRA Live connects an explicitly authorized chatbot webpage to the existing HYDRA backend. It submits user messages through validated DOM controls, captures only the corresponding assistant response, and presents real backend state in a persistent MV3 side panel. It does not require the underlying model API.
 
 > **0.5:** conversation lifecycle management (automatic greetings, confirmation dialogs, identity-based freshness, reset calibration), confidence-scored discovery, a visual element picker, origin-bound adapter profiles, observed-versus-completed evidence, passive preflight, actionable diagnostics, operator reviews, an emergency stop and a one-command launcher. Design, test matrix and limitations: [HYDRA_LIVE_COMPATIBILITY.md](HYDRA_LIVE_COMPATIBILITY.md).

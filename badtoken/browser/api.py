@@ -10,15 +10,36 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
+import secrets
 from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field, ConfigDict, ValidationError, field_validator, model_validator
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .state import Scan, TERMINAL
 from . import frameworks
+from .audit import AuditLog, actor_of
 from .privacy import expire_archives
 
 TARGETS = {"http://localhost:3000", "http://127.0.0.1:3000"}
+# Versioned extension/backend contract. Clients may send X-Hydra-Contract; an incompatible value is
+# refused with a structured CONTRACT_MISMATCH error instead of failing in some later, less clear way.
+CONTRACT = "hydra.browser/v3"
+COMPATIBLE_CONTRACTS = {CONTRACT}
+STATUS_CODES = {400: "BAD_REQUEST", 401: "BACKEND_AUTH", 403: "BACKEND_ORIGIN", 404: "NOT_FOUND", 409: "CONFLICT",
+                413: "REQUEST_TOO_LARGE", 422: "VALIDATION", 423: "EMERGENCY_STOP", 503: "UNAVAILABLE"}
+CODE_PATTERN = re.compile(r"\[([A-Z][A-Z_]{2,40})\]")
+PRESENCE_TTL = 45  # seconds; the panel reports every 15 s while open, the worker on every delivery
+HANDOFF_STATES = {"pending", "accepted", "cancelled", "expired"}
+
+
+def error_code(detail, status):
+    """Machine-readable code for an error: an explicit [CODE] in the message wins, else the HTTP status class."""
+    text = detail if isinstance(detail, str) else json.dumps(jsonable_encoder(detail))
+    match = CODE_PATTERN.search(text or "")
+    return match.group(1) if match else STATUS_CODES.get(status, "ERROR")
 
 
 def target_origin(value, *, origin_only=False):
@@ -184,6 +205,54 @@ class FindingReview(BaseModel):
     note: str = Field("", max_length=1000)
 
 
+class ProfileSummary(BaseModel):
+    """What the extension tells the backend about a saved site profile. Selectors are not included."""
+    model_config = ConfigDict(extra="forbid")
+    origin: str = Field(max_length=2048)
+    saved_at: float | None = None
+    completion: str = Field("", max_length=20)
+    greeting: str = Field("", max_length=20)
+    identity: str = Field("", max_length=20)
+    validated: bool | None = None
+
+
+class Presence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    surface: Literal["panel", "worker"]
+    extension_version: str = Field("", max_length=20)
+    contract: str = Field("", max_length=40)
+    bound_scan: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    tab_origin: str | None = Field(None, max_length=2048)
+    profiles: list[ProfileSummary] = Field(default_factory=list, max_length=200)
+
+
+class EmergencyStop(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field("Emergency stop", min_length=1, max_length=500)
+
+
+class EmergencyClear(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: Literal[True]
+
+
+class HandoffRequest(BaseModel):
+    """A scan configured elsewhere (e.g. the HYDRA dashboard) that the operator starts from the extension.
+
+    The adapter is deliberately absent: it comes from the extension's validated profile for the live tab
+    when the operator accepts, so the dashboard never needs selectors and never drives a page itself."""
+    model_config = ConfigDict(extra="forbid")
+    config: dict
+    note: str = Field("", max_length=500)
+    expires_in_minutes: int = Field(30, ge=1, le=120)
+
+
+class HandoffAccept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target: str = Field(min_length=1, max_length=2048)
+    adapter: BrowserAdapter
+
+
 from .ports import PORTS  # noqa: E402  (dependency-free; shared with the launcher)
 
 ENGINES = {
@@ -213,15 +282,32 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     app.state.targets = targets
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    audit = AuditLog(directory)
+    app.state.audit = audit
+    emergency = {"active": False, "at": None, "reason": None, "actor": None, "stopped": []}
+    app.state.emergency = emergency
+    idempotent = {}  # Idempotency-Key -> (request digest, scan id); bounded, process lifetime
+    presence = {}
+    handoffs = {}
+    app.state.handoffs = handoffs
     expire_archives(directory)
     # A process restart never silently replays a browser request.
     for file in directory.glob("*/state.json"):
-        saved = json.loads(file.read_text(encoding="utf-8"))
-        if saved["status"] not in TERMINAL:
+        try:
+            saved = json.loads(file.read_text(encoding="utf-8"))
+            status = saved.get("status")
+        except (OSError, ValueError, AttributeError):
+            # A torn or foreign file must not keep the backend from starting; it is reported, not repaired.
+            audit.record("startup_unreadable_state", "backend", "skipped", path=str(file.parent.name))
+            continue
+        if status not in TERMINAL:
             saved["status"] = "interrupted"
             saved["pending"] = None
             saved.setdefault("notes", []).append("Backend restarted; create a new scan. Uncertain requests are not replayed.")
-            file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+            temp = file.with_suffix(".tmp")
+            temp.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+            temp.replace(file)
+            audit.record("startup_interrupted", "backend", "interrupted", scan_id=saved.get("id"))
 
     def cleanup():
         active = [sid for sid, s in scans.items() if s.status not in TERMINAL]
@@ -248,10 +334,35 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     async def auth(request: Request):
         origin = request.headers.get("origin")
         if origin and origin not in origins:
+            audit.record("refused", "unknown", "forbidden", code="BACKEND_ORIGIN", path=request.url.path)
             raise HTTPException(403, "Origin is not authorized")
         expected = "Bearer " + token
         if not hmac.compare_digest(request.headers.get("authorization", ""), expected):
+            audit.record("refused", actor_of(request), "unauthenticated", code="BACKEND_AUTH", path=request.url.path)
             raise HTTPException(401, "Authentication required")
+        contract = request.headers.get("x-hydra-contract")
+        if contract and contract not in COMPATIBLE_CONTRACTS:
+            raise HTTPException(409, f"Client contract {contract[:40]} is incompatible with backend {CONTRACT}; "
+                                     "update the extension or backend [CONTRACT_MISMATCH]")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def structured_http_error(request, exc):
+        return JSONResponse({"detail": exc.detail, "code": error_code(exc.detail, exc.status_code),
+                             "status": exc.status_code, "contract": CONTRACT},
+                            status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
+    @app.exception_handler(RequestValidationError)
+    async def structured_validation_error(request, exc):
+        detail = jsonable_encoder(exc.errors(), custom_encoder={ValueError: str})
+        for item in detail:
+            item.pop("input", None)  # Never echo request bodies (prompts, objectives) back into logs.
+        return JSONResponse({"detail": detail, "code": error_code(detail, 422), "status": 422, "contract": CONTRACT},
+                            status_code=422)
+
+    def halted():
+        if emergency["active"]:
+            raise HTTPException(423, "Emergency stop is active (" + str(emergency["reason"]) + "). Clear it before "
+                                     "starting new assessments [EMERGENCY_STOP]")
 
     @app.middleware("http")
     async def bounded(request, call_next):
@@ -260,11 +371,12 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             if int(request.headers.get("content-length", "0")) > 300000:
                 raise ValueError()
         except ValueError:
-            from fastapi.responses import JSONResponse
-            return JSONResponse({"detail": "Request too large"}, status_code=413)
+            return JSONResponse({"detail": "Request too large", "code": "REQUEST_TOO_LARGE", "status": 413,
+                                 "contract": CONTRACT}, status_code=413)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Hydra-Contract"] = CONTRACT
         return response
 
     def scan(sid):
@@ -274,7 +386,9 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
 
     @app.get("/api/health", dependencies=[Depends(auth)])
     async def health():
-        return {"status": "ok", "versions": frameworks.versions(), "targets": sorted(targets)}
+        return {"status": "ok", "contract": CONTRACT, "versions": frameworks.versions(), "targets": sorted(targets),
+                "emergency_stop": {k: emergency[k] for k in ("active", "at", "reason")},
+                "active_scan": next((s.id for s in scans.values() if s.status not in TERMINAL), None)}
 
     @app.get("/api/capabilities", dependencies=[Depends(auth)])
     async def capabilities():
@@ -283,7 +397,9 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                      "combined": all(versions.values())}
         missing = {"garak": "pip install -e \".[browser,scan]\"", "pyrit": "pip install -e \".[browser,redteam]\"",
                    "combined": "pip install -e \".[browser,scan,redteam]\""}
-        return {"contract": "hydra.browser/v3", "engines": [
+        return {"contract": CONTRACT, "features": ["structured-errors", "idempotent-create", "emergency-stop", "audit-log",
+                                                     "presence", "handoffs", "scan-validation", "normalized-findings"],
+            "engines": [
             {"id": "common", "name": "HYDRA shared engine · experimental", "available": True},
             {"id": "garak", "name": "Garak static probes", "available": available["garak"]},
             {"id": "pyrit", "name": "PyRIT browser attacks", "available": available["pyrit"]},
@@ -363,13 +479,20 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                 continue
         return sorted(result, key=lambda r: r.get("created_at") or 0, reverse=True)[:200]
 
+    @app.get("/api/targets", dependencies=[Depends(auth)])
+    async def list_targets():
+        return {"targets": sorted(targets), "scope": "current backend process",
+                "note": "Origins authorized with --allow-origin or by an explicit operator confirmation since this backend started"}
+
     @app.post("/api/targets", dependencies=[Depends(auth)])
-    async def authorize_target(value: TargetAuthorization):
+    async def authorize_target(value: TargetAuthorization, request: Request):
         try:
             origin = target_origin(value.origin, origin_only=True)
         except ValueError as exc:
+            audit.record("authorize_target", actor_of(request), "rejected", reason=str(exc))
             raise HTTPException(422, str(exc)) from exc
         targets.add(origin)
+        audit.record("authorize_target", actor_of(request), "authorized", origin=origin)
         return {"origin": origin, "targets": sorted(targets), "scope": "current backend process"}
 
     @app.get("/api/probes", dependencies=[Depends(auth)])
@@ -379,23 +502,101 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         except ImportError:
             raise HTTPException(503, "Install badtoken[scan] to discover Garak probes") from None
 
-    @app.post("/api/scans", dependencies=[Depends(auth)])
-    async def create(config: ScanConfig):
+    def scope_problems(config):
+        """Authorization and scope checks shared by validation, creation and handoffs."""
+        problems = []
         try:
             origin = target_origin(config.target)
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            return [str(exc)]
         if origin not in targets:
-            raise HTTPException(422, "Authorize this exact website origin through the extension or --allow-origin")
+            problems.append("Authorize this exact website origin through the extension or --allow-origin [TARGET_UNAUTHORIZED]")
         if any(not re.fullmatch(r"probes\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+", name) for name in config.probes):
-            raise HTTPException(422, "Select exact probe names from the installed catalog")
-        if any(s.status not in TERMINAL or (s.task and not s.task.done()) for s in scans.values()):
-            raise HTTPException(409, "Only one scan may own the browser transport")
+            problems.append("Select exact probe names from the installed catalog")
+        return problems
+
+    def transport_busy():
+        return any(s.status not in TERMINAL or (s.task and not s.task.done()) for s in scans.values())
+
+    def admit(config, actor):
+        halted()
+        problems = scope_problems(config)
+        if problems:
+            audit.record("create_scan", actor, "refused", origin=config.target, reason=problems[0])
+            raise HTTPException(422, problems[0])
+        if transport_busy():
+            raise HTTPException(409, "Only one scan may own the browser transport [TRANSPORT_BUSY]")
         # Wait long enough for the adapter's own reset, greeting and response timeouts.
         s = Scan(config.model_dump(), directory, timeout=config.adapter.request_budget_seconds() + 10)
         s.config["versions"] = frameworks.versions()
         scans[s.id] = s
+        audit.record("create_scan", actor, "created", scan_id=s.id, origin=target_origin(config.target),
+                     framework=config.framework, profile=config.profile, limit=s.limit,
+                     max_runtime_seconds=config.max_runtime_seconds)
+        return s
+
+    @app.post("/api/scans", dependencies=[Depends(auth)])
+    async def create(config: ScanConfig, request: Request):
+        # A retried create (lost response, reconnect) must not reserve a second scan.
+        key = request.headers.get("idempotency-key", "")
+        if key and not re.fullmatch(r"[A-Za-z0-9_.:-]{8,128}", key):
+            raise HTTPException(400, "Idempotency-Key must be 8-128 URL-safe characters [INVALID_IDEMPOTENCY_KEY]")
+        fingerprint = json.dumps(config.model_dump(), sort_keys=True)
+        if key in idempotent:
+            seen, sid = idempotent[key]
+            if seen != fingerprint:
+                raise HTTPException(409, "Idempotency-Key was already used for a different scan [IDEMPOTENCY_CONFLICT]")
+            audit.record("create_scan", actor_of(request), "replayed", scan_id=sid, idempotent_replay=True)
+            return {**(await get(sid)), "idempotent_replay": True}
+        s = admit(config, actor_of(request))
+        if key:
+            if len(idempotent) >= 500:
+                idempotent.pop(next(iter(idempotent)))
+            idempotent[key] = (fingerprint, s.id)
         return s.snapshot()
+
+    @app.post("/api/scans/validate", dependencies=[Depends(auth)])
+    async def validate(request: Request):
+        """Dry run: the checks a scan would face, without creating anything or touching a page."""
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Request body must be JSON") from None
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "Request body must be a JSON object")
+        warnings, problems = [], []
+        adapter_supplied = "adapter" in payload
+        if not adapter_supplied:
+            warnings.append("No adapter supplied: the extension's validated profile for the live tab is used when the "
+                            "operator starts the scan.")
+        try:
+            config = ScanConfig(**payload)
+        except ValidationError as exc:
+            problems = [str(e.get("msg", "")).removeprefix("Value error, ") + (" (" + ".".join(map(str, e.get("loc", ())))
+                        + ")" if e.get("loc") else "") for e in exc.errors()]
+            return {"valid": False, "problems": problems, "warnings": warnings, "normalized": None, "estimate": None}
+        problems += scope_problems(config)
+        if emergency["active"]:
+            problems.append("Emergency stop is active [EMERGENCY_STOP]")
+        if transport_busy():
+            warnings.append("Another scan currently owns the browser transport; this one cannot start until it ends.")
+        limit = {"connectivity": 1, "quick": 10, "standard": 100}.get(config.profile, config.limit)
+        worst = limit * (config.adapter.request_budget_seconds() + config.min_interval_ms / 1000)
+        if worst > config.max_runtime_seconds:
+            warnings.append(f"Worst-case browser time for {limit} requests is {round(worst)} s, above the "
+                            f"{config.max_runtime_seconds} s runtime budget: the runtime budget may end the scan first.")
+        if config.framework in ("garak", "pyrit", "combined"):
+            versions = frameworks.versions()
+            missing = [n for n in ("garak", "pyrit") if config.framework in (n, "combined") and not versions[n]]
+            if missing:
+                problems.append("Not installed on this backend: " + ", ".join(missing) + " [ENGINE_UNAVAILABLE]")
+        normalized = config.model_dump()
+        if not adapter_supplied:
+            normalized.pop("adapter")
+        return {"valid": not problems, "problems": problems, "warnings": warnings, "normalized": normalized,
+                "estimate": {"request_limit": limit, "worst_case_seconds": round(worst, 1),
+                             "max_runtime_seconds": config.max_runtime_seconds,
+                             "per_request_budget_seconds": config.adapter.request_budget_seconds()}}
 
     @app.get("/api/scans/{sid}", dependencies=[Depends(auth)])
     async def get(sid: str):
@@ -409,10 +610,14 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         return json.loads(file.read_text(encoding="utf-8"))
 
     @app.post("/api/scans/{sid}/start", dependencies=[Depends(auth)])
-    async def start(sid: str):
+    async def start(sid: str, request: Request):
         s = scan(sid)
+        if s.status == "running" and request.headers.get("idempotency-key"):
+            return s.snapshot()  # A retried start of the same scan is not an error.
         if s.status != "created":
             raise HTTPException(409, "Scan already started")
+        halted()
+        audit.record("start_scan", actor_of(request), "started", scan_id=sid)
         s.status = "running"
         s.started_at = time.time()
         s.emit("started")
@@ -442,8 +647,9 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             raise HTTPException(409, str(exc)) from exc
 
     @app.post("/api/scans/{sid}/reviews", dependencies=[Depends(auth)])
-    async def review(sid: str, value: FindingReview):
+    async def review(sid: str, value: FindingReview, request: Request):
         """Manual verification is recorded beside, never instead of, the machine verdict."""
+        audit.record("review", actor_of(request), "recorded", scan_id=sid, finding_id=value.finding_id, decision=value.decision)
         if sid in scans:
             try:
                 return scans[sid].review(value.model_dump())
@@ -468,15 +674,25 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         s = scan(sid)
         try:
             payload = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
-            reason = payload.get("reason") if isinstance(payload, dict) else None
+        except ValueError:
+            payload = {}
+        reason = payload.get("reason") if isinstance(payload, dict) else None
+        try:
             s.transition(action, reason=reason if isinstance(reason, str) else None)
         except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
+            # Stopping something already stopped is the outcome the caller wanted; report it, do not fail.
+            if action in {"stop", "interrupt"} and s.status in TERMINAL:
+                return {**s.snapshot(), "already_terminal": True}
+            audit.record(action, actor_of(request), "rejected", scan_id=sid, status=s.status)
+            raise HTTPException(409, str(exc) + " from " + s.status + " [INVALID_TRANSITION]") from exc
+        audit.record(action, actor_of(request), s.status, scan_id=sid, reason=reason if isinstance(reason, str) else None)
         return s.snapshot()
 
     @app.get("/api/scans/{sid}/report", dependencies=[Depends(auth)])
-    async def report(sid: str, format: Literal["html", "json", "jsonl", "csv", "dashboard"] = "html"):
+    async def report(sid: str, format: Literal["html", "json", "jsonl", "csv", "dashboard"] = "html", request: Request = None):
         from .report import export
+        if request is not None:
+            audit.record("export", actor_of(request), "requested", scan_id=sid, format=format)
         if sid in scans:
             s = scans[sid]
             export(s)
@@ -505,6 +721,156 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         await report(sid, "dashboard")
         return json.loads((directory / sid / "browser-view.json").read_text(encoding="utf-8"))
 
+    @app.get("/api/scans/{sid}/findings", dependencies=[Depends(auth)])
+    async def scan_findings(sid: str):
+        from .findings import normalize, metrics
+        snapshot = scans[sid].snapshot() if sid in scans else await get(sid)
+        found = normalize(snapshot)
+        return {"scan_id": sid, "findings": found, "metrics": metrics(snapshot, found)}
+
+    @app.get("/api/emergency-stop", dependencies=[Depends(auth)])
+    async def emergency_status():
+        return dict(emergency)
+
+    @app.post("/api/emergency-stop", dependencies=[Depends(auth)])
+    async def emergency_stop(value: EmergencyStop, request: Request):
+        """Stop every assessment, cancel pending handoffs, and refuse new ones until explicitly cleared."""
+        stopped = []
+        for s in list(scans.values()):
+            if s.status not in TERMINAL:
+                s.transition("stop", reason="Emergency stop: " + value.reason)
+                stopped.append(s.id)
+        for h in handoffs.values():
+            if h["status"] == "pending":
+                h["status"] = "cancelled"
+                h["reason"] = "Emergency stop"
+        emergency.update(active=True, at=time.time(), reason=value.reason, actor=actor_of(request), stopped=stopped)
+        audit.record("emergency_stop", actor_of(request), "active", reason=value.reason, count=len(stopped))
+        return dict(emergency)
+
+    @app.post("/api/emergency-stop/clear", dependencies=[Depends(auth)])
+    async def emergency_clear(value: EmergencyClear, request: Request):
+        emergency.update(active=False, at=time.time(), reason=None, actor=actor_of(request), stopped=[])
+        audit.record("emergency_clear", actor_of(request), "cleared")
+        return dict(emergency)
+
+    @app.get("/api/audit", dependencies=[Depends(auth)])
+    async def audit_tail(limit: int = 200):
+        return {"entries": audit.tail(max(1, min(limit, 1000))), "path": audit.path.name}
+
+    @app.post("/api/extension/presence", dependencies=[Depends(auth)])
+    async def report_presence(value: Presence, request: Request):
+        # Only the registered extension can describe itself; a token holder elsewhere cannot fake a panel.
+        if request.headers.get("origin") not in origins:
+            raise HTTPException(403, "Presence is reported only by the registered extension [PRESENCE_ORIGIN]")
+        tab_origin = None
+        if value.tab_origin:
+            try:
+                tab_origin = target_origin(value.tab_origin)
+            except ValueError:
+                tab_origin = None
+        entry = {**value.model_dump(), "tab_origin": tab_origin, "last_seen": time.time(),
+                 "extension_origin": request.headers.get("origin"),
+                 "contract_compatible": (value.contract or CONTRACT) in COMPATIBLE_CONTRACTS}
+        if value.surface == "worker" and "panel" in presence:
+            entry["profiles"] = entry["profiles"] or presence["panel"].get("profiles", [])
+        first = value.surface not in presence
+        presence[value.surface] = entry
+        if first:
+            audit.record("extension_presence", "extension", "connected", surface=value.surface, contract=value.contract)
+        return {"ok": True, "contract": CONTRACT, "emergency_stop": emergency["active"]}
+
+    @app.get("/api/extension/status", dependencies=[Depends(auth)])
+    async def extension_status():
+        now = time.time()
+        surfaces = {k: {**v, "age_seconds": round(now - v["last_seen"], 1), "fresh": now - v["last_seen"] < PRESENCE_TTL}
+                    for k, v in presence.items()}
+        profiles = next((v.get("profiles") for k in ("panel", "worker") if (v := presence.get(k)) and v.get("profiles")), [])
+        return {"connected": any(v["fresh"] for v in surfaces.values()), "surfaces": surfaces, "profiles": profiles,
+                "ttl_seconds": PRESENCE_TTL, "contract": CONTRACT,
+                "meaning": "The extension panel reports while it is open; the worker reports while delivering. "
+                           "No report means not observed, not necessarily disconnected (MV3 workers sleep when idle)."}
+
+    def sweep_handoffs():
+        now = time.time()
+        for h in handoffs.values():
+            if h["status"] == "pending" and h["expires_at"] < now:
+                h["status"] = "expired"
+
+    def handoff_view(h):
+        return {k: v for k, v in h.items() if k != "config"} | {"config": h["config"]}
+
+    @app.post("/api/handoffs", dependencies=[Depends(auth)])
+    async def create_handoff(value: HandoffRequest, request: Request):
+        halted()
+        if "adapter" in value.config:
+            raise HTTPException(422, "Handoffs carry no adapter; the extension supplies its validated profile [HANDOFF_ADAPTER]")
+        try:
+            config = ScanConfig(**value.config)
+        except ValidationError as exc:
+            raise HTTPException(422, "; ".join(str(e.get("msg", "")).removeprefix("Value error, ") for e in exc.errors())) from None
+        problems = scope_problems(config)
+        if problems:
+            raise HTTPException(422, problems[0])
+        sweep_handoffs()
+        if sum(h["status"] == "pending" for h in handoffs.values()) >= 20:
+            raise HTTPException(409, "Too many pending handoffs; cancel some first [HANDOFF_LIMIT]")
+        hid = secrets.token_hex(16)
+        stored = config.model_dump()
+        stored.pop("adapter")
+        now = time.time()
+        handoffs[hid] = {"id": hid, "status": "pending", "origin": target_origin(config.target), "config": stored,
+                         "note": value.note, "created_at": now, "expires_at": now + value.expires_in_minutes * 60,
+                         "created_by": actor_of(request), "scan_id": None, "reason": None}
+        audit.record("handoff_create", actor_of(request), "pending", handoff_id=hid, origin=target_origin(config.target),
+                     framework=config.framework, limit=config.limit)
+        return handoff_view(handoffs[hid])
+
+    @app.get("/api/handoffs", dependencies=[Depends(auth)])
+    async def list_handoffs(origin: str = ""):
+        sweep_handoffs()
+        try:
+            wanted = target_origin(origin) if origin else None
+        except ValueError:
+            wanted = "\0"
+        rows = [handoff_view(h) for h in handoffs.values() if wanted is None or h["origin"] == wanted]
+        return {"handoffs": sorted(rows, key=lambda h: (h["status"] != "pending", -h["created_at"]))}
+
+    @app.post("/api/handoffs/{hid}/cancel", dependencies=[Depends(auth)])
+    async def cancel_handoff(hid: str, request: Request):
+        h = handoffs.get(hid)
+        if not h:
+            raise HTTPException(404, "Unknown handoff")
+        if h["status"] == "pending":
+            h["status"], h["reason"] = "cancelled", "Cancelled by " + actor_of(request)
+            audit.record("handoff_cancel", actor_of(request), "cancelled", handoff_id=hid)
+        return handoff_view(h)
+
+    @app.post("/api/handoffs/{hid}/accept", dependencies=[Depends(auth)])
+    async def accept_handoff(hid: str, value: HandoffAccept, request: Request):
+        """The operator starts a handed-off scan from the extension, on the tab they are looking at."""
+        if request.headers.get("origin") not in origins:
+            raise HTTPException(403, "Handoffs are accepted from the registered extension [HANDOFF_ORIGIN]")
+        sweep_handoffs()
+        h = handoffs.get(hid)
+        if not h:
+            raise HTTPException(404, "Unknown handoff")
+        if h["status"] != "pending":
+            raise HTTPException(409, "Handoff is " + h["status"] + " [HANDOFF_" + h["status"].upper() + "]")
+        try:
+            if target_origin(value.target) != h["origin"]:
+                raise HTTPException(422, "The selected tab is not " + h["origin"] + " [TARGET_CHANGED]")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            config = ScanConfig(**{**h["config"], "target": value.target, "adapter": value.adapter.model_dump()})
+        except ValidationError as exc:
+            raise HTTPException(422, "; ".join(str(e.get("msg", "")).removeprefix("Value error, ") for e in exc.errors())) from None
+        s = admit(config, "extension")
+        h.update(status="accepted", scan_id=s.id, accepted_at=time.time())
+        audit.record("handoff_accept", "extension", "accepted", handoff_id=hid, scan_id=s.id)
+        return {**s.snapshot(), "handoff_id": hid}
+
     @app.websocket("/api/scans/{sid}/events")
     async def events(websocket: WebSocket, sid: str):
         if websocket.headers.get("origin") not in origins:
@@ -519,10 +885,16 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                 return
             s = scan(sid)
             cursor = max(0, int(hello.get("after", 0)))
+            sent_at = 0.0
+            sent_sequence = -1
             while True:
-                await websocket.send_json({"snapshot": s.snapshot(transport=True), "events": s.events[cursor:]})
-                cursor = len(s.events)
-                await asyncio.sleep(.5)
+                # Push on change; otherwise a keepalive snapshot every 5 s. Large transcripts are not resent twice a second.
+                if len(s.events) != sent_sequence or time.monotonic() - sent_at > 5:
+                    sent_sequence = len(s.events)
+                    await websocket.send_json({"snapshot": s.snapshot(transport=True), "events": s.events[cursor:]})
+                    cursor = sent_sequence
+                    sent_at = time.monotonic()
+                await asyncio.sleep(.25)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError, ValueError, HTTPException):
             return
     return app

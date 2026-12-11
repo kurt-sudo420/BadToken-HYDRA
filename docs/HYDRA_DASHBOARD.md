@@ -85,6 +85,14 @@ and are refused if they name another `output`.
 To just read a finished run, copy `hydra.html` down. It is one file and needs
 no server or network.
 
+## Browser Scanner
+
+`--browser-port` (8766–8769) points the dashboard's **Browser Scanner** section at a running
+HYDRA Live broker; the pairing token comes from `HYDRA_BROWSER_TOKEN` or is entered in the page
+and is held in memory only. Configuration, handoff to the extension, live control, findings,
+exports, emergency stop and the audit log are described in
+[HYDRA_BROWSER_SCANNER.md](HYDRA_BROWSER_SCANNER.md).
+
 ## Reading the views
 
 **Overview.** The headline is built from finding states only. "Read this before

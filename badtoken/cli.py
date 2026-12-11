@@ -478,7 +478,10 @@ def _main(argv=None):
     dash.add_argument("--research", type=Path,
                       help="Research artifact directory for the research pages (default: research/validation in a source checkout)")
     dash.add_argument("--browser-runs", type=Path,
-                      help="Browser-extension broker scan directory to list read-only (default: RUNS/browser)")
+                      help="HYDRA Live broker evidence directory, its --output (default: RUNS/browser)")
+    dash.add_argument("--browser-port", type=int, choices=[8766, 8767, 8768, 8769],
+                      help="HYDRA Live backend port for the Browser Scanner controls (default 8766). The pairing token is "
+                           "read from HYDRA_BROWSER_TOKEN or entered in the dashboard; it is never stored")
     hydra = commands.add_parser("hydra-report", help="Write the self-contained HYDRA report (HTML) for a saved run")
     hydra.add_argument("input", type=Path, help="A run directory or its manifest.json")
     hydra.add_argument("--output", type=Path, help="Default: hydra.html in the run directory")
@@ -712,7 +715,8 @@ def _main(argv=None):
             serve_dashboard(args.runs, args.host, args.port, launch=not args.no_launch,
                             garak_python=str(args.garak_python) if args.garak_python else None,
                             research_directory=args.research if args.research else "auto",
-                            browser_directory=args.browser_runs if args.browser_runs else "auto")
+                            browser_directory=args.browser_runs if args.browser_runs else "auto",
+                            browser_port=args.browser_port)
         elif args.command in {"hydra-report", "hydra-pdf", "hydra-compare"}:
             from .hydra import atlas, severity
             from .hydra.compare import compare_views

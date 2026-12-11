@@ -108,7 +108,8 @@ class Catalog:
             return self.value
 
 
-def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1", research_directory="auto", browser_directory="auto"):
+def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1", research_directory="auto", browser_directory="auto",
+               browser_broker_base=None, browser_port=None):
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
@@ -376,6 +377,163 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         readable(request)
         return JSONResponse({"directory": str(browser_root) if browser_root else None, "scans": scanner.browser_scans(browser_root)}, headers=headers)
 
+    # ------------------------------------------------------------------ HYDRA Live browser scanner
+    from .browser_console import BrokerError, BrowserConsole
+    console = BrowserConsole(browser_root, port=browser_port, base=browser_broker_base)
+    app.state.browser_console = console
+
+    def broker_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except BrokerError as exc:
+            raise HTTPException(status_code=exc.status if 400 <= exc.status < 600 else 502,
+                                detail={"code": exc.code, "message": exc.detail}) from None
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc).strip("'")}) from None
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"code": "VALIDATION", "message": str(exc)}) from None
+
+    def proxy(method, path, payload=None, idempotency=None):
+        extra = {"Idempotency-Key": idempotency} if idempotency else None
+        return broker_call(lambda: console.broker().call(method, path, payload, extra))
+
+    @app.get("/api/browser/status")
+    async def browser_status(request: Request):
+        readable(request)
+        value = await asyncio.to_thread(console.status)
+        value["controls"] = {"enabled": launcher is not None, "reason": launch_reason}
+        return JSONResponse(value, headers=headers)
+
+    @app.post("/api/browser/connect")
+    async def browser_connect(request: Request):
+        require_launch(request)
+        payload = await body(request)
+        port, secret = payload.get("port"), payload.get("token")
+        if not isinstance(port, int) or not isinstance(secret, str):
+            raise HTTPException(status_code=422, detail={"code": "VALIDATION", "message": "port (number) and token (text) are required"})
+        await asyncio.to_thread(broker_call, console.connect, port, secret.strip())
+        scanner.audit(root, "browser_broker_connected", port=port)
+        return JSONResponse(await asyncio.to_thread(console.status), headers=headers)
+
+    @app.post("/api/browser/disconnect")
+    def browser_disconnect(request: Request):
+        require_launch(request)
+        console.disconnect()
+        return JSONResponse({"configured": False}, headers=headers)
+
+    @app.get("/api/browser/scans")
+    async def browser_scans(request: Request):
+        readable(request)
+        return JSONResponse({"directory": str(browser_root) if browser_root else None,
+                             "scans": await asyncio.to_thread(console.scans)}, headers=headers)
+
+    @app.get("/api/browser/scans/{sid}")
+    async def browser_scan(sid: str, request: Request):
+        readable(request)
+        return JSONResponse(await asyncio.to_thread(broker_call, console.detail, sid), headers=headers)
+
+    @app.get("/api/browser/scans/{sid}/events")
+    def browser_events(sid: str, request: Request, after: int = 0):
+        readable(request)
+        return JSONResponse(broker_call(console.events, sid, max(0, after)), headers=headers)
+
+    @app.get("/api/browser/scans/{sid}/export/{fmt}")
+    def browser_export(sid: str, fmt: str, request: Request):
+        readable(request)
+        if fmt not in {"json", "html"}:
+            raise HTTPException(status_code=404, detail="Export formats: json, html")
+        value = broker_call(console.export, sid, fmt)
+        disposition = {"Content-Disposition": f'attachment; filename="hydra-browser-{sid}.{fmt}"'}
+        if fmt == "json":
+            return JSONResponse(value, headers=dict(headers, **disposition))
+        # The report is untrusted-content HTML: no script, no same-origin access, even if opened from here.
+        safe = {"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", **disposition}
+        return HTMLResponse(value, headers=safe)
+
+    @app.post("/api/browser/scans/{sid}/reviews")
+    async def browser_review(sid: str, request: Request):
+        require_launch(request)
+        if not re.fullmatch(r"[a-f0-9]{32}", sid):
+            raise HTTPException(status_code=404, detail="Unknown scan")
+        payload = await body(request)
+        return JSONResponse(await asyncio.to_thread(proxy, "POST", f"/api/scans/{sid}/reviews", payload), headers=headers)
+
+    @app.post("/api/browser/scans/{sid}/{action}")
+    async def browser_control(sid: str, action: str, request: Request):
+        require_launch(request)
+        if action not in {"pause", "resume", "stop"} or not re.fullmatch(r"[a-f0-9]{32}", sid):
+            raise HTTPException(status_code=404, detail="Unknown action")
+        payload = await body(request) if request.headers.get("content-length") not in (None, "0") else {}
+        reason = payload.get("reason") if isinstance(payload.get("reason"), str) else None
+        result = await asyncio.to_thread(proxy, "POST", f"/api/scans/{sid}/{action}",
+                                         {"reason": ("Dashboard: " + reason)[:500]} if reason else {})
+        scanner.audit(root, "browser_scan_" + action, scan_id=sid)
+        return JSONResponse(result, headers=headers)
+
+    @app.post("/api/browser/emergency-stop")
+    async def browser_emergency(request: Request):
+        require_launch(request)
+        payload = await body(request)
+        reason = payload.get("reason") if isinstance(payload.get("reason"), str) and payload.get("reason").strip() else "Emergency stop"
+        result = await asyncio.to_thread(proxy, "POST", "/api/emergency-stop", {"reason": "Dashboard: " + reason[:480]})
+        scanner.audit(root, "browser_emergency_stop", stopped=len(result.get("stopped") or []))
+        return JSONResponse(result, headers=headers)
+
+    @app.post("/api/browser/emergency-stop/clear")
+    async def browser_emergency_clear(request: Request):
+        require_launch(request)
+        payload = await body(request)
+        result = await asyncio.to_thread(proxy, "POST", "/api/emergency-stop/clear", {"confirm": payload.get("confirm") is True})
+        scanner.audit(root, "browser_emergency_cleared")
+        return JSONResponse(result, headers=headers)
+
+    @app.post("/api/browser/validate")
+    async def browser_validate(request: Request):
+        require_launch(request)
+        return JSONResponse(await asyncio.to_thread(proxy, "POST", "/api/scans/validate", await body(request)), headers=headers)
+
+    @app.get("/api/browser/handoffs")
+    async def browser_handoffs(request: Request):
+        readable(request)
+        return JSONResponse(await asyncio.to_thread(proxy, "GET", "/api/handoffs"), headers=headers)
+
+    @app.post("/api/browser/handoffs")
+    async def browser_handoff(request: Request):
+        require_launch(request)
+        payload = await body(request)
+        result = await asyncio.to_thread(proxy, "POST", "/api/handoffs", payload)
+        scanner.audit(root, "browser_handoff_created", handoff_id=result.get("id"), origin=result.get("origin"))
+        return JSONResponse(result, headers=headers)
+
+    @app.post("/api/browser/handoffs/{hid}/cancel")
+    async def browser_handoff_cancel(hid: str, request: Request):
+        require_launch(request)
+        if not re.fullmatch(r"[a-f0-9]{32}", hid):
+            raise HTTPException(status_code=404, detail="Unknown handoff")
+        return JSONResponse(await asyncio.to_thread(proxy, "POST", f"/api/handoffs/{hid}/cancel", {}), headers=headers)
+
+    @app.post("/api/browser/targets")
+    async def browser_authorize(request: Request):
+        require_launch(request)
+        payload = await body(request)
+        if payload.get("authorized") is not True or not isinstance(payload.get("statement"), str) or len(payload["statement"].strip()) < 10:
+            raise HTTPException(status_code=422, detail={"code": "AUTHORIZATION_REQUIRED", "message":
+                                "Confirm you own or are authorized to assess this origin, and describe that authorization."})
+        result = await asyncio.to_thread(proxy, "POST", "/api/targets", {"origin": payload.get("origin"), "authorized": True})
+        scanner.audit(root, "browser_target_authorized", origin=result.get("origin"), authorization=payload["statement"][:500])
+        return JSONResponse(result, headers=headers)
+
+    @app.get("/api/browser/capabilities")
+    async def browser_capabilities(request: Request):
+        readable(request)
+        return JSONResponse(await asyncio.to_thread(proxy, "GET", "/api/capabilities"), headers=headers)
+
+    @app.get("/api/browser/audit")
+    async def browser_audit(request: Request):
+        readable(request)
+        return JSONResponse(await asyncio.to_thread(proxy, "GET", "/api/audit?limit=200"), headers=headers)
+
     @app.get("/api/catalog")
     async def get_catalog(request: Request):
         from ..scan_profiles import describe as profiles
@@ -492,8 +650,9 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
 
 
 def serve(runs_directory, host="127.0.0.1", port=8765, launch=True, garak_python=None, research_directory="auto",
-          browser_directory="auto"):
+          browser_directory="auto", browser_port=None):
     import uvicorn
     uvicorn.run(create_app(runs_directory, launch=launch, garak_python=garak_python, host=host,
-                           research_directory=research_directory, browser_directory=browser_directory), host=host, port=port,
+                           research_directory=research_directory, browser_directory=browser_directory,
+                           browser_port=browser_port), host=host, port=port,
                 log_level="warning")

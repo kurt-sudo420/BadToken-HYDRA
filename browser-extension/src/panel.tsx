@@ -8,6 +8,8 @@ import {bindAdapter,exportBundle,importBundle,loadAll,policyConfirmed,upsert,typ
 import {budgetChecks,capabilityChecks,summarize,type Check} from './lib/preflight.ts';
 import {backend,page,diagnosticOf} from './panel/client.ts';
 import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
+import {HandoffList,type Handoff} from './panel/handoff.tsx';
+import {presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
 
 const TABS=['Setup','Scanner','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
@@ -50,6 +52,9 @@ function App(){
  const running=scan&&!terminal(scan.status);
  const api=useMemo(()=>backend(port,token),[port,token]);
  const candidateOrigin=originOf(candidate?.url);
+ // Presence for the dashboard's connection status; best effort, never blocks the panel.
+ useEffect(()=>{if(!connected)return;const send=()=>void api('/api/extension/presence',presenceBody(profilesRef.current,candidate?.url,running?scan?.id:undefined)).catch(()=>{});
+  send();const t=setInterval(send,PRESENCE_INTERVAL_MS);return ()=>clearInterval(t);},[api,connected,candidate?.url,running,scan?.id]);
  useEffect(()=>{if(scan?.status==='completed'&&scan.records?.length&&scan.config?.target===target){setCompat(scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='explicit-dom-marker')?'Confirmed in this assessment · explicit completion':scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='corroborated-interface-signals')?'Observed in this assessment · corroborated completion':'Partial · mixed, heuristic or incomplete observations');}},[scan?.id,scan?.status]);
  async function guarded(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(diagnosticOf(e));}finally{setBusy(false);}}
  async function refreshCandidate(){
@@ -238,8 +243,20 @@ function App(){
   const blocking=budgetChecks({engine,profile:effective,limit,runtime,interval,adapter:bound.adapter,sources,policy:bound.policy}).filter(c=>c.status==='failed'&&c.id!=='policy');
   if(blocking.length)throw new HydraError('ADAPTER_INVALID',blocking[0].detail);
   const s=await api('/api/scans',{target:bound.target,adapter:bound.adapter,authorized:true,policy_confirmed:bound.policy,application_name:name,framework:connectivity?'common':engine,profile:effective,limit,probes:selected,strategy,objective,marker,scheduler,common_sources:sources,completion_policy:completionPolicy,max_runtime_seconds:runtime,min_interval_ms:interval,retention_days:retention,redact_identifiers:redactIds,redact_literals:redactions.split('\n').filter(Boolean)});
+  await launch(s,bound);
+ }
+ async function launch(s:any,bound:{tab:number;target:string}){
   await chrome.storage.session.set({scan:s,snapshot:s,tab:bound.tab,target:bound.target,recovery:''});await chrome.runtime.sendMessage({type:'transport-attach'});setScan(s);
   setScan(await api('/api/scans/'+s.id+'/start',{}));setPage('Live Activity');
+ }
+ // A dashboard-configured scan still needs this tab's saved, validated setup and the operator's click.
+ async function startHandoff(h:Handoff){
+  await guarded(async()=>{
+   const bound=await inspect(true);
+   if(originOf(bound.target)!==h.origin)throw new HydraError('TARGET_CHANGED','The selected tab is not '+h.origin+'.');
+   const s=await api('/api/handoffs/'+h.id+'/accept',{target:bound.target,adapter:bound.adapter});
+   await launch(s,bound);
+  });
  }
  async function control(action:string){if(action==='stop'&&tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel'}).catch(()=>{});setScan(await api('/api/scans/'+scan.id+'/'+action,{}));}
  // Emergency stop: cancel in the page, then the backend, then drop the worker transport. Works with the backend down.
@@ -386,7 +403,7 @@ function App(){
     {!summarize(preflight).blocking.length&&<button className="primary" disabled={busy||!!running} onClick={()=>guarded(()=>start())}>Start a quick assessment (up to 10 messages)</button>}
     <p className="muted">Advanced settings live in Target and Scanner. Preflight lists every check.</p></>}</>)}</>;
  })()}
- {page_==='Scanner'&&<section><h2>Assessment configuration</h2><fieldset disabled={!!running}><label>Target<input readOnly value={name}/></label><button onClick={()=>setPage('Target')}>Configure target</button>
+ {page_==='Scanner'&&<section><HandoffList api={api} origin={candidateOrigin} enabled={connected&&!running} onStart={startHandoff}/><h2>Assessment configuration</h2><fieldset disabled={!!running}><label>Target<input readOnly value={name}/></label><button onClick={()=>setPage('Target')}>Configure target</button>
  <label>Engine<select value={engine} onChange={e=>setEngine(e.target.value)}>{engines.map((e:any)=><option key={e.id} value={e.id} disabled={!e.available}>{e.name}{!e.available?' · not installed':''}</option>)}</select></label>
  <p className="explain">{caps?.engine_details?.[engine]?.description??ENGINE_TEXT[engine]}</p>
  <div className="chips">{['garak','pyrit'].map(f=><Chip key={f} status={caps?(caps.versions?.[f]?'passed':'unsupported'):'unverified'}>{f}{caps?.versions?.[f]?' '+caps.versions[f]:caps?' not installed':' · connect to check'}</Chip>)}</div>
