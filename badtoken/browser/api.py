@@ -689,7 +689,10 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         return s.snapshot()
 
     @app.get("/api/scans/{sid}/report", dependencies=[Depends(auth)])
-    async def report(sid: str, format: Literal["html", "json", "jsonl", "csv", "dashboard"] = "html", request: Request = None):
+    async def report(request: Request, sid: str, format: Literal["html", "json", "jsonl", "csv", "dashboard"] = "html"):
+        return await build_report(sid, format, request)
+
+    async def build_report(sid: str, format: str, request: Request | None = None):
         from .report import export
         if request is not None:
             audit.record("export", actor_of(request), "requested", scan_id=sid, format=format)
@@ -718,7 +721,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
 
     @app.get("/api/scans/{sid}/view", dependencies=[Depends(auth)])
     async def dashboard_view(sid: str):
-        await report(sid, "dashboard")
+        await build_report(sid, "dashboard")
         return json.loads((directory / sid / "browser-view.json").read_text(encoding="utf-8"))
 
     @app.get("/api/scans/{sid}/findings", dependencies=[Depends(auth)])
