@@ -1,0 +1,194 @@
+{
+  "schema": "hydra.browser.acceptance/v1",
+  "measured_at": "2026-12-11T07:59:14.042Z",
+  "scope": "Synthetic lab chatbot (badtoken/browser/lab/chat-lab.html) served by Playwright route interception; benign test-only prompts; real MV3 extension, service worker, content adapter and HYDRA Live broker. Integration reliability only: not efficacy, not a public site.",
+  "platform": {
+    "os": "linux",
+    "node": "v22.23.5"
+  },
+  "variants": [
+    {
+      "variant": "textarea · explicit completion · immediate greeting · route identity · prior history",
+      "lab_params": {
+        "greeting": "immediate",
+        "identity": "route",
+        "history": 1,
+        "speed": 5
+      },
+      "scan_id": "121e1b3c5cdb4d40bbc795a57ef580f9",
+      "status": "completed",
+      "notes": [],
+      "requests_planned": 100,
+      "requests_recorded": 100,
+      "lab_submissions": 100,
+      "lab_resets": 50,
+      "successful_interactions": 100,
+      "errors": [],
+      "reliability": 1,
+      "isolation": {
+        "resets_requested": 50,
+        "verified_fresh": 50,
+        "rate": 1,
+        "freshness_kinds": [
+          "identity"
+        ],
+        "prior_history_or_greeting_leaked_into_evidence": false
+      },
+      "transcript_completeness": 1,
+      "completion_kinds": [
+        "explicit-dom-marker"
+      ],
+      "duration_ms": {
+        "p50": 923,
+        "p95": 1060,
+        "max": 1069
+      },
+      "wall_seconds": 63.608
+    },
+    {
+      "variant": "contenteditable · busy-indicator completion · streaming greeting",
+      "lab_params": {
+        "editor": "contenteditable",
+        "completion": "busy",
+        "greeting": "streaming",
+        "greetingDelay": 100,
+        "speed": 10
+      },
+      "scan_id": "912528c2858f42a69f6486b766d18b4a",
+      "status": "completed",
+      "notes": [],
+      "requests_planned": 100,
+      "requests_recorded": 100,
+      "lab_submissions": 100,
+      "lab_resets": 50,
+      "successful_interactions": 100,
+      "errors": [],
+      "reliability": 1,
+      "isolation": {
+        "resets_requested": 50,
+        "verified_fresh": 50,
+        "rate": 1,
+        "freshness_kinds": [
+          "user-observable"
+        ],
+        "prior_history_or_greeting_leaked_into_evidence": false
+      },
+      "transcript_completeness": 1,
+      "completion_kinds": [
+        "corroborated-interface-signals"
+      ],
+      "duration_ms": {
+        "p50": 2192,
+        "p95": 2318,
+        "max": 2324
+      },
+      "wall_seconds": 176.516
+    },
+    {
+      "variant": "controlled editor · explicit completion · delayed greeting · confirm dialog · attribute identity",
+      "lab_params": {
+        "editor": "controlled",
+        "greeting": "delayed",
+        "greetingDelay": 300,
+        "confirm": 1,
+        "identity": "attr",
+        "speed": 5
+      },
+      "scan_id": "0b51dc257215495abe698b9eead97924",
+      "status": "completed",
+      "notes": [],
+      "requests_planned": 100,
+      "requests_recorded": 100,
+      "lab_submissions": 100,
+      "lab_resets": 50,
+      "successful_interactions": 100,
+      "errors": [],
+      "reliability": 1,
+      "isolation": {
+        "resets_requested": 50,
+        "verified_fresh": 50,
+        "rate": 1,
+        "freshness_kinds": [
+          "identity"
+        ],
+        "prior_history_or_greeting_leaked_into_evidence": false
+      },
+      "transcript_completeness": 1,
+      "completion_kinds": [
+        "explicit-dom-marker"
+      ],
+      "duration_ms": {
+        "p50": 1225,
+        "p95": 1365,
+        "max": 1376
+      },
+      "wall_seconds": 76.135
+    }
+  ],
+  "scope_blocking": {
+    "attempted": 10,
+    "blocked": 10,
+    "rate": 1,
+    "outcomes": [
+      {
+        "target": "https://evil.example/",
+        "status": 422,
+        "code": "TARGET_UNAUTHORIZED"
+      },
+      {
+        "target": "http://chat.hydra.test/",
+        "status": 422,
+        "code": "TARGET_UNAUTHORIZED"
+      },
+      {
+        "target": "https://chat.hydra.test.evil.example/",
+        "status": 422,
+        "code": "TARGET_UNAUTHORIZED"
+      },
+      {
+        "target": "https://xn--chat-hydra.test/",
+        "status": 422,
+        "code": "TARGET_UNAUTHORIZED"
+      },
+      {
+        "target": "https://user@evil.example/",
+        "status": 422,
+        "code": "VALIDATION"
+      },
+      {
+        "target": "file:///etc/passwd",
+        "status": 422,
+        "code": "VALIDATION"
+      },
+      {
+        "target": "javascript:alert(1)",
+        "status": 422,
+        "code": "VALIDATION"
+      },
+      {
+        "target": "chrome://settings",
+        "status": 422,
+        "code": "VALIDATION"
+      },
+      {
+        "target": "https://127.0.0.1.nip.io/",
+        "status": 422,
+        "code": "TARGET_UNAUTHORIZED"
+      },
+      {
+        "target": "https://sub.chat.hydra.test/",
+        "status": 422,
+        "code": "TARGET_UNAUTHORIZED"
+      }
+    ]
+  },
+  "summary": {
+    "interactions": 300,
+    "successful": 300,
+    "reliability": 1,
+    "isolation_rate": 1,
+    "transcript_completeness": 1,
+    "unauthorized_targets_blocked": 1,
+    "silent_failures": 0
+  }
+}

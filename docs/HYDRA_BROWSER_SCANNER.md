@@ -205,7 +205,30 @@ It sends consecutive benign interactions through the real broker, service worker
 
 It then attempts scans against 10 unauthorized targets. The measured outcome is written to `tmp/browser-acceptance.json` before the targets are asserted. The prompts are the test-only transport driver's benign greeting, labelled `not_framework_execution`, so this measures **integration reliability, not attack efficacy**.
 
-Recorded runs are in [Measured results](#measured-results). They come from synthetic fixtures written alongside the implementation, which limits what they show (see below).
+
+### Measured results
+
+The run on 2026-12-11 used Linux, headless Chromium and Playwright 1.65. The raw output is in [`hydra-live-evidence/browser-acceptance-2026-12-11-linux.json`](hydra-live-evidence/browser-acceptance-2026-12-11-linux.json).
+
+| Variant | Requests recorded / submitted | Successful | Resets requested → verified fresh | Freshness basis | Completion | Transcript complete | p50 / p95 per request | Wall |
+|---|---|---|---|---|---|---|---|---|
+| textarea, immediate greeting, URL identity, prior history | 100 / 100 | 100 | 50 → 50 | identity | explicit marker | 100% | 923 / 1060 ms | 64 s |
+| contenteditable, busy indicator, streaming greeting | 100 / 100 | 100 | 50 → 50 | user-observable | corroborated signals | 100% | 2192 / 2318 ms | 177 s |
+| controlled editor, delayed greeting, confirm dialog, attribute identity | 100 / 100 | 100 | 50 → 50 | identity | explicit marker | 100% | 1225 / 1365 ms | 76 s |
+
+Totals:
+- 300 consecutive interactions, 300 successful (100% reliability).
+- 150 of 150 requested resets verified fresh.
+- No pre-existing history or greeting text in the evidence.
+- 100% transcript completeness and no silent failures.
+- 10 of 10 unauthorized targets refused with HTTP 422. The targets were: a foreign host, a scheme change, a suffix look-alike, punycode, embedded credentials, `file:`, `javascript:`, `chrome:`, a DNS-rebinding-style name, and a subdomain.
+
+How to read these numbers:
+- The test driver resets on every other request and continues the same conversation in between. That is why 50 resets were requested per 100 requests.
+- The first two attempts of this measurement failed because of bugs in the test fixture, not in the product:
+  - The seeded target lacked the tab's query string. The adapter correctly refused every request with `TARGET_CHANGED` and sent nothing.
+  - The completeness check read a field name that does not exist.
+- This is one run, on one platform, against fixtures written alongside the implementation. It shows integration reliability on those fixtures, not on real applications, and not attack efficacy.
 
 ## Limitations
 
