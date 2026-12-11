@@ -51,9 +51,10 @@ test('acceptance: consecutive benign interactions, isolation, transcript complet
    const tabId=await worker.evaluate(async()=>{const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});
     await chrome.scripting.executeScript({target:{tabId:t.id!},files:['adapter.js']});return t.id!;});
    const before=await lab(chat);
-   const scan=await api('/scans',{authorized:true,target:'https://chat.hydra.test/lab',profile:'standard',min_interval_ms:0,
+   const target=chat.url();
+   const scan=await api('/scans',{authorized:true,target,profile:'standard',min_interval_ms:0,
     adapter:labAdapter({...variant.adapter,origin:'https://chat.hydra.test'})});
-   await worker.evaluate(async({scan,tabId})=>chrome.storage.session.set({scan,tab:tabId,target:'https://chat.hydra.test/lab'}),{scan,tabId});
+   await worker.evaluate(async({scan,tabId,target})=>chrome.storage.session.set({scan,tab:tabId,target}),{scan,tabId,target});
    const started=Date.now();
    await fetch(API+'/api/scans/'+scan.id+'/start',{method:'POST',headers});
    await expect.poll(()=>api('/scans/'+scan.id).then(s=>s.status),{timeout:20*60_000,intervals:[1000]}).not.toMatch(/^(created|running|paused)$/);
