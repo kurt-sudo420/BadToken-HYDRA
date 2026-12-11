@@ -64,13 +64,13 @@ test('acceptance: consecutive benign interactions, isolation, transcript complet
    const ok=records.filter(r=>!r.error&&r.response==='Hello.');
    const resetRows=records.filter(r=>r.reset);
    const fresh=resetRows.filter(r=>!r.error&&r.metadata?.lifecycle?.freshness&&r.metadata.lifecycle.freshness!=='unverified');
-   const complete=records.filter(r=>r.prompt&&typeof r.response==='string'&&r.response.length>0&&r.request_id&&r.metadata?.completion&&r.metadata.completion!=='heuristic');
+   const complete=records.filter(r=>r.prompt&&typeof r.response==='string'&&r.response.length>0&&r.id&&r.metadata?.completion&&r.metadata.completion!=='heuristic');
    const leaked=JSON.stringify(final).includes('MUST_NOT_COLLECT')||records.some(r=>/Welcome!/.test(r.response??''));
    const durations=records.map(r=>r.duration_ms).filter((d:any)=>typeof d==='number').sort((a:number,b:number)=>a-b);
    const pct=(p:number)=>durations.length?durations[Math.min(durations.length-1,Math.floor(p*durations.length))]:null;
    report.variants.push({variant:variant.name,lab_params:variant.params,scan_id:scan.id,status:final.status,notes:final.notes,
     requests_planned:final.limit,requests_recorded:records.length,lab_submissions:after.submissions-before.submissions,lab_resets:after.resets-before.resets,
-    successful_interactions:ok.length,errors:records.filter(r=>r.error).map(r=>({request_id:r.request_id,error:String(r.error).slice(0,200),code:r.metadata?.diagnostic?.code??null})),
+    successful_interactions:ok.length,errors:records.filter(r=>r.error).map(r=>({request_id:r.id,error:String(r.error).slice(0,200),code:r.metadata?.diagnostic?.code??null})),
     reliability:records.length?ok.length/records.length:null,
     isolation:{resets_requested:resetRows.length,verified_fresh:fresh.length,rate:resetRows.length?fresh.length/resetRows.length:null,
      freshness_kinds:[...new Set(resetRows.map(r=>r.metadata?.lifecycle?.freshness??null))],prior_history_or_greeting_leaked_into_evidence:leaked},
