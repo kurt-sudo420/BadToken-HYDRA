@@ -31,6 +31,7 @@ import { ScanProfiles } from "./pages/scanner/Profiles";
 import { ProbeLibrary } from "./pages/scanner/ProbeLibrary";
 import { ScanTargets } from "./pages/scanner/Targets";
 import { EngineResult } from "./pages/scanner/EngineResult";
+import { BrowserScanner } from "./pages/scanner/BrowserScanner";
 
 declare const __APP_VERSION__: string;
 type Embedded = { mode: "report"; view: View; comparison?: Comparison; history?: History } | null;
@@ -137,7 +138,7 @@ export default function App() {
   const live = !report;
   const researchNeeded = RESEARCH.has(section);
   useEffect(() => { if (researchNeeded && research == null && researchState === "loading") loadResearch(); }, [researchNeeded, research, researchState, loadResearch]);
-  const catalogNeeded = ["integrations", "settings", "assessments", "coverage", "scanner", "scan-new", "probe-library", "scan-targets", "scan-profiles", "scan-history", "scans-active"].includes(section) || live;
+  const catalogNeeded = ["integrations", "settings", "assessments", "coverage", "scanner", "scan-new", "probe-library", "scan-targets", "scan-profiles", "scan-history", "scans-active", "browser-scanner"].includes(section) || live;
   useEffect(() => { if (catalogNeeded && catalog == null && catalogState === "loading") loadCatalog(); }, [catalogNeeded, catalog, catalogState, loadCatalog]);
 
   useEffect(() => {
@@ -220,6 +221,7 @@ export default function App() {
       case "scan-new": return <NewScan query={new URLSearchParams(query)} />;
       case "scans-active": return <ActiveScans query={new URLSearchParams(query)} />;
       case "scan-history": return <ScanHistory />;
+      case "browser-scanner": return <BrowserScanner query={new URLSearchParams(query)} />;
       case "scan-profiles": return <ScanProfiles />;
       case "probe-library": return <ProbeLibrary />;
       case "scan-targets": return <ScanTargets />;

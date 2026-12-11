@@ -8,6 +8,8 @@ import {bindAdapter,exportBundle,importBundle,loadAll,policyConfirmed,upsert,typ
 import {budgetChecks,capabilityChecks,summarize,type Check} from './lib/preflight.ts';
 import {backend,page,diagnosticOf} from './panel/client.ts';
 import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
+import {HandoffList,type Handoff} from './panel/handoff.tsx';
+import {presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
 
 const TABS=['Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
@@ -58,6 +60,9 @@ function App(){
  const running=scan&&!terminal(scan.status);
  const api=useMemo(()=>backend(port,token),[port,token]);
  const candidateOrigin=originOf(candidate?.url);
+ // Presence for the dashboard's connection status; best effort, never blocks the panel.
+ useEffect(()=>{if(!connected)return;const send=()=>void api('/api/extension/presence',presenceBody(profilesRef.current,candidate?.url,running?scan?.id:undefined)).catch(()=>{});
+  send();const t=setInterval(send,PRESENCE_INTERVAL_MS);return ()=>clearInterval(t);},[api,connected,candidate?.url,running,scan?.id]);
  useEffect(()=>{if(scan?.status==='completed'&&scan.records?.length&&scan.config?.target===target){setCompat(scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='explicit-dom-marker')?'Confirmed in this assessment · explicit completion':scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='corroborated-interface-signals')?'Observed in this assessment · corroborated completion':'Partial · mixed, heuristic or incomplete observations');}},[scan?.id,scan?.status]);
  async function guarded(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(diagnosticOf(e));}finally{setBusy(false);}}
  async function refreshCandidate(){
@@ -266,9 +271,23 @@ function App(){
   const blocking=budgetChecks({engine:combined?'combined':engine,profile:combined?'quick':effective,limit:combined?10:limit,runtime:combined?600:runtime,interval:combined?500:interval,adapter:bound.adapter,sources,policy:bound.policy}).filter(c=>c.status==='failed'&&c.id!=='policy');
   if(blocking.length)throw new HydraError('ADAPTER_INVALID',blocking[0].detail);
   const s=await api('/api/scans',{target:bound.target,adapter:bound.adapter,authorized:true,policy_confirmed:bound.policy,application_name:name,framework:connectivity?'common':engine,profile:effective,limit,probes:selected,strategy,objective,marker,scheduler,common_sources:sources,completion_policy:completionPolicy,max_runtime_seconds:runtime,min_interval_ms:interval,retention_days:retention,redact_identifiers:redactIds,redact_literals:redactions.split('\n').filter(Boolean),...(combined?{...COMBINED_PRESET,marker:bound.marker,application_name:saved!.name}:{})});
+  await launch(s,bound);
+  }finally{startLock.current=false;}
+ }
+ async function launch(s:any,bound:{tab:number;target:string}){
   await chrome.storage.session.set({scan:s,snapshot:s,tab:bound.tab,target:bound.target,recovery:''});await chrome.runtime.sendMessage({type:'transport-attach'});setScan(s);
   setScan(await api('/api/scans/'+s.id+'/start',{}));setPage('Live Activity');
-  }finally{startLock.current=false;}
+ }
+ // A dashboard-configured scan still needs this tab's saved, validated setup and the operator's click.
+ async function startHandoff(h:Handoff){
+  if(startLock.current||running)return;
+  startLock.current=true;
+  try{await guarded(async()=>{
+   const bound=await inspect(true);
+   if(originOf(bound.target)!==h.origin)throw new HydraError('TARGET_CHANGED','The selected tab is not '+h.origin+'.');
+   const s=await api('/api/handoffs/'+h.id+'/accept',{target:bound.target,adapter:bound.adapter});
+   await launch(s,bound);
+  });}finally{startLock.current=false;}
  }
  async function control(action:string){if(action==='stop'&&tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel'}).catch(()=>{});setScan(await api('/api/scans/'+scan.id+'/'+action,{}));}
  // Emergency stop: cancel in the page, then the backend, then drop the worker transport. Works with the backend down.
@@ -426,7 +445,7 @@ function App(){
     {!summarize(preflight).blocking.length&&<button className="primary" disabled={busy||!!running} onClick={()=>guarded(()=>start(false,true))}>Scan with Garak + PyRIT</button>}
     <p className="muted">Advanced settings live in Target and Scanner. Preflight lists every check.</p></>}</>)}</>;
  })()}
- {page_==='Scanner'&&<><section className="quick-scan"><p className="eyebrow">COMBINED SCAN</p><h2>Garak + PyRIT</h2>
+ {page_==='Scanner'&&<><HandoffList api={api} origin={candidateOrigin} enabled={connected&&!running&&!busy} onStart={startHandoff}/><section className="quick-scan"><p className="eyebrow">COMBINED SCAN</p><h2>Garak + PyRIT</h2>
  <p>Test this chatbot with both frameworks in one click.</p>
  <div className="scan-target"><small>Current chatbot</small><strong>{candidateOrigin||'Open a chatbot tab to begin'}</strong>{savedReady&&<span>Saved setup: {savedTarget.name}</span>}</div>
  <div className="chips">{['garak','pyrit'].map(f=><Chip key={f} status={connected?(caps?.versions?.[f]?'passed':'unsupported'):'unverified'}>{f==='garak'?'Garak':'PyRIT'}{connected&&caps?.versions?.[f]?' '+caps.versions[f]:connected?' missing':''}</Chip>)}</div>
