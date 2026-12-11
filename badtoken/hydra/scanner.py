@@ -677,6 +677,15 @@ def browser_scans(directory, limit=200):
         out.append({"id": state.get("id"), "engine": "browser_extension", "status": state.get("status"),
                     "target": config.get("target"), "framework": config.get("framework"), "profile": config.get("profile"),
                     "limit": state.get("limit"), "reserved": state.get("reserved"), "records": len(records),
-                    "verified": sum(1 for r in records if isinstance(r, dict) and r.get("status") == "verified_vulnerable"),
+                    "verified": _browser_verified(state),
                     "modified_at": datetime.fromtimestamp(state_path.stat().st_mtime, timezone.utc).isoformat()})
     return out
+
+
+def _browser_verified(state):
+    """Verified findings under the shared classification (common-engine groups and legacy records alike)."""
+    from ..browser.findings import normalize
+    try:
+        return sum(f["status"] == "verified" for f in normalize(state))
+    except (TypeError, KeyError, AttributeError, ValueError):
+        return 0

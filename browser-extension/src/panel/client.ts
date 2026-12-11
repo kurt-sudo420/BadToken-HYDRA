@@ -1,6 +1,7 @@
 // Panel-side transport helpers: every failure becomes an actionable Diagnostic.
 import {HydraError,classify,type Diagnostic} from '../lib/diagnostics.ts';
 import {httpBase} from '../lib/connection.ts';
+import {CONTRACT} from '../lib/presence.ts';
 
 export class PanelError extends Error {
  diagnostic:Diagnostic;
@@ -20,7 +21,7 @@ export function backend(port:number,token:string){
  return async function api(path:string,body?:unknown){
   let r:Response;
   try{
-   r=await fetch(httpBase(port)+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+   r=await fetch(httpBase(port)+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Hydra-Contract':CONTRACT},
     body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
   }catch{throw new HydraError('BACKEND_UNAVAILABLE','Backend unavailable at 127.0.0.1:'+port);}
   if(r.status===401)throw new HydraError('BACKEND_AUTH','Backend authentication failed (401): the pairing token was rejected');

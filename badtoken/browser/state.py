@@ -69,6 +69,7 @@ class Scan:
             self.used = {"common": 0}
             self.stage = "common"
         self.pending = None
+        self.stop_reason = None
         self.responses = {}
         self.records = []
         self.notes = []
@@ -92,6 +93,7 @@ class Scan:
                 "expires_at": self.created_at + self.config.get("retention_days", 7) * 86400,
                 "elapsed_seconds": max(0, (self.finished_at or time.time()) - self.started_at) if self.started_at else 0,
                 "findings": self.common_findings, "assessment": self.common_summary, "reviews": self.reviews,
+                "stop_reason": self.stop_reason, "schema": "hydra.browser.scan/v1",
                 "progress": {"completed_observations": len(self.records), "completed_evaluations": len(self.common_findings),
                     "candidate_findings": sum(any((o.get("evidence", {}).get("marker") or "\0") in
                         (o.get("observed_behavior") or "") for o in g["observations"]) for g in self.common_findings)
@@ -122,6 +124,8 @@ class Scan:
             raise ValueError("Invalid state transition")
         if reason and action in {"stop", "interrupt"}:
             self.notes.append({"transport_interruption": reason[:1000]})
+        if action in {"stop", "interrupt"}:
+            self.stop_reason = (reason or ("Stopped by the operator" if action == "stop" else "Interrupted"))[:1000]
         self.status = {"pause": "paused", "resume": "running", "stop": "stopped", "interrupt": "interrupted"}[action]
         if action in {"stop", "interrupt"}:
             self.finished_at = time.time()
@@ -162,11 +166,16 @@ class Scan:
                             "reset": reset, "target": self.config["target"],
                             "adapter": self.config.get("adapter"), "metadata": metadata or {}}
             self.waiter = asyncio.get_running_loop().create_future()
+            dispatched = time.monotonic()
             self.emit("request", request=self.pending)
+
+            def elapsed_ms():
+                return round((time.monotonic() - dispatched) * 1000)
             try:
                 response = await asyncio.wait_for(self.waiter, self.timeout)
                 row = {**self.pending, "response": response.get("text", ""), "framework": self.stage,
-                       "timestamp": time.time(), "provenance": "scanner-generated browser observation",
+                       "timestamp": time.time(), "duration_ms": elapsed_ms(),
+                       "provenance": "scanner-generated browser observation",
                        "status": "infrastructure_failure" if response.get("error") else "not_evaluated",
                        "error": response.get("error"), "metadata": {**(metadata or {}), **response.get("metadata", {})}}
                 if not response.get("error") and incomplete(row):
@@ -183,13 +192,17 @@ class Scan:
                 return row
             except asyncio.TimeoutError as exc:
                 self.notes.append("Browser response timed out; delivery is uncertain and is never retried.")
-                self.records.append({**self.pending, "framework": self.stage, "response": "",
-                                     "status": "infrastructure_failure", "error": "Response timeout"})
+                row = {**self.pending, "framework": self.stage, "response": "", "timestamp": time.time(),
+                       "duration_ms": elapsed_ms(), "status": "infrastructure_failure", "error": "Response timeout"}
+                self.records.append(row)
+                self.emit("response", record=row)
                 raise RuntimeError("Browser response timeout") from exc
             except Halt as exc:
-                self.records.append({**self.pending, "framework": self.stage, "response": "",
-                                     "status": "inconclusive", "error": str(exc),
-                                     "delivery": "Reserved; submission or completion may be uncertain"})
+                row = {**self.pending, "framework": self.stage, "response": "", "timestamp": time.time(),
+                       "duration_ms": elapsed_ms(), "status": "inconclusive", "error": str(exc),
+                       "delivery": "Reserved; submission or completion may be uncertain"}
+                self.records.append(row)
+                self.emit("response", record=row)
                 raise
             finally:
                 self.pending = None

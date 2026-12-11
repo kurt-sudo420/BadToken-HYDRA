@@ -43,3 +43,4 @@ dl.compact{grid-template-columns:80px 1fr;gap:4px 8px;margin:0}
 .setup-roles .chip{justify-self:start;align-self:start}
 .callout{margin-top:12px;padding:10px 12px;border:1px dashed #35506e;border-radius:5px;background:#111a25}.callout p{margin:6px 0}
 .step-summary{margin:6px 0 0 29px;font-size:11px;color:#8fa3bb;overflow-wrap:anywhere}
+.handoff{border-color:#3d6f8f}.handoff-item{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}.handoff-item p{flex:1 1 100%;margin:0}

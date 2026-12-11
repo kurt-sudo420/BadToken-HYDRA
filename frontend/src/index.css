@@ -585,3 +585,30 @@ a.hbar-row:hover, button.hbar-row:hover { background: var(--color-hover); color:
   :root { --color-bg: #fff; --color-surface: #fff; --color-raised: #f2f4f7; --color-ink: #111; --color-ink-2: #333; --color-ink-3: #555; --color-line: #ccc; }
   .content { padding: 0; } .card { break-inside: avoid; }
 }
+
+/* ---------- Browser scanner (HYDRA Live control plane) ---------- */
+.btn-danger { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: var(--radius); background: var(--color-crit); color: #fff !important; font-weight: 600; font-size: 12.5px; border: 0; white-space: nowrap; }
+.btn-danger:hover:not(:disabled) { filter: brightness(1.08); }
+.btn-danger:disabled, .btn-primary:disabled { opacity: .45; cursor: not-allowed; }
+.emergency-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 14px; margin-bottom: var(--gap); border: 1px solid var(--color-line); border-left: 3px solid var(--color-crit); border-radius: var(--radius); background: var(--color-surface); font-size: 12.5px; color: var(--color-ink-2); }
+.emergency-bar > span:first-of-type { flex: 1 1 320px; }
+.emergency-bar.is-active { background: color-mix(in srgb, var(--color-crit) 14%, var(--color-surface)); color: var(--color-ink); }
+.emergency-bar.is-active strong { color: var(--color-crit-ink); text-transform: uppercase; letter-spacing: .04em; }
+.meter { height: 6px; border-radius: 3px; background: var(--color-line); overflow: hidden; margin-top: 4px; }
+.meter > span { display: block; height: 100%; background: var(--color-accent); transition: width .4s ease; }
+.finding-card { border: 1px solid var(--color-line); border-left-width: 3px; border-radius: var(--radius); padding: 10px 12px; margin-bottom: 8px; background: var(--color-surface); font-size: 12.5px; }
+.finding-card > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; cursor: pointer; }
+.finding-card.finding-verified { border-left-color: var(--color-crit); }
+.finding-card.finding-suspected { border-left-color: var(--color-warn, #d97706); }
+.finding-card.finding-duplicate { opacity: .8; }
+.finding-body h4 { margin: 12px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--color-ink-3); }
+.evidence-row { margin-bottom: 8px; }
+pre.untrusted { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; margin: 4px 0 0; padding: 10px; border: 1px solid var(--color-line); border-radius: var(--radius); background: color-mix(in srgb, var(--color-surface) 60%, black); font-size: 12px; }
+ol.transcript { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.transcript .turn { padding: 6px 8px; border-radius: var(--radius); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.transcript .turn-user { background: color-mix(in srgb, var(--color-accent) 8%, transparent); }
+.transcript .turn-assistant { background: color-mix(in srgb, var(--color-violet) 8%, transparent); }
+.transcript .turn-error { border: 1px dashed var(--color-crit); }
+.transcript-box { border: 1px solid var(--color-line); border-radius: var(--radius); padding: 8px 10px; }
+.transcript-box > summary { cursor: pointer; font-size: 12.5px; color: var(--color-ink-2); }
+ul.plain-list { list-style: none; margin: 0; padding: 0; }
