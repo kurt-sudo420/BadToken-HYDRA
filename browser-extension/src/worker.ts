@@ -1,7 +1,7 @@
 import {httpBase,wsBase,storedPort,validPort} from './lib/connection.ts';
 type Binding={id:string;tab:number;target:string;pageId?:string};
 let binding:Binding|undefined,socket:WebSocket|undefined,token='',retry:ReturnType<typeof setTimeout>|undefined,port=8766;
-let handling=new Set<string>(),stopping=false,inflight:string|undefined,presenceAt=0;
+let handling=new Set<string>(),stopping=false,inflight:string|undefined,presenceAt=0,recovering:number|undefined;
 let initialized:Promise<void>=Promise.resolve();
 const terminal=(s:string)=>['completed','failed','stopped','interrupted'].includes(s);
 const CONTRACT='hydra.browser/v3';
@@ -15,6 +15,43 @@ function presence(current?:Binding){
  const version=chrome.runtime.getManifest?.().version??'';
  void api('/api/extension/presence',{surface:'worker',extension_version:version,contract:CONTRACT,bound_scan:current?.id??null,
   tab_origin:current?new URL(current.target).origin:null,profiles:[]}).catch(()=>{});
+}
+// What a reloaded page must not show again: earlier prompts, answers and conversation identities of this scan.
+// Taken from the backend snapshot the worker already holds; never persisted beyond the session.
+function priorConversations(snapshot:any){
+ const records:any[]=(snapshot?.records??[]).slice(-50);
+ return {prompts:records.map(r=>r.prompt).filter((t:unknown)=>typeof t==='string'),
+  answers:records.map(r=>r.response).filter((t:unknown)=>typeof t==='string'&&t),
+  identity_keys:records.flatMap(r=>[r.metadata?.lifecycle?.identity,r.metadata?.lifecycle?.identity_after]).filter((k:unknown)=>typeof k==='string'&&k)};
+}
+async function loaded(tabId:number,target:string){
+ for(const until=Date.now()+20000;Date.now()<until;await new Promise(r=>setTimeout(r,200))){
+  const tab=await chrome.tabs.get(tabId);
+  if(!tab.url||new URL(tab.url).origin!==new URL(target).origin)throw new Error('Target left approved origin during reset [ORIGIN_CHANGED]');
+  if(tab.status==='complete')return tab.url;
+ }
+ throw new Error('The page did not finish loading within 20 s after New chat; no prompt was sent [RESET_NAVIGATION_TIMEOUT]');
+}
+// Deliver one request. Some sites reload the whole page on New chat, which destroys the content script while
+// the reset is still running. The adapter writes its submission ledger before clicking Send, so a missing ledger
+// proves nothing was submitted: the reloaded page is re-checked as a fresh conversation and the request runs there.
+// A page that goes away after submission is never replayed.
+async function deliver(current:Binding,job:any,snapshot:any){
+ recovering=current.tab;
+ try{
+  return await chrome.tabs.sendMessage(current.tab,{type:'request',job});
+ }catch(e){
+  const ledgerKey='hydra-request-'+job.id,ledger=(await chrome.storage.local.get(ledgerKey))[ledgerKey];
+  if(ledger)throw new Error('The page navigated after the prompt was submitted; uncertain requests are not replayed [DELIVERY_UNCERTAIN]');
+  if(!job.reset)throw new Error('The page navigated during a continuing conversation; history is not replayed [CONVERSATION_LOST]');
+  if(binding?.id!==current.id||stopping)throw e;
+  const url=await loaded(current.tab,current.target);
+  await chrome.scripting.executeScript({target:{tabId:current.tab},files:['adapter.js']});
+  current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'})).page_id;
+  await chrome.storage.session.set({binding:current});
+  // One recovery per request: a page that reloads again during the re-checked reset fails closed.
+  return await chrome.tabs.sendMessage(current.tab,{type:'request',job:{...job,target:url,after_navigation:priorConversations(snapshot)}});
+ }finally{recovering=undefined;}
 }
 // A scan that ended remotely (dashboard stop, emergency stop, runtime budget) must also stop the page work in flight.
 async function settle(current:Binding){
@@ -49,7 +86,7 @@ async function handle(snapshot:any,events:any[]){
   await chrome.storage.session.set({activity:{request_id:job.id,phase:'delivering',started:Date.now()}});
   if(binding?.id!==current.id||stopping)return; // Stop may have arrived during async preparation.
   presence(current);inflight=job.id;
-  const response=saved?.response??await chrome.tabs.sendMessage(current.tab,{type:'request',job});
+  const response=saved?.response??await deliver(current,job,snapshot);
   if(inflight===job.id)inflight=undefined;
   if(binding?.id!==current.id||stopping)return; // A cancelled older request cannot affect a newer scan.
   await chrome.storage.session.set({[key]:{response},activity:{request_id:job.id,phase:response?.error?'failed':'captured',finished:Date.now(),
@@ -94,7 +131,7 @@ chrome.tabs.onRemoved.addListener(id=>{if(binding?.tab===id)void interrupt('Targ
 chrome.tabs.onUpdated.addListener((id,change)=>{
  if(binding?.tab!==id)return;
  if(change.url&&new URL(change.url).origin!==new URL(binding.target).origin){void interrupt('Target left the approved origin. [ORIGIN_CHANGED]');return;}
- if(change.status){const current=binding;void chrome.tabs.sendMessage(id,{type:'identity'}).then(reply=>{if(binding?.id===current.id&&reply?.page_id!==current.pageId)void interrupt('Target document changed; validate again. [DELIVERY_UNCERTAIN]');}).catch(()=>{if(binding?.id===current.id)void interrupt('Target page refreshed or navigated; create a new assessment. [DELIVERY_UNCERTAIN]');});}
+ if(change.status&&recovering!==id){const current=binding;void chrome.tabs.sendMessage(id,{type:'identity'}).then(reply=>{if(binding?.id===current.id&&reply?.page_id!==current.pageId)void interrupt('Target document changed; validate again. [DELIVERY_UNCERTAIN]');}).catch(()=>{if(binding?.id===current.id)void interrupt('Target page refreshed or navigated; create a new assessment. [DELIVERY_UNCERTAIN]');});}
 });
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
  // Webpage/content scripts must never gain access to worker control or the token.

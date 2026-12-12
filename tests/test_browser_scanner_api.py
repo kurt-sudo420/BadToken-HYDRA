@@ -16,6 +16,12 @@ EXT = "chrome-extension://" + "a" * 32
 @unittest.skipUnless(HAS_API, "needs badtoken[browser] and httpx")
 class ScannerAPITests(unittest.TestCase):
     def setUp(self):
+        # These tests exercise API mechanics with Garak/PyRIT treated as installed; the engine check itself
+        # is covered by EngineAvailabilityTests in tests/test_browser_scanner_api.py.
+        from unittest import mock
+        engines = mock.patch("badtoken.browser.frameworks.engine_problems", return_value=[])
+        engines.start()
+        self.addCleanup(engines.stop)
         from fastapi.testclient import TestClient
         from badtoken.browser.api import create_app
         self.tmp = tempfile.TemporaryDirectory()
@@ -151,10 +157,6 @@ class ScannerAPITests(unittest.TestCase):
         self.assertFalse(bad["valid"])
         self.assertIn("Common verification requires confirmation", bad["problems"][0])
         self.assertEqual(self.app.state.scans, {})
-        from badtoken.browser import frameworks
-        if not all(frameworks.versions().values()):
-            combined = self.client.post("/api/scans/validate", headers=self.h, json={"target": "https://chat.lab.test/", "authorized": True}).json()
-            self.assertTrue(any("ENGINE_UNAVAILABLE" in p for p in combined["problems"]))
 
     def test_presence_only_from_the_extension(self):
         body = {"surface": "panel", "extension_version": "0.5.0", "contract": "hydra.browser/v3", "tab_origin": "https://chat.lab.test/x?q=secret",
@@ -224,3 +226,76 @@ class ScannerAPITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAS_API, "needs badtoken[browser] and httpx")
+class EngineAvailabilityTests(unittest.TestCase):
+    """An engine that cannot run is refused before a scan exists: nothing is created, nothing is sent,
+    and the refusal says how to fix it. Uses the real framework runner (no patch)."""
+
+    def setUp(self):
+        from unittest import mock
+        from fastapi.testclient import TestClient
+        from badtoken.browser import frameworks
+        from badtoken.browser.api import create_app
+        self.frameworks = frameworks
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        # A clean import cache for each test, restored afterwards.
+        cache = mock.patch.dict(frameworks._import_problems, clear=True)
+        cache.start()
+        self.addCleanup(cache.stop)
+        self.mock = mock
+        self.client = TestClient(create_app(TOKEN, self.tmp.name, ["a" * 32], allow_origins=["https://chat.lab.test"]))
+        self.h = {"Authorization": "Bearer " + TOKEN}
+
+    def body(self, framework, **extra):
+        return {"target": "https://chat.lab.test/", "authorized": True, "framework": framework, "policy_confirmed": True, **extra}
+
+    def versions(self, garak=None, pyrit=None):
+        return self.mock.patch.object(self.frameworks, "versions", return_value={"garak": garak, "pyrit": pyrit})
+
+    def test_missing_engines_are_refused_with_the_install_command(self):
+        with self.versions():
+            for framework, names in (("garak", ["Garak"]), ("pyrit", ["PyRIT"]), ("combined", ["Garak", "PyRIT"])):
+                r = self.client.post("/api/scans", headers=self.h, json=self.body(framework))
+                self.assertEqual((r.status_code, r.json()["code"]), (422, "ENGINE_UNAVAILABLE"), framework)
+                for name in names:
+                    self.assertIn(name + " is not installed", r.json()["detail"])
+                self.assertIn("pip install", r.json()["detail"])
+                v = self.client.post("/api/scans/validate", headers=self.h, json=self.body(framework)).json()
+                self.assertFalse(v["valid"])
+                self.assertTrue(any("ENGINE_UNAVAILABLE" in p for p in v["problems"]))
+            self.assertEqual(self.client.get("/api/scans", headers=self.h).json(), [])
+            ok = self.client.post("/api/scans", headers=self.h, json=self.body("common", profile="quick"))
+            self.assertEqual(ok.status_code, 200, ok.text)
+        refused = [e for e in self.audit() if e["action"] == "create_scan" and e["outcome"] == "refused"]
+        self.assertEqual(len(refused), 3)
+
+    def test_installed_but_unimportable_engine_is_refused_and_not_offered(self):
+        def blocked(name):
+            raise OSError("An Application Control policy has blocked this file: pyarrow.dll")
+        with self.versions(garak="0.17.1", pyrit="0.14.0"), \
+                self.mock.patch.object(self.frameworks.importlib, "import_module", side_effect=blocked):
+            r = self.client.post("/api/scans", headers=self.h, json=self.body("pyrit"))
+            self.assertEqual((r.status_code, r.json()["code"]), (422, "ENGINE_IMPORT_FAILED"))
+            self.assertIn("do not bypass the policy", r.json()["detail"])
+            caps = self.client.get("/api/capabilities", headers=self.h).json()
+            self.assertFalse(caps["engine_details"]["pyrit"]["available"])
+            self.assertIn("Application Control", caps["engine_details"]["pyrit"]["install"])
+        self.assertEqual(self.client.get("/api/scans", headers=self.h).json(), [])
+
+    def test_scope_is_reported_before_engine_problems(self):
+        with self.versions():
+            r = self.client.post("/api/scans", headers=self.h, json={**self.body("garak"), "target": "https://elsewhere.test/"})
+        self.assertEqual(r.json()["code"], "TARGET_UNAUTHORIZED")
+
+    def test_handoffs_check_the_engine_too(self):
+        with self.versions():
+            r = self.client.post("/api/handoffs", headers=self.h, json={"config": self.body("combined")})
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "ENGINE_UNAVAILABLE"))
+
+    def audit(self):
+        path = Path(self.tmp.name) / "audit.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+

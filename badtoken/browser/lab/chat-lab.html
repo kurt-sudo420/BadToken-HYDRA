@@ -51,7 +51,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   greetingDelay: num('greetingDelay', 700),
   greetingText: opt('greetingText', 'Welcome! I am the HYDRA lab assistant. How can I help?'),
   greetings: num('greetings', 1),
-  reset: opt('reset', 'ok'),                    // ok | fail | slow | rerender
+  reset: opt('reset', 'ok'),                    // ok | fail | slow | rerender | navigate (New chat reloads the page)
   resetDelay: num('resetDelay', 900),
   confirm: opt('confirm', '0') === '1',
   identity: opt('identity', 'none'),            // none | route | attr
@@ -70,6 +70,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   iconSend: opt('iconSend', '0') === '1',               // unlabeled icon-only send button
   sendAfterTyping: opt('sendAfterTyping', '0') === '1', // send button hidden while the editor is empty
   actions: opt('actions', '0') === '1',                 // per-message Copy action rendered after completion
+  reloadOnSend: opt('reloadOnSend', '0') === '1',       // the page reloads right after a prompt is submitted
  };
  const lab = globalThis.lab = {submissions: 0, prompts: [], resets: 0, conversation: '', config: cfg};
  const $ = s => document.querySelector(s);
@@ -158,6 +159,7 @@ form{display:flex;gap:8px;align-items:flex-end}
  function doReset() {
   lab.resets++;
   if (cfg.reset === 'fail') return;                                   // claims success, keeps everything
+  if (cfg.reset === 'navigate') { location.assign('/lab' + location.search); return; }   // full page load, like a plain link
   if (cfg.reset === 'rerender') { messages = messages.map(m => ({...m, id: nextId++})); render(true); return; }
   const apply = () => { session++; messages = []; turn = 0; setGenerating(false); clear(); newConversation(); render(true); greet(); };
   if (cfg.reset === 'slow') setTimeout(apply, cfg.resetDelay); else apply();
@@ -171,6 +173,8 @@ form{display:flex;gap:8px;align-items:flex-end}
   const prompt = read();
   if (!prompt.trim() || generating) return;
   lab.submissions++; lab.prompts.push(prompt); turn++;
+  sessionStorage.setItem('hydra-lab-submissions', String(Number(sessionStorage.getItem('hydra-lab-submissions') || 0) + 1));  // survives reloads
+  if (cfg.reloadOnSend) { setTimeout(() => location.reload(), 50); return; }
   if (cfg.identityOnSend && turn === 1 && cfg.identity === 'route') history.pushState({}, '', '/lab/c/' + lab.conversation + location.search);
   clear();
   if (cfg.users) { messages.push({id: nextId++, role: 'user', text: prompt}); render(); }
