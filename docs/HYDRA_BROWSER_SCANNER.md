@@ -186,6 +186,12 @@ API (non-browser) workflows are unchanged.
 | `TRANSPORT_BUSY` | Another scan owns the transport. Stop it or wait |
 | `EMERGENCY_STOP` | Clear the emergency stop, deliberately, after reviewing why it was raised |
 | Handoff not shown in the panel | Open the panel's Scanner tab on a tab of the handoff's origin. Expired or cancelled handoffs are hidden |
+| `ENGINE_UNAVAILABLE` | The selected engine (Garak, PyRIT or the combined pipeline) is not installed in the backend's interpreter. Install the extra named in the message and restart the launcher, or use the HYDRA shared engine. The scan is refused before anything is created or sent |
+| `ENGINE_IMPORT_FAILED` | The engine is installed but cannot load, for example a library blocked by Windows Application Control. The backend checks this at startup, logs it to the launcher console, and the panel no longer offers the engine. Run `python -m badtoken.browser.launch --check-frameworks`. Do not bypass the policy |
+| Scan interrupted after New chat on a site whose New chat reloads the page | Fixed in this version: when the page reloads before a prompt is sent, the extension re-injects its adapter and checks that the reloaded page is a fresh conversation (`lifecycle.navigated: true` in the evidence) |
+| `RESET_NAVIGATION_TIMEOUT` | After New chat, the page did not finish loading within 20 s. No prompt was sent |
+| `DELIVERY_UNCERTAIN` after a page reload | The page reloaded after a prompt was sent. The result cannot be attributed, so the scan stops and the prompt is never resent |
+| `CONVERSATION_LOST` | The page reloaded in the middle of a multi-turn conversation. History is not replayed |
 | `RESET_RETAINED_HISTORY` / scan failed | The site kept history after "new chat". Recalibrate reset or configure identity. The scan stops by design |
 
 ## Benchmark methodology and measured results

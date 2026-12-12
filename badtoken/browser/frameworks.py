@@ -2,6 +2,8 @@
 import asyncio
 import importlib
 import importlib.metadata
+import logging
+import threading
 import uuid
 from ..pyrit_adapter import stored_role
 from .state import Halt, TERMINAL, incomplete
@@ -15,6 +17,66 @@ def versions():
         except importlib.metadata.PackageNotFoundError:
             result[name] = None
     return result
+
+
+_import_problems: dict[str, str | None] = {}
+_import_lock = threading.Lock()
+_MODULES = {"garak": "garak._plugins", "pyrit": "pyrit.prompt_target"}
+_EXTRAS = {"garak": "scan", "pyrit": "redteam"}
+_LABELS = {"garak": "Garak", "pyrit": "PyRIT"}
+
+
+def engine_problems(framework):
+    """Why the selected engine cannot run in this backend, checked before any prompt is sent.
+
+    Installed metadata is not enough: a framework can be installed and still fail to import (for
+    example a DLL blocked by Windows Application Control). The import is tried once per process;
+    the result, success or failure, is cached until the launcher restarts. Empty when usable."""
+    needed = {"garak": ["garak"], "pyrit": ["pyrit"], "combined": ["garak", "pyrit"]}.get(framework, [])
+    found = versions()
+    problems = []
+    for name in needed:
+        label = _LABELS[name]
+        if not found[name]:
+            problems.append(f"{label} is not installed on this backend. Install it with "
+                            f"python -m pip install -e \".[browser,{_EXTRAS[name]}]\" and restart the launcher, "
+                            "or choose the HYDRA shared engine [ENGINE_UNAVAILABLE]")
+            continue
+        with _import_lock:
+            checked = name in _import_problems
+        if not checked:
+            try:
+                importlib.import_module(_MODULES[name])
+                with _import_lock:
+                    _import_problems[name] = None
+            except Exception as exc:  # any import failure, including OSError from a blocked DLL
+                detail = f"{type(exc).__name__}: {exc}"[:240]
+                hint = (" Windows Application Control blocked one of its libraries; do not bypass the policy: use an "
+                        "approved environment such as Linux or WSL, or ask your administrator."
+                        if "Application Control" in detail else
+                        " Run python -m badtoken.browser.launch --check-frameworks for details.")
+                with _import_lock:
+                    _import_problems[name] = (f"{label} {found[name]} is installed but failed to import ({detail}).{hint}"
+                                              " [ENGINE_IMPORT_FAILED]")
+        if _import_problems.get(name):
+            problems.append(_import_problems[name])
+    return problems
+
+
+def known_import_problem(name):
+    """A cached import failure for an installed framework, without importing anything (None if unknown or fine)."""
+    with _import_lock:
+        return _import_problems.get(name)
+
+
+def warm_engine_checks():
+    """Import installed frameworks once in the background at startup, so the first Scan is not slowed by it."""
+    def run():
+        for name in ("garak", "pyrit"):
+            if versions()[name]:
+                for problem in engine_problems(name):
+                    logging.getLogger("hydra.browser").warning("%s", problem)
+    threading.Thread(target=run, name="hydra-engine-check", daemon=True).start()
 
 
 def catalog():

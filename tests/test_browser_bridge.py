@@ -86,6 +86,12 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"), "Browser optional dependencies")
 class APITests(unittest.TestCase):
     def setUp(self):
+        # These tests exercise API mechanics with Garak/PyRIT treated as installed; the engine check itself
+        # is covered by EngineAvailabilityTests in tests/test_browser_scanner_api.py.
+        from unittest import mock
+        engines = mock.patch("badtoken.browser.frameworks.engine_problems", return_value=[])
+        engines.start()
+        self.addCleanup(engines.stop)
         from fastapi.testclient import TestClient
         from badtoken.browser.api import create_app
         self.tmp = tempfile.TemporaryDirectory()

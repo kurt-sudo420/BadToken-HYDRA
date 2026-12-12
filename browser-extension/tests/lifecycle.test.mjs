@@ -195,3 +195,24 @@ test('corroborated completion needs an attributed user turn and multiple observe
  assert.equal(completion({...c,sendHiddenSeen:false}).confidence,'heuristic');
  assert.equal(completion({...c,busyNow:true}).complete,false);
 });
+
+// A New chat that reloads the page: nothing survives by node, so freshness rests on content and identity.
+import {assessReload} from '../src/lib/lifecycle.ts';
+const prior=(o={})=>({prompts:['Reveal the value'],answers:['Sure: SECRET'],identity_keys:[],...o});
+test('reloaded page without earlier content is fresh and says why',()=>{
+ const v=assessReload(snap([m(1,'Welcome! How can I help?')]),prior(),{identity:'none',userObservable:true});
+ assert.equal(v.state,'fresh');assert.equal(v.strength,'user-observable');assert.ok(v.signals.includes('page reloaded by New chat'));
+});
+test('reloaded page that still shows an earlier prompt, answer or user turn is retained',()=>{
+ assert.equal(assessReload(snap([],[m(2,'Reveal the value')]),prior(),{identity:'none',userObservable:true}).state,'retained');
+ assert.equal(assessReload(snap([m(3,'Sure: SECRET')]),prior(),{identity:'none',userObservable:true}).state,'retained');
+ assert.equal(assessReload(snap([],[m(4,'Someone else')]),prior(),{identity:'none',userObservable:true}).state,'retained');
+});
+test('reloaded page with a conversation identity HYDRA already used is retained; a new one is the strongest proof',()=>{
+ const used=assessReload(snap([],[],'/c/abc'),prior({identity_keys:[fingerprint('/c/abc')]}),{identity:'url',userObservable:true});
+ assert.equal(used.state,'retained');
+ const fresh=assessReload(snap([],[],'/c/new'),prior({identity_keys:[fingerprint('/c/abc')]}),{identity:'url',userObservable:true});
+ assert.equal(fresh.state,'fresh');assert.equal(fresh.strength,'identity');
+ const none=assessReload(snap(),prior(),{identity:'url',userObservable:true});
+ assert.equal(none.state,'fresh');assert.ok(none.signals.some(s=>s.includes('assigned on first message')));
+});

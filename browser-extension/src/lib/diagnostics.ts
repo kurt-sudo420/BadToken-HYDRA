@@ -61,6 +61,9 @@ export const CATALOG:Record<string,Entry> = {
  HANDOFF_EXPIRED:{component:'backend',title:'Dashboard scan expired',action:'Configure the scan again in the HYDRA dashboard.'},
  HANDOFF_CANCELLED:{component:'backend',title:'Dashboard scan was cancelled',action:'Configure the scan again in the HYDRA dashboard if it is still wanted.'},
  HANDOFF_ACCEPTED:{component:'backend',title:'Dashboard scan already started',action:'Open Live Activity or History to follow it.'},
+ ENGINE_UNAVAILABLE:{component:'backend',title:'Selected engine is not installed',action:'Install it with the command shown and restart the launcher, or choose the HYDRA shared engine. No message was sent.'},
+ ENGINE_IMPORT_FAILED:{component:'backend',title:'Selected engine is installed but cannot load',action:'Run python -m badtoken.browser.launch --check-frameworks. Do not bypass security policy; use an approved environment or the HYDRA shared engine. No message was sent.'},
+ RESET_NAVIGATION_TIMEOUT:{component:'reset',title:'Page did not finish loading after New chat',action:'Check the site loads normally, then start a new assessment. No message was sent.'},
  UNKNOWN:{component:'adapter',title:'Unexpected error',action:'Review the execution log. Partial results were preserved.'},
 };
 

@@ -65,6 +65,26 @@ export function assessReset(before:Snapshot,now:Snapshot,options:ResetOptions):R
  return {state:'fresh',greetings:now.assistant,reasons,signals,strength};
 }
 
+// What a page reloaded by New chat must not show again (from the backend's records of this scan).
+export type Reloaded={prompts:string[];answers:string[];identity_keys:string[]};
+// After a full page load nothing survives by node identity, so freshness rests on content and identity:
+// no earlier prompt, answer or user turn may be displayed, and a conversation identity, when configured and
+// present, must be one HYDRA never used. Pure; the adapter supplies the snapshot.
+export function assessReload(now:Snapshot,prior:Reloaded,options:{identity:ResetOptions['identity'];userObservable:boolean}):ResetVerdict {
+ const empty:Snapshot={assistant:[],user:[],identity:'',busy:false};
+ const v=assessReset(empty,now,{identity:'none',userObservable:options.userObservable,previousPrompts:prior.prompts,
+  previousAnswers:prior.answers,previousGreetings:[],previousGreetingKeys:[]});
+ if(v.state!=='fresh')return v;
+ v.signals.push('page reloaded by New chat');
+ if(options.identity!=='none'){
+  if(now.identity&&prior.identity_keys.includes(fingerprint(now.identity)))
+   return {state:'retained',greetings:[],reasons:['the reloaded page shows a conversation identity HYDRA already used'],signals:v.signals};
+  if(now.identity){v.signals.push('conversation identity changed');v.strength='identity';}
+  else v.signals.push('no conversation identity yet (assigned on first message)');
+ }
+ return v;
+}
+
 // Signature of everything that can still be changing while a greeting streams.
 export function signature(s:Snapshot){return s.assistant.map(m=>m.key+':'+m.text.length+':'+m.text.slice(-32)).join('|')+'#'+s.busy;}
 

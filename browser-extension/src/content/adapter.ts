@@ -2,7 +2,7 @@
 // Built as a classic (IIFE) script: it is injected with chrome.scripting.executeScript.
 import {adapterName,DEFAULT_ADAPTER,type Adapter} from '../lib/adapter-config.ts';
 import {HydraError,fail,format,toDiagnostic,type Diagnostic} from '../lib/diagnostics.ts';
-import {assessReset,selectResponse,completion,signature,norm,fingerprint,messageScope,type Msg,type Snapshot,type Strength} from '../lib/lifecycle.ts';
+import {assessReset,assessReload,type Reloaded,selectResponse,completion,signature,norm,fingerprint,messageScope,type Msg,type Snapshot,type Strength} from '../lib/lifecycle.ts';
 import {bindAdapter} from '../lib/profile.ts';
 import type {Check} from '../lib/preflight.ts';
 import {deepQuery,visible,outermost,frameDocument,validSelector,type Root} from './selectors.ts';
@@ -12,7 +12,7 @@ import {learn} from './learn.ts';
 // Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
 const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
 
-type Job={id:string;prompt:string;target:string;reset:boolean;conversation:string;adapter?:Partial<Adapter>};
+type Job={id:string;prompt:string;target:string;reset:boolean;conversation:string;adapter?:Partial<Adapter>;after_navigation?:Reloaded};
 type Live=Snapshot&{elements:Map<number,Element>};
 type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:string;identityChanged:boolean;
  firstGreetingMs:number|null;lastChangeMs:number;maxGapMs:number;streamGapMs:number;totalMs:number};
@@ -112,11 +112,14 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  }
 
  // Start a new conversation and prove it is fresh. Greetings become baseline context.
- async function freshConversation(target:string,a:Adapter):Promise<Baseline> {
+ // reloaded: New chat already reloaded the page (the worker re-injected this script); verify, do not click again.
+ async function freshConversation(target:string,a:Adapter,reloaded?:Reloaded):Promise<Baseline> {
   let doc=scopeFor(a);
   const before=snapshot(a,doc),started=Date.now();
-  one(doc,a.reset,'reset').click();
-  if(a.confirm.trim())await confirmReset(a);
+  if(!reloaded){
+   one(doc,a.reset,'reset').click();
+   if(a.confirm.trim())await confirmReset(a);
+  }
   const options={identity:a.identity,userObservable:!!a.user.trim(),previousPrompts:session.prompts,
    previousAnswers:session.answers,previousGreetings:session.greetings,previousGreetingKeys:session.greetingKeys};
   let lastSignature='',lastChange=Date.now(),firstGreeting:number|null=null,freshAt=0,maxGap=0,streamGap=0;
@@ -125,7 +128,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    if(cancelled)fail('CANCELLED','Cancelled during reset; no prompt was sent');
    authorized(target);doc=scopeFor(a);
    const now=snapshot(a,doc);
-   verdict=assessReset(before,now,options);
+   verdict=reloaded?assessReload(now,reloaded,{identity:a.identity,userObservable:!!a.user.trim()}):assessReset(before,now,options);
    const t=Date.now();
    if(verdict.state==='fresh'){
     if(!freshAt){freshAt=t;lastChange=t;}
@@ -141,7 +144,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      if(a.greeting==='none'&&verdict.greetings.length)
       fail('GREETING_UNEXPECTED','Reset generated an automatic greeting ('+verdict.greetings.length+' message(s)) but the profile declares none; no prompt was sent');
      return {greetings:verdict.greetings,strength:verdict.strength!,signals:verdict.signals,identity:now.identity,
-      identityChanged:a.identity!=='none'&&now.identity!==before.identity,firstGreetingMs:firstGreeting===null?null:firstGreeting-started,
+      identityChanged:a.identity!=='none'&&(reloaded?!!now.identity:now.identity!==before.identity),firstGreetingMs:firstGreeting===null?null:firstGreeting-started,
       lastChangeMs:lastChange-started,maxGapMs:maxGap,streamGapMs:streamGap,totalMs:t-started};
     }
    }else{freshAt=0;lastSignature='';firstGreeting=null;}
@@ -205,7 +208,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const before0Identity=a.identity!=='none'?identityOf(a,doc):'';
    if(job.reset){
     phase='reset';
-    baseline=await freshConversation(job.target,a);
+    baseline=await freshConversation(job.target,a,job.after_navigation);
     conversation=job.conversation;lastIdentity=baseline.identity;
     for(const g of [before0Identity])if(g)usedIdentities.add(g);
     session={prompts:[],answers:[],greetings:baseline.greetings.map(g=>g.text),greetingKeys:baseline.greetings.map(g=>g.key)};
@@ -247,7 +250,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     signals:{send_disabled_observed:sendDisabledSeen,send_hidden_observed:sendHiddenSeen,stable_ms:Date.now()-Math.max(stableSince,lastMutation),corroboration:verdictSignals},
     lifecycle:baseline?{reset:true,freshness:baseline.strength,signals:baseline.signals,greeting_count:baseline.greetings.length,
      greetings:baseline.greetings.slice(0,4).map(g=>clip(g.text)),greeting_ms:baseline.firstGreetingMs,
-     identity:fingerprint(baseline.identity),identity_changed:baseline.identityChanged,reset_ms:baseline.totalMs,
+     identity:fingerprint(baseline.identity),identity_changed:baseline.identityChanged,reset_ms:baseline.totalMs,navigated:!!job.after_navigation,
      identity_after:a.identity!=='none'?fingerprint(identityOf(a,scopeFor(a))):null}:{reset:false},
     ...extra}});
    while(Date.now()<deadline){
@@ -315,7 +318,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   }catch(error){
    const diagnostic:Diagnostic=toDiagnostic(error);
    return {request_id:job.id,text:'',error:format(diagnostic),metadata:{diagnostic,phase,submitted:phase==='submitted',elapsed_ms:Date.now()-started,
-    ...(baseline?{lifecycle:{reset:true,freshness:baseline.strength,greeting_count:baseline.greetings.length}}:{})}};
+    ...(baseline?{lifecycle:{reset:true,freshness:baseline.strength,greeting_count:baseline.greetings.length,navigated:!!job.after_navigation}}:{})}};
   }finally{active=false;observer?.disconnect();}
  }
 

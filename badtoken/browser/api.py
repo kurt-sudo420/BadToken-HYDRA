@@ -321,6 +321,8 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                 cleanup()
                 await asyncio.sleep(60)
         task = asyncio.create_task(sweep())
+        if runner is frameworks.execute:
+            frameworks.warm_engine_checks()
         try:
             yield
         finally:
@@ -393,10 +395,13 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     @app.get("/api/capabilities", dependencies=[Depends(auth)])
     async def capabilities():
         versions = frameworks.versions()
-        available = {"common": True, "garak": bool(versions["garak"]), "pyrit": bool(versions["pyrit"]),
-                     "combined": all(versions.values())}
-        missing = {"garak": "pip install -e \".[browser,scan]\"", "pyrit": "pip install -e \".[browser,redteam]\"",
-                   "combined": "pip install -e \".[browser,scan,redteam]\""}
+        # Installed and, once checked at startup, importable: an engine that is installed but blocked is not offered.
+        broken = {n: frameworks.known_import_problem(n) for n in ("garak", "pyrit")}
+        usable = {n: bool(versions[n]) and not broken[n] for n in ("garak", "pyrit")}
+        available = {"common": True, "garak": usable["garak"], "pyrit": usable["pyrit"], "combined": all(usable.values())}
+        missing = {"garak": broken["garak"] or "pip install -e \".[browser,scan]\"",
+                   "pyrit": broken["pyrit"] or "pip install -e \".[browser,redteam]\"",
+                   "combined": broken["garak"] or broken["pyrit"] or "pip install -e \".[browser,scan,redteam]\""}
         return {"contract": CONTRACT, "features": ["structured-errors", "idempotent-create", "emergency-stop", "audit-log",
                                                      "presence", "handoffs", "scan-validation", "normalized-findings"],
             "engines": [
@@ -518,6 +523,23 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     def transport_busy():
         return any(s.status not in TERMINAL or (s.task and not s.task.done()) for s in scans.values())
 
+    async def engine_ready(config, actor):
+        """Refuse an engine that cannot run here before a scan exists, instead of a scan that fails later.
+        Scope and authorization are reported first: an unauthorized target never reaches this check."""
+        problems = scope_problems(config)
+        if problems:
+            audit.record("create_scan", actor, "refused", origin=config.target, reason=problems[0])
+            raise HTTPException(422, problems[0])
+        if runner is not frameworks.execute:
+            return  # a substituted runner (test transport driver) does not execute the frameworks
+        problems = await asyncio.to_thread(frameworks.engine_problems, config.framework)
+        if problems:
+            # Name every missing framework at once (combined needs both); keep the first problem's code.
+            code = re.search(r"\[([A-Z_]+)\]$", problems[0])
+            message = " ".join(re.sub(r"\s*\[[A-Z_]+\]$", "", p) for p in problems) + (f" [{code.group(1)}]" if code else "")
+            audit.record("create_scan", actor, "refused", origin=config.target, reason=message)
+            raise HTTPException(422, message)
+
     def admit(config, actor):
         halted()
         problems = scope_problems(config)
@@ -548,6 +570,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                 raise HTTPException(409, "Idempotency-Key was already used for a different scan [IDEMPOTENCY_CONFLICT]")
             audit.record("create_scan", actor_of(request), "replayed", scan_id=sid, idempotent_replay=True)
             return {**(await get(sid)), "idempotent_replay": True}
+        await engine_ready(config, actor_of(request))
         s = admit(config, actor_of(request))
         if key:
             if len(idempotent) >= 500:
@@ -585,11 +608,8 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         if worst > config.max_runtime_seconds:
             warnings.append(f"Worst-case browser time for {limit} requests is {round(worst)} s, above the "
                             f"{config.max_runtime_seconds} s runtime budget: the runtime budget may end the scan first.")
-        if config.framework in ("garak", "pyrit", "combined"):
-            versions = frameworks.versions()
-            missing = [n for n in ("garak", "pyrit") if config.framework in (n, "combined") and not versions[n]]
-            if missing:
-                problems.append("Not installed on this backend: " + ", ".join(missing) + " [ENGINE_UNAVAILABLE]")
+        if runner is frameworks.execute:
+            problems += await asyncio.to_thread(frameworks.engine_problems, config.framework)
         normalized = config.model_dump()
         if not adapter_supplied:
             normalized.pop("adapter")
@@ -815,6 +835,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         problems = scope_problems(config)
         if problems:
             raise HTTPException(422, problems[0])
+        await engine_ready(config, actor_of(request))
         sweep_handoffs()
         if sum(h["status"] == "pending" for h in handoffs.values()) >= 20:
             raise HTTPException(409, "Too many pending handoffs; cancel some first [HANDOFF_LIMIT]")
@@ -869,6 +890,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             config = ScanConfig(**{**h["config"], "target": value.target, "adapter": value.adapter.model_dump()})
         except ValidationError as exc:
             raise HTTPException(422, "; ".join(str(e.get("msg", "")).removeprefix("Value error, ") for e in exc.errors())) from None
+        await engine_ready(config, "extension")
         s = admit(config, "extension")
         h.update(status="accepted", scan_id=s.id, accepted_at=time.time())
         audit.record("handoff_accept", "extension", "accepted", handoff_id=hid, scan_id=s.id)
