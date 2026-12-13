@@ -12,9 +12,9 @@ export function Chip({status,children}:{status:CheckStatus|'info';children?:Reac
 
 export function DiagnosticView({d,role='alert',onDismiss}:{d:Diagnostic;role?:string;onDismiss?:()=>void}){
  return <div role={role} className="notice error diagnostic">
-  <div className="diag-head"><b>{title(d)}</b><code>{d.code}</code></div>
+  <div className="diag-head"><b>{title(d)}</b></div>
   <p className="diag-cause">{d.cause}</p>
-  <dl className="compact"><dt>Component</dt><dd>{d.component}</dd>{d.selector&&<><dt>Selector</dt><dd><code>{d.selector}</code></dd></>}<dt>Next step</dt><dd>{d.action}</dd></dl>
+  <p className="diag-action"><b>Next step:</b> {d.action}</p><details><summary>Error details</summary><code>{d.code}</code><dl className="compact"><dt>Component</dt><dd>{d.component}</dd>{d.selector&&<><dt>Selector</dt><dd><code>{d.selector}</code></dd></>}</dl></details>
   {onDismiss&&<button className="link" onClick={onDismiss}>Dismiss</button>}
  </div>;
 }

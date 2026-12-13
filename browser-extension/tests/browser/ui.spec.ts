@@ -1,3 +1,4 @@
+import {openPanelTab} from './helpers';
 // Panel-level regression: the actual side panel, service worker, content adapter and backend.
 import {test,expect,type Page} from '@playwright/test';
 import path from 'node:path';
@@ -17,11 +18,11 @@ test('greeting chatbot: detect, preflight, scan and verify through the panel (re
   // Streaming greeting on every new conversation, vulnerable synthetic policy, identity in the URL.
   await chat.goto(labUrl({greeting:'streaming',greetingDelay:150,speed:25,mode:'vulnerable',identity:'route'}));
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:1100});await panel.goto('chrome-extension://'+id+'/panel.html');
-  await panel.getByRole('tab',{name:'Settings',exact:true}).click();
+  await openPanelTab(panel,'Settings');
   await expect(panel.getByLabel('Backend port')).toHaveValue(String(PORT));
   await panel.getByLabel('Backend token').fill(token);await panel.getByRole('button',{name:'Connect backend',exact:true}).click();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();
+  await openPanelTab(panel,'Target');await chat.bringToFront();
   await expect(panel.locator('.url')).toContainText('https://chat.hydra.test/lab');
   await expect(chat.locator('[data-role="assistant"]')).toHaveCount(1);
   await panel.getByRole('button',{name:'Auto-detect controls',exact:true}).click();
@@ -42,7 +43,7 @@ test('greeting chatbot: detect, preflight, scan and verify through the panel (re
   await panel.getByRole('button',{name:'Authorize and save target',exact:true}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
   await expect(panel.locator('.profile')).toContainText('authorized');
   await shot(panel,'target');
-  await panel.getByRole('tab',{name:'Preflight',exact:true}).click();
+  await openPanelTab(panel,'Preflight');
   await panel.getByRole('button',{name:'Run passive preflight',exact:true}).click();
   const checks=panel.locator('.checks');
   await expect(checks).toContainText('Backend connectivity');await expect(checks).toContainText('Conversation freshness');
@@ -51,7 +52,7 @@ test('greeting chatbot: detect, preflight, scan and verify through the panel (re
   await expect(checks.locator('li').filter({hasText:'Automatic greeting'})).toContainText('Greeting expected');
   expect(await lab(chat)).toMatchObject({submissions:0});
   await shot(panel,'preflight');
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('0');
+  await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('0');
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   await expect(panel.getByText('running',{exact:true})).toBeVisible();
   const sid=(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id;
@@ -64,20 +65,21 @@ test('greeting chatbot: detect, preflight, scan and verify through the panel (re
    expect(r.metadata.completion).toBe('explicit-dom-marker');
   }
   expect((await lab(chat)).submissions).toBe(3);
+  await panel.getByText('Technical details',{exact:true}).click();
   await expect(panel.getByText('1 detected · baseline only, excluded from evidence')).toBeVisible();
   await shot(panel,'live-lifecycle');
   await fs.writeFile(path.join(root,'tmp/browser-ui-greeting-scan.json'),JSON.stringify({scope:'synthetic streaming-greeting chatbot; common engine through the real panel',
    status:result.status,reservations:result.reserved,finding:result.findings[0].status,
    records:result.records.map((r:any)=>({response:r.response,lifecycle:r.metadata.lifecycle,completion:r.metadata.completion}))},null,2));
   // Manual verification is recorded beside the machine verdict.
-  await panel.getByRole('tab',{name:'Findings',exact:true}).click();await panel.locator('details.finding').first().click();
+  await openPanelTab(panel,'Findings');await panel.locator('details.finding').first().click();
   await panel.getByLabel('Review note').fill('Reproduced manually in the lab');
   await panel.getByRole('button',{name:'Confirm manually',exact:true}).click();
   await expect(panel.getByText('Operator: operator confirmed')).toBeVisible();
   expect((await api('/scans/'+sid)).findings[0].status).toBe('confirmed');
   await shot(panel,'findings-review');
   // Profiles: export, delete, import (arrives unauthorized), never applied to another origin.
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();
+  await openPanelTab(panel,'Target');
   const download=panel.waitForEvent('download');await panel.getByRole('button',{name:'Export all',exact:true}).click();
   const file=await (await download).path();const exported=JSON.parse(await fs.readFile(file!,'utf8'));
   expect(exported.schema).toBe('hydra.adapter-profiles/v2');expect(exported.profiles[0].adapter.greeting).toBe('expected');
@@ -100,33 +102,37 @@ test('failures are explained: reset failure, bad token, backend unavailable, eme
   await routeLab(context);backend=await startBackend(id);
   const chat=await context.newPage();await chat.goto(labUrl({reset:'fail',history:1}));
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:1100});await panel.goto('chrome-extension://'+id+'/panel.html');
-  await panel.getByRole('tab',{name:'Settings',exact:true}).click();
+  await openPanelTab(panel,'Settings');
   await panel.getByLabel('Backend token').fill('wrong-token-'+'y'.repeat(40));await panel.getByRole('button',{name:'Connect backend'}).click();
   await expect(panel.getByRole('alert')).toContainText('Backend authentication failed');await expect(panel.getByRole('alert')).toContainText('BACKEND_AUTH');
   await shot(panel,'error-auth');
   await panel.getByLabel('Backend token').fill(token);await panel.getByRole('button',{name:'Connect backend'}).click();await expect(panel.getByText('● Backend connected')).toBeVisible();
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();await expect(panel.locator('.url')).toContainText('chat.hydra.test');
+  await openPanelTab(panel,'Target');await chat.bringToFront();await expect(panel.locator('.url')).toContainText('chat.hydra.test');
   await panel.getByText('Register a custom DOM adapter').click();
   for(const [k,v] of [['input','#prompt'],['send','#send'],['response','[data-role="assistant"]'],['user','[data-role="user"]'],['reset','#new-chat']])await panel.getByLabel(k+' selector',{exact:true}).fill(v);
   await panel.getByLabel('Reset timeout (ms)').fill('1500');
   await panel.getByLabel('I own this website or have permission to assess it.').check();await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
   await panel.getByRole('button',{name:'Authorize and save target'}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
+  await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   await expect(panel.getByRole('heading',{name:'Live assessment failed'})).toBeVisible({timeout:30000});
   const failure=panel.locator('section').filter({has:panel.getByRole('heading',{name:'Failures'})});
   await expect(failure).toContainText('Reset did not clear the conversation');await expect(failure).toContainText('#new-chat');
   await expect(failure).toContainText('No prompt was sent');
   expect((await lab(chat)).submissions).toBe(0);
   await shot(panel,'error-reset');
+  await openPanelTab(panel,'Findings');
+  await expect(panel.locator('.result-summary')).toContainText('Scan needs attention');
+  await expect(panel.locator('.result-summary')).toContainText('did not finish');
+  await panel.getByRole('button',{name:'View activity',exact:true}).click();
   // Emergency stop with a long rate limit: no further submission after the stop.
   await chat.goto(labUrl({}));await chat.bringToFront();
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();await expect(panel.locator('.url')).toContainText('/lab');
+  await openPanelTab(panel,'Target');await expect(panel.locator('.url')).toContainText('/lab');
   await panel.getByRole('button',{name:'Validate compatibility'}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('8000');
+  await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('8000');
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
   const sid=await expect.poll(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.status,{timeout:10000}).toBe('running').then(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id);
   await expect.poll(()=>lab(chat).then(l=>l.submissions),{timeout:20000}).toBe(1);
-  await panel.getByRole('button',{name:'Emergency stop',exact:true}).click();
+  await panel.getByRole('button',{name:'Stop scan',exact:true}).click();
   await expect.poll(()=>api('/scans/'+sid).then(s=>s.status)).toBe('stopped');
   await chat.waitForTimeout(9000);expect((await lab(chat)).submissions).toBe(1);
   await expect(panel.locator('.notice').filter({hasText:'Emergency stop requested'}).first()).toBeVisible();
@@ -134,7 +140,7 @@ test('failures are explained: reset failure, bad token, backend unavailable, eme
   await shot(panel,'emergency-stop');
   // Backend unavailable: preflight reports it and sends nothing.
   await stopBackend(backend);backend=undefined;
-  await panel.getByRole('tab',{name:'Preflight',exact:true}).click();await panel.getByRole('button',{name:'Run passive preflight'}).click();
+  await openPanelTab(panel,'Preflight');await panel.getByRole('button',{name:'Run passive preflight'}).click();
   await expect(panel.locator('.checks')).toContainText('Backend unavailable');
   await shot(panel,'error-backend-down');
   expect((await lab(chat)).submissions).toBe(1);
@@ -182,14 +188,14 @@ test('switching websites selects that site\'s saved setup and never reuses anoth
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
   const inputSelector=()=>panel.locator('.role').filter({hasText:'Chat input'}).locator('code');
   for(let round=0;round<2;round++){
-   await chat.bringToFront();await panel.getByRole('tab',{name:'Setup',exact:true}).click();
+   await chat.bringToFront();await openPanelTab(panel,'Setup');
    await expect(panel.locator('.step').nth(1)).toContainText('using saved setup “Chat lab” v3');
-   await panel.getByRole('tab',{name:'Target',exact:true}).click();
+   await openPanelTab(panel,'Target');
    await expect(panel.getByRole('definition').filter({hasText:'https://chat.hydra.test · v3'})).toBeVisible();await expect(inputSelector()).toHaveText('#prompt');
    await panel.getByRole('button',{name:'Validate compatibility'}).click();await expect(panel.getByText('Controls validated · execution not yet tested')).toBeVisible();
-   await other.bringToFront();await panel.getByRole('tab',{name:'Setup',exact:true}).click();
+   await other.bringToFront();await openPanelTab(panel,'Setup');
    await expect(panel.locator('.step').nth(1)).toContainText('using saved setup “Other lab” v3');
-   await panel.getByRole('tab',{name:'Target',exact:true}).click();
+   await openPanelTab(panel,'Target');
    await expect(panel.getByRole('definition').filter({hasText:'https://other.hydra.test · v3'})).toBeVisible();await expect(inputSelector()).toHaveText('#other-input');
    // The other site's own (wrong for this page) selector is used and reported; chat.hydra.test's never leaks over.
    await panel.getByRole('button',{name:'Validate compatibility'}).click();

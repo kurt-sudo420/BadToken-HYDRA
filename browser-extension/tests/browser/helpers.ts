@@ -59,3 +59,11 @@ export const labUrl=(params:Record<string,string|number>={},host='https://chat.h
 export const labAdapter=(overrides:Record<string,unknown>={})=>({kind:'generic',input:'#prompt',send:'#send',response:'[data-role="assistant"]',
  user:'[data-role="user"]',reset:'#new-chat',busy:'',frame:'',confirm:'',container:'',completion:'marker',marker_selector:'[data-complete="true"]',
  idle_ms:1000,timeout_ms:8000,reset_timeout_ms:4000,greeting:'allowed',greeting_settle_ms:800,identity:'none',identity_selector:'',identity_attribute:'',...overrides});
+
+// Navigate the operator-facing main tabs or the secondary More menu.
+export async function openPanelTab(panel:import('@playwright/test').Page,name:string){
+ const labels:Record<string,string>={Scanner:'Scan','Live Activity':'Activity',Findings:'Results',Target:'Website controls',Preflight:'Connection checks',History:'Past scans'};
+ const tab=panel.getByRole('tab',{name:labels[name]??name,exact:true});
+ if(!await tab.isVisible())await panel.getByRole('button',{name:'More',exact:true}).click();
+ await tab.click();
+}

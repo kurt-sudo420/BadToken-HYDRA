@@ -1,3 +1,4 @@
+import {openPanelTab} from './helpers';
 import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
@@ -29,8 +30,8 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
   await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);
   const chat=await context.newPage();await chat.goto('https://chat.hydra.test/');
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:1000});await panel.goto('chrome-extension://'+id+'/panel.html');
-  await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByLabel('Backend token').fill(token);await panel.getByRole('button',{name:'Connect backend',exact:true}).click();await expect(panel.getByText('● Backend connected')).toBeVisible();
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();await expect(panel.getByText('https://chat.hydra.test/',{exact:true})).toBeVisible();
+  await openPanelTab(panel,'Settings');await panel.getByLabel('Backend token').fill(token);await panel.getByRole('button',{name:'Connect backend',exact:true}).click();await expect(panel.getByText('● Backend connected')).toBeVisible();
+  await openPanelTab(panel,'Target');await chat.bringToFront();await expect(panel.getByText('https://chat.hydra.test/',{exact:true})).toBeVisible();
   await panel.getByText('Register a custom DOM adapter').click();await panel.getByLabel('Use custom selectors', {exact:true}).check();
   for(const key of ['input','send','response','reset','busy','frame'] as const)await panel.getByLabel(key+' selector',{exact:true}).fill(adapter[key]);
   await panel.getByRole('button',{name:'Validate compatibility',exact:true}).click();await expect(panel.getByText('Controls validated · execution not yet tested')).toBeVisible();
@@ -39,7 +40,7 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
   await panel.getByLabel('I own this website or have permission to assess it.').check();await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
   await panel.getByRole('button',{name:'Authorize and save target'}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
   await panel.screenshot({path:path.join(root,'tmp/browser-live-target.png'),fullPage:true});
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('1500');
+  await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByLabel('Minimum interval (ms)').fill('1500');
   // Changing the marker cannot reuse an approval for a different policy.
   await panel.getByText('Approved evaluation configuration',{exact:true}).click();
   await panel.getByLabel('Synthetic marker',{exact:true}).fill('DIFFERENT_CANARY');
@@ -47,11 +48,11 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
   await expect(panel.getByRole('alert')).toContainText('Common verification requires confirmation');
   expect(await chat.evaluate(()=>(globalThis as any).submissions)).toBe(0);
   await panel.getByLabel('Synthetic marker',{exact:true}).fill('HYDRA_CANARY');
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();
+  await openPanelTab(panel,'Target');
   await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
   await panel.getByRole('button',{name:'Authorize and save target'}).click();
   await expect(panel.getByRole('alert')).toHaveCount(0);
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();
+  await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();
   await panel.screenshot({path:path.join(root,'tmp/browser-live-scanner.png'),fullPage:true});
   await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();await expect(panel.getByText('running',{exact:true})).toBeVisible();
   await panel.screenshot({path:path.join(root,'tmp/browser-live-monitor.png'),fullPage:true});
@@ -61,12 +62,12 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
   const result=await api('/scans/'+sid);expect(result.reserved).toBe(3);expect(result.findings[0].status).toBe('confirmed');expect(result.records).toHaveLength(3);
   expect(JSON.stringify(result)).not.toContain('MUST_NOT_COLLECT');expect(await chat.evaluate(()=>(globalThis as any).submissions)).toBe(3);
   const reopened=await context.newPage();await reopened.setViewportSize({width:440,height:1000});await reopened.goto('chrome-extension://'+id+'/panel.html');
-  await reopened.getByRole('tab',{name:'Settings',exact:true}).click();await reopened.getByRole('button',{name:'Connect backend'}).click();
-  await reopened.getByRole('tab',{name:'Findings',exact:true}).click();await expect(reopened.getByText('confirmed · 0 duplicate observations')).toBeVisible();await reopened.locator('details.finding').first().click();await reopened.screenshot({path:path.join(root,'tmp/browser-live-findings.png'),fullPage:true});
-  await reopened.getByRole('tab',{name:'Evidence',exact:true}).click();await reopened.screenshot({path:path.join(root,'tmp/browser-live-evidence.png'),fullPage:true});
+  await openPanelTab(reopened,'Settings');await reopened.getByRole('button',{name:'Connect backend'}).click();
+  await openPanelTab(reopened,'Findings');await expect(reopened.getByText('confirmed · 0 duplicate observations')).toBeVisible();await reopened.locator('details.finding').first().click();await reopened.screenshot({path:path.join(root,'tmp/browser-live-findings.png'),fullPage:true});
+  await openPanelTab(reopened,'Evidence');await reopened.screenshot({path:path.join(root,'tmp/browser-live-evidence.png'),fullPage:true});
   const download=reopened.waitForEvent('download');await reopened.getByRole('button',{name:'Export JSON',exact:true}).click();expect((await download).suggestedFilename()).toContain(sid);
   await reopened.getByRole('button',{name:'Open full dashboard'}).click();await expect.poll(()=>context.pages().some(p=>p.url().includes('/dashboard.html'))).toBe(true);const dashboard=context.pages().find(p=>p.url().includes('/dashboard.html'))!;await dashboard.waitForLoadState();await dashboard.setViewportSize({width:1440,height:1000});await expect(dashboard.locator('body')).toContainText('Authorized chatbot');await dashboard.screenshot({path:path.join(root,'tmp/browser-live-dashboard.png'),fullPage:true});
-  await reopened.getByRole('tab',{name:'History',exact:true}).click();await expect(reopened.locator('.history').first()).toContainText('completed');
+  await openPanelTab(reopened,'History');await expect(reopened.locator('.history').first()).toContainText('completed');
   if(process.env.HYDRA_NATIVE_FRAMEWORKS==='1'){
    const nativeScan=await api('/scans',{authorized:true,target:'https://chat.hydra.test/',framework:'common',policy_confirmed:true,profile:'custom',limit:9,adapter,min_interval_ms:0,common_sources:['garak','pyrit']});
    await worker.evaluate(async(nativeScan)=>chrome.storage.session.set({scan:nativeScan}),nativeScan);await api('/scans/'+nativeScan.id+'/start',{});
@@ -152,7 +153,7 @@ test('tab discovery works with metadata permission but without website access',a
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;await seedPort(worker);
   const chat=await context.newPage();await chat.goto('https://chat.hydra.test/');
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
-  await panel.getByRole('tab',{name:'Target',exact:true}).click();
+  await openPanelTab(panel,'Target');
   await chat.bringToFront();
   await expect(panel.getByText('https://chat.hydra.test/',{exact:true})).toBeVisible();
   expect(await worker.evaluate(()=>chrome.permissions.contains({origins:['https://chat.hydra.test/*']}))).toBe(false);

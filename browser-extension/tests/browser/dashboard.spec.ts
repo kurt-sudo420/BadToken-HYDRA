@@ -1,3 +1,4 @@
+import {openPanelTab} from './helpers';
 // HYDRA dashboard Browser Scanner end to end: the real dashboard server, the real HYDRA Live broker,
 // the real MV3 extension (panel, worker, content adapter) and the synthetic lab chatbot served by route
 // interception. The dashboard configures and controls; the operator starts the scan in the panel.
@@ -21,10 +22,10 @@ async function startDashboard():Promise<ChildProcess>{
 }
 
 async function setUpSite(panel:Page,chat:Page){
- await panel.getByRole('tab',{name:'Settings',exact:true}).click();
+ await openPanelTab(panel,'Settings');
  await panel.getByLabel('Backend token').fill(token);await panel.getByRole('button',{name:'Connect backend',exact:true}).click();
  await expect(panel.getByText('● Backend connected')).toBeVisible();
- await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();
+ await openPanelTab(panel,'Target');await chat.bringToFront();
  await expect(panel.locator('.url')).toContainText('https://chat.hydra.test/lab');
  await panel.getByRole('button',{name:'Auto-detect controls',exact:true}).click();
  await expect(panel.getByText('Detected · validate to confirm')).toBeVisible();
@@ -74,7 +75,7 @@ test('dashboard configures, the extension starts, the dashboard follows, reviews
   await configure(dash);
   await shot(dash,'configure');
   // The operator starts it in the panel, on the live tab.
-  await chat.bringToFront();await panel.getByRole('tab',{name:'Scanner',exact:true}).click();
+  await chat.bringToFront();await openPanelTab(panel,'Scanner');
   const handoff=panel.getByRole('region',{name:'Dashboard-configured scans'});
   await expect(handoff).toContainText('Synthetic lab chatbot',{timeout:15000});
   await handoff.getByRole('button',{name:'Start on this tab',exact:true}).click();
@@ -100,7 +101,7 @@ test('dashboard configures, the extension starts, the dashboard follows, reviews
   // Remote stop: a slow scan stopped from the dashboard ends in the panel too, and nothing more is sent.
   await chat.goto(labUrl({mode:'vulnerable',greeting:'immediate',responseDelay:4000}));
   await configure(dash,async d=>{await d.getByLabel('Request budget').selectOption('standard');});
-  await chat.bringToFront();await panel.getByRole('tab',{name:'Scanner',exact:true}).click();
+  await chat.bringToFront();await openPanelTab(panel,'Scanner');
   await expect(handoff).toContainText('standard',{timeout:15000});
   await handoff.getByRole('button',{name:'Start on this tab',exact:true}).click();
   await expect.poll(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.id,{timeout:15000}).not.toBe(sid);

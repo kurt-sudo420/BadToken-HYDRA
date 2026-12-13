@@ -1,3 +1,4 @@
+import {openPanelTab} from './helpers';
 // Acceptance measurement: consecutive benign interactions through the whole stack (HYDRA Live broker,
 // MV3 service worker, content adapter) against the synthetic lab chatbot, across several interface
 // variants. The test-only transport driver sends a benign greeting prompt and labels every record as
@@ -41,7 +42,7 @@ test('acceptance: consecutive benign interactions, isolation, transcript complet
   await routeLab(context);
   const chat=await context.newPage();
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
-  await panel.getByRole('tab',{name:'Settings',exact:true}).click();
+  await openPanelTab(panel,'Settings');
   await panel.getByLabel('Backend token').fill(token);await panel.getByRole('button',{name:'Connect backend',exact:true}).click();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
   await panel.goto('about:blank');

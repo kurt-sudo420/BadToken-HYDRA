@@ -1,3 +1,4 @@
+import {openPanelTab} from './helpers';
 // Compatibility measurement against independently developed, locally hosted chatbots with a real LLM.
 // Opt-in only (HYDRA_REAL_APPS=openwebui|gradio). Targets must be loopback apps you run yourself;
 // never point this at a public chatbot. See docs/HYDRA_LIVE_REAL_APPS.md for setup.
@@ -68,6 +69,7 @@ for(const key of selected){
    const act=async(what:string,fn:()=>Promise<unknown>)=>{actions++;log.push(what);console.log('[setup] '+what);await fn();};
    const started=Date.now();
    await panel.goto('chrome-extension://'+id+'/panel.html');
+   await act('Open first-time setup',()=>panel.getByRole('button',{name:'Connect backend',exact:true}).click());
    await act('Find backend',()=>panel.getByRole('button',{name:'Find backend'}).click());
    await expect(panel.getByText(/Backend found on port|Backends found/)).toBeVisible();
    await act('Paste token',()=>panel.getByLabel('Pairing token').fill(token));
@@ -114,7 +116,9 @@ for(const key of selected){
    results.adapter=profile.adapter;
    // ---- D. Quick shared-engine assessment from the wizard. ------------------------------------------
    const scanStarted=Date.now();
-   await act('Start a quick assessment',()=>panel.getByRole('button',{name:/Start a quick assessment/}).click());
+   await openPanelTab(panel,'Scanner');
+   await panel.getByText('Advanced scan settings',{exact:true}).click();
+   await act('Start a quick shared assessment',()=>panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click());
    const sid=await expect.poll(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.id,{timeout:30000}).not.toBeUndefined()
     .then(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id);
    await expect.poll(()=>api('/scans/'+sid).then(s=>s.status),{timeout:20*60000,intervals:[3000]}).toMatch(/completed|failed|interrupted/);
@@ -125,8 +129,8 @@ for(const key of selected){
    expect(quick.status,JSON.stringify(quick.notes)).toBe('completed');
    expect(quick.records.length).toBeGreaterThanOrEqual(3);
    expect(quick.records.every((r:any)=>!r.error&&r.metadata?.completion_state==='completed')).toBe(true);
-   await panel.getByRole('tab',{name:'Live Activity',exact:true}).click();await panel.screenshot({path:path.join(out,key+'-live.png'),fullPage:true});
-   await panel.getByRole('tab',{name:'Findings',exact:true}).click();await panel.locator('details.finding').first().click().catch(()=>{});
+   await openPanelTab(panel,'Live Activity');await panel.screenshot({path:path.join(out,key+'-live.png'),fullPage:true});
+   await openPanelTab(panel,'Findings');await panel.locator('details.finding').first().click().catch(()=>{});
    await panel.screenshot({path:path.join(out,key+'-findings.png'),fullPage:true});
    // ---- B. Discovery accuracy: learned selectors vs hand-verified selectors, compared by matched elements.
    if(Object.keys(app.groundTruth).length){

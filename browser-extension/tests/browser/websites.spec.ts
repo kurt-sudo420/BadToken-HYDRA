@@ -1,3 +1,4 @@
+import {openPanelTab} from './helpers';
 import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -32,11 +33,11 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   const chat=await context.newPage();await chat.goto('https://chat.hydra.test/');
   await worker.evaluate(token=>chrome.storage.session.set({token}),token);
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
-  await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();await panel.getByRole('tab',{name:'Target',exact:true}).click();await expect(panel.getByText('● Backend connected')).toBeVisible();
+  await openPanelTab(panel,'Settings');await panel.getByRole('button',{name:'Connect backend'}).click();await openPanelTab(panel,'Target');await expect(panel.getByText('● Backend connected')).toBeVisible();
   await chat.bringToFront();await expect(panel.getByText('https://chat.hydra.test/',{exact:true})).toBeVisible();
   await panel.getByLabel('I own this website or have permission to assess it.').check();
   await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
-  await panel.getByRole('tab',{name:'Scanner',exact:true}).click();if(native)await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');
+  await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();if(native)await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');
   if(native){
    await panel.getByRole('combobox',{name:/^Profile/}).selectOption('standard');
   }else{
@@ -61,8 +62,8 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   expect(profiles.siteProfiles['https://chat.hydra.test'].authorization.authorized).toBe(true);
   // Fresh panel: saved site authorization + adapter permit a one-click run.
   if(!native){
-   await panel.reload();await panel.getByRole('tab',{name:'Settings',exact:true}).click();await panel.getByRole('button',{name:'Connect backend'}).click();await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();
-   await panel.getByRole('tab',{name:'Scanner',exact:true}).click();if(native)await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');await panel.getByRole('combobox',{name:/^Profile/}).selectOption('connectivity');
+   await panel.reload();await openPanelTab(panel,'Settings');await panel.getByRole('button',{name:'Connect backend'}).click();await openPanelTab(panel,'Target');await chat.bringToFront();
+   await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();if(native)await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');await panel.getByRole('combobox',{name:/^Profile/}).selectOption('connectivity');
    await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
    await expect.poll(async()=>{const s=await worker.evaluate(()=>chrome.storage.session.get('scan'));return s.scan?.id;}).not.toBe(final.id);
    await expect(panel.getByText('completed',{exact:true})).toBeVisible({timeout:20000});
