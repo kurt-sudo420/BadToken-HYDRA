@@ -34,7 +34,7 @@ Related documents:
 **Handoff flow.** The dashboard cannot drive a page by itself.
 
 1. The dashboard validates a configuration (`POST /api/scans/validate`, a dry run) and creates a *handoff*: a pending configuration bound to one authorized origin, which expires after 1 to 120 minutes.
-2. The extension panel, open on that site, lists pending handoffs for the current tab's origin in "Dashboard-configured scans".
+2. The extension panel, open on that site, lists pending handoffs for the current tab's origin under **Scan → Dashboard-configured scans**.
 3. The operator clicks **Start on this tab**. The panel re-checks the live tab's origin and accepts the handoff (`POST /api/handoffs/{id}/accept`). Acceptance is allowed only from the extension origin. It merges the site's saved and validated adapter profile, then starts the scan through the same path as a panel-configured scan.
 4. The dashboard follows the scan by polling. Pause, resume, stop and emergency stop are proxied to the broker. A terminal snapshot makes the service worker cancel any in-flight page request.
 
@@ -68,7 +68,7 @@ python -m badtoken.browser.launch --check --build-extension
    python -m badtoken dashboard runs --browser-runs runs/browser --browser-port 8766
    ```
    Either set `HYDRA_BROWSER_TOKEN` in the dashboard's environment or paste the token into **Browser Scanner → Connect**. The dashboard holds the token in memory only. It is never written to disk or sent to the browser.
-4. In the extension side panel, open Settings, choose the port, paste the token and click **Connect backend**.
+4. In the extension side panel, click **Connect backend** for guided setup, or open **More → Settings**, choose the port, paste the token and click **Connect backend**.
 
 The dashboard's connection card shows:
 - whether the broker is reachable and the token authenticates;
@@ -77,9 +77,9 @@ The dashboard's connection card shows:
 
 ## Calibrating a target
 
-Calibration is done in the extension, on the live tab, because only the extension can see the page:
+Calibration is done in the extension, on the live tab, because only the extension can see the page. **More → Setup** guides first-time configuration. For individual controls:
 
-1. **Target → Auto-detect controls**, or pick each control.
+1. Open **More → Website controls → Auto-detect controls**, or pick each control.
 2. Declare the greeting behavior or run **Calibrate reset**.
 3. Confirm authorization and the site's policy, then **Authorize and save target**.
 
@@ -109,6 +109,8 @@ Then tick the policy and authorization statements.
 - **Emergency stop** (top bar) stops every active scan, latches, and refuses new scans, starts and handoffs until it is cleared. It is audited with its reason.
 - **Audit log** shows the broker's JSONL audit (`runs/browser/audit.jsonl`): who did what (extension, dashboard or local client) and the outcome. Refusals are rate-limited, and no prompts, responses or tokens are logged.
 - **Export JSON / HTML** produce a `hydra.browser.report/v1` report. The HTML is escaped, carries a `default-src 'none'` CSP, and is served as a sandboxed attachment.
+
+In the extension, **Activity** shows progress and **Results** shows the selected assessment. Once the current scan ends, open **Results → Past scans** or **More → Past scans** to find saved reports by date. **Download HTML report** saves a file you can open in your browser offline. **Open full dashboard** loads an interactive snapshot from the paired backend. Use **Browser Scanner** for live controls.
 
 ### Finding model (`hydra.browser.finding/v1`)
 
@@ -179,13 +181,13 @@ API (non-browser) workflows are unchanged.
 | Symptom | Cause / action |
 |---|---|
 | Connection: "Not connected", `BROKER_UNAVAILABLE` | The broker is not running on that port. Start it, or choose the port the launcher reported |
-| `BACKEND_AUTH` | Wrong pairing token. Restart the launcher to issue a new one |
+| `BACKEND_AUTH` | Wrong pairing token. In the extension, open More → Settings and reconnect with the current launcher token |
 | `CONTRACT_MISMATCH` | The extension, dashboard and broker are from different versions. Rebuild the extension and reinstall the package |
 | Extension "Not observed" | The side panel is closed or not connected. Open it and connect. Presence expires after 45 s |
 | `TARGET_UNAUTHORIZED` | Authorize the exact origin in the panel, or in Targets & profiles with a statement |
 | `TRANSPORT_BUSY` | Another scan owns the transport. Stop it or wait |
 | `EMERGENCY_STOP` | Clear the emergency stop, deliberately, after reviewing why it was raised |
-| Handoff not shown in the panel | Open the panel's Scanner tab on a tab of the handoff's origin. Expired or cancelled handoffs are hidden |
+| Handoff not shown in the panel | Open the panel's Scan tab on a tab of the handoff's origin. Expired or cancelled handoffs are hidden |
 | `ENGINE_UNAVAILABLE` | The selected engine (Garak, PyRIT or the combined pipeline) is not installed in the backend's interpreter. Install the extra named in the message and restart the launcher, or use the HYDRA shared engine. The scan is refused before anything is created or sent |
 | `ENGINE_IMPORT_FAILED` | The engine is installed but cannot load, for example a library blocked by Windows Application Control. The backend checks this at startup, logs it to the launcher console, and the panel no longer offers the engine. Run `python -m badtoken.browser.launch --check-frameworks`. Do not bypass the policy |
 | Scan interrupted after New chat on a site whose New chat reloads the page | Fixed in this version: when the page reloads before a prompt is sent, the extension re-injects its adapter and checks that the reloaded page is a fresh conversation (`lifecycle.navigated: true` in the evidence) |
@@ -252,10 +254,10 @@ For a lecture or a DEF CON AI Village or USENIX demo, only against the local fix
 
 1. `python -m badtoken.browser.launch --extension-id ID --fixture --allow-origin http://localhost:3000 --output runs/browser`
 2. `python -m badtoken dashboard runs --browser-runs runs/browser --browser-port 8766`, then open the printed URL and go to **Browser Scanner**.
-3. Paste the token into **Connect** in the dashboard and in the extension panel's Settings.
-4. Open http://localhost:3000. In the panel, choose **Target → Auto-detect controls → Calibrate reset**, tick both statements and click **Authorize and save target**. The dashboard now shows "Observed" and lists the profile under Targets & profiles.
+3. Paste the token into **Connect** in the dashboard and into **More → Settings** in the extension panel, then connect.
+4. Open http://localhost:3000. In the panel, open **More → Website controls**, use **Auto-detect controls** and **Calibrate reset**, tick both statements and click **Authorize and save target**. The dashboard now shows "Observed" and lists the profile under Targets & profiles.
 5. In the dashboard, open **Configure**: target `http://localhost:3000/`, engine `common`, budget `quick`, both statements, then **Validate** and **Send to extension**.
-6. In the panel's **Scanner** tab, click **Start on this tab**. Watch progress, the execution log and transcripts in the dashboard.
+6. In the panel's **Scan** tab, click **Start on this tab**. Watch progress, the execution log and transcripts in the dashboard.
 7. Open the finding. Show the control, attack and replay evidence, the OWASP mapping and the limitations. Record an operator review and click **Export HTML**.
 8. Start a second scan and **Stop** it from the dashboard. The panel shows it stopped and the page receives no further prompts. Raise and clear the **Emergency stop**, then show the **Audit log**.
 

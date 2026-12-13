@@ -3,7 +3,7 @@
 // the page, and an engine that is not installed. No public site and no model are contacted.
 import {test,expect,type Page,type BrowserContext,type Worker} from '@playwright/test';
 import type {ChildProcess} from 'node:child_process';
-import {launch,routeLab,labUrl,startBackend,stopBackend,api,token,API,headers} from './helpers';
+import {launch,routeLab,labUrl,startBackend,stopBackend,api,token,API,headers,openPanelTab} from './helpers';
 
 test.describe.configure({mode:'serial'});
 let context:BrowserContext,worker:Worker,id:string,backend:ChildProcess|undefined;
@@ -11,13 +11,13 @@ test.beforeAll(async()=>{({context,worker,id}=await launch('scan-flow'));await r
 test.afterAll(async()=>{await stopBackend(backend);await context?.close();});
 
 async function connect(panel:Page){
- await panel.getByRole('tab',{name:'Settings',exact:true}).click();
+ await openPanelTab(panel,'Settings');
  await panel.getByLabel('Backend token').fill(token);await panel.getByRole('button',{name:'Connect backend',exact:true}).click();
  await expect(panel.getByText('● Backend connected')).toBeVisible();
 }
 async function setUp(panel:Page,chat:Page){
  await connect(panel);
- await panel.getByRole('tab',{name:'Target',exact:true}).click();await chat.bringToFront();
+ await openPanelTab(panel,'Target');await chat.bringToFront();
  await expect(panel.locator('.url')).toContainText('https://chat.hydra.test/lab');
  await panel.getByRole('button',{name:'Auto-detect controls',exact:true}).click();
  await expect(panel.getByText('Detected · validate to confirm')).toBeVisible();
@@ -25,8 +25,13 @@ async function setUp(panel:Page,chat:Page){
  await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
  await panel.getByRole('button',{name:'Authorize and save target',exact:true}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
 }
+async function openAdvancedSettings(panel:Page,chat:Page){
+ await chat.bringToFront();
+ await openPanelTab(panel,'Scanner');
+ await panel.getByText('Advanced scan settings',{exact:true}).click();
+}
 async function scan(panel:Page,chat:Page,engine='common'){
- await chat.bringToFront();await panel.getByRole('tab',{name:'Scanner',exact:true}).click();
+ await openAdvancedSettings(panel,chat);
  await panel.getByLabel('Engine').selectOption(engine);
  await panel.getByLabel('Minimum interval (ms)').fill('0');
  const before=(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.id;
@@ -79,7 +84,7 @@ test('an engine that is not installed is not offered, and the backend refuses it
  test.skip(caps.engine_details?.garak?.available,'Garak is installed in this interpreter');
  const chat=await context.newPage();await chat.goto(labUrl({mode:'vulnerable',greeting:'immediate'}));
  const panel=await context.newPage();await panel.setViewportSize({width:440,height:1100});await panel.goto('chrome-extension://'+id+'/panel.html');
- await connect(panel);await chat.bringToFront();await panel.getByRole('tab',{name:'Scanner',exact:true}).click();
+ await connect(panel);await openAdvancedSettings(panel,chat);
  const option=panel.getByLabel('Engine').locator('option[value="garak"]');
  await expect(option).toBeDisabled();await expect(option).toContainText('not installed');
  // A client that sends it anyway (old panel, dashboard, script) gets a refusal, not a scan that fails later.

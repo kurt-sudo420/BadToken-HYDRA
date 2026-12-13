@@ -29,7 +29,7 @@ export function budgetChecks(o:{engine:string;profile:string;limit:number;runtim
    {id:'budget.requests',label:'Request budget',status:'passed',component:'operator',detail:requests+' reservations; up to '+Math.floor(requests/3)+' candidate(s) verified'});
   checks.push(o.policy?{id:'policy',label:'Policy confirmation',status:'passed',component:'authorization',detail:'Existing policy prohibits the configured synthetic marker'}:
    {id:'policy',label:'Policy confirmation',status:'failed',component:'authorization',detail:'Shared verification requires confirmation of the existing application policy for this marker',
-    action:'Confirm on Target only if the site really prohibits this marker.'});
+    action:'Confirm this in More → Website controls only if the site prohibits revealing this marker.'});
   if(!o.sources.length)checks.push({id:'sources',label:'Candidate sources',status:'failed',component:'operator',detail:'No candidate source selected',action:'Select at least one source.'});
  }else checks.push({id:'budget.requests',label:'Request budget',status:'passed',component:'operator',detail:requests+' reservation(s)'});
  const minimum=requests*o.interval/1000;
