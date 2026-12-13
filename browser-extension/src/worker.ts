@@ -1,4 +1,5 @@
 import {httpBase,wsBase,storedPort,validPort} from './lib/connection.ts';
+import {ensureBackend} from './lib/managed-backend.ts';
 type Binding={id:string;tab:number;target:string;pageId?:string};
 let binding:Binding|undefined,socket:WebSocket|undefined,token='',retry:ReturnType<typeof setTimeout>|undefined,port=8766;
 let handling=new Set<string>(),stopping=false,inflight:string|undefined,presenceAt=0,recovering:number|undefined;
@@ -134,6 +135,12 @@ chrome.tabs.onUpdated.addListener((id,change)=>{
  if(change.status&&recovering!==id){const current=binding;void chrome.tabs.sendMessage(id,{type:'identity'}).then(reply=>{if(binding?.id===current.id&&reply?.page_id!==current.pageId)void interrupt('Target document changed; validate again. [DELIVERY_UNCERTAIN]');}).catch(()=>{if(binding?.id===current.id)void interrupt('Target page refreshed or navigated; create a new assessment. [DELIVERY_UNCERTAIN]');});}
 });
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
+ // An extension panel can also be displayed in a tab. Require its exact URL before
+ // returning pairing material, regardless of whether Chrome provides sender.tab.
+ if(message?.type==='backend-ensure'){
+  if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL('panel.html'))return;
+  void ensureBackend().then(respond);return true;
+ }
  // Webpage/content scripts must never gain access to worker control or the token.
  if(sender.id!==chrome.runtime.id||sender.tab||!sender.url?.startsWith(chrome.runtime.getURL('')))return;
  if(message.type==='transport-stop'){void interrupt(String(message.reason||'Stopped from HYDRA Live')).then(()=>respond({ok:true}));return true;}

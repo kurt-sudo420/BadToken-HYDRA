@@ -30,6 +30,7 @@ all = ["badtoken[scan,redteam,models,images]"]
 [project.scripts]
 badtoken = "badtoken.cli:main"
 hydra-live = "badtoken.browser.launch:main"
+hydra-live-host = "badtoken.browser.native_host:main"
 
 [tool.setuptools.packages.find]
 include = ["badtoken*"]

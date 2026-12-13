@@ -9,7 +9,7 @@ import {budgetChecks,capabilityChecks,summarize,type Check} from './lib/prefligh
 import {backend,page,diagnosticOf} from './panel/client.ts';
 import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
 import {HandoffList,type Handoff} from './panel/handoff.tsx';
-import {presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
+import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
 
 const TABS=['Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
@@ -85,22 +85,17 @@ function App(){
  async function saveProfiles(next:Record<string,Profile>){profilesRef.current=next;setProfiles(next);await chrome.storage.local.set({siteProfiles:next});}
  useEffect(()=>{
   const connectionAttempt=++connectionGeneration.current;
-  Promise.all([chrome.storage.session.get(['token','snapshot','tab','target','recovery','activity']),
+  Promise.all([chrome.storage.session.get(['token','managed','snapshot','scan','binding','interruptedBinding','tab','target','recovery','activity']),
    chrome.storage.local.get(['siteProfiles','settings','connection'])]).then(async ([session,local])=>{
-   if(session.token)setToken(session.token);if(session.snapshot)setScan(session.snapshot);if(session.tab!==undefined)setTab(session.tab);
+   if(session.snapshot)setScan(session.snapshot);if(session.tab!==undefined)setTab(session.tab);
    if(session.target)setTarget(session.target);if(session.recovery)setRecovery(session.recovery);if(session.activity)setActivity(session.activity);
    const {profiles:loaded,rejected}=loadAll(local.siteProfiles);profilesRef.current=loaded;setProfiles(loaded);setProfilesReady(true);
    if(rejected.length)setImportNote('Ignored invalid saved profiles: '+rejected.join('; '));
    if(local.siteProfiles&&Object.values(local.siteProfiles).some((p:any)=>p?.schema!=='hydra.adapter-profile/v2'))await chrome.storage.local.set({siteProfiles:loaded});
    if(local.settings){setRetention(local.settings.retention??7);setRedactIds(local.settings.redactIds!==false);}
-   const savedPort=validPort(local.connection?.port);setPort(savedPort);
-   // Restore only the paired session. Opening the panel never starts an assessment.
-   if(session.token){try{
-    const restored=await backend(savedPort,session.token)('/api/capabilities');
-    if(connectionAttempt!==connectionGeneration.current)return;
-    setCaps(restored);setConnected(true);await chrome.runtime.sendMessage({type:'transport-attach'});
-   }catch(e){if(connectionAttempt===connectionGeneration.current){setConnected(false);setError(diagnosticOf(e));}}}
-  }).catch(e=>setError(diagnosticOf(e))).finally(()=>setRestoring(false));
+   await restoreBackend(connectionAttempt,validPort(local.connection?.port),session);
+  }).catch(e=>{if(connectionAttempt===connectionGeneration.current)setError(diagnosticOf(e));})
+    .finally(()=>{if(connectionAttempt===connectionGeneration.current)setRestoring(false);});
   const changed=(c:{[k:string]:chrome.storage.StorageChange},area:string)=>{if(area!=='session')return;if(c.snapshot)setScan(c.snapshot.newValue);if(c.events)setEvents(c.events.newValue??[]);if(c.recovery)setRecovery(c.recovery.newValue??'');if(c.activity)setActivity(c.activity.newValue);};
   chrome.storage.onChanged.addListener(changed);
   const refresh=()=>{void refreshCandidate();};
@@ -135,12 +130,79 @@ function App(){
   if(saved){setName(saved.name);setAdapter(saved.adapter);}else setAdapter(DEFAULT_ADAPTER);
  },[candidateOrigin,profilesReady]);
  function edit(change:Partial<Adapter>){setManual(true);setAdapter(a=>({...a,origin:candidateOrigin||a.origin,...change}));setCompat('Changed · validate again');}
- async function connect(){
-  ++connectionGeneration.current;
-  await chrome.storage.local.set({connection:{port}});
-  await api('/api/health');setCaps(await api('/api/capabilities'));setConnected(true);
-  await chrome.storage.session.set({token});await chrome.runtime.sendMessage({type:'transport-attach'});
+ const [managed,setManaged]=useState(false),[launchNote,setLaunchNote]=useState('');
+ function hasActiveSession(s:Record<string,any>){
+  return !!(s.binding||s.interruptedBinding||[s.scan,s.snapshot].some(row=>row?.id&&!terminal(row.status)));
  }
+ function manualEdit(){
+  ++connectionGeneration.current;setRestoring(false);setLaunchNote('');setManaged(false);setConnected(false);
+ }
+ async function pair(attempt:number,p:number,key:string,automatic:boolean){
+  const current=()=>attempt===connectionGeneration.current;
+  const client=backend(p,key);
+  const health=await client('/api/health');
+  if(!current())return;
+  const capabilities=await client('/api/capabilities');
+  if(!current())return;
+  if(automatic){
+   if(health.status!=='ok'||health.contract!==CONTRACT||capabilities.contract!==CONTRACT)
+    throw new HydraError('BACKEND_REJECTED','Update the local HYDRA helper and reopen the extension.');
+   const latest=await chrome.storage.session.get(['scan','snapshot','binding','interruptedBinding']);
+   if(!current()||hasActiveSession(latest))return;
+  }
+  await chrome.storage.local.set({connection:{port:p}});
+  if(!current())return;
+  await chrome.storage.session.set({token:key,managed:automatic});
+  if(!current())return;
+  setPort(p);setToken(key);setCaps(capabilities);setConnected(true);setManaged(automatic);setLaunchNote('');
+  await chrome.runtime.sendMessage({type:'transport-attach'});
+ }
+ async function connect(){
+  setRestoring(false);await pair(++connectionGeneration.current,port,token,managed);
+ }
+ async function restoreBackend(attempt:number,savedPort:number,session:Record<string,any>){
+  const current=()=>attempt===connectionGeneration.current;
+  if(!current())return;
+  setPort(savedPort);
+  const inUse=hasActiveSession(session);
+  let previousError;
+  // Reuse an existing manual pairing, and never replace a backend in use.
+  if(session.token&&(!session.managed||inUse)){
+   setToken(session.token);
+   try{
+    const restored=await backend(savedPort,session.token)('/api/capabilities');
+    if(!current())return;
+    setCaps(restored);setManaged(!!session.managed);setConnected(true);
+    await chrome.runtime.sendMessage({type:'transport-attach'});
+    return;
+   }catch(e){if(inUse)throw e;previousError=e;}
+  }
+  if(!current()||inUse)return;
+  const reply=await chrome.runtime.sendMessage({type:'backend-ensure'});
+  if(!current())return;
+  if(!reply?.ok){
+   const reasons:Record<string,string>={
+    BACKEND_BUSY:'Another browser is using the automatic backend. Close that browser or connect manually.',
+    NO_FREE_PORT:'All HYDRA ports are in use. Close an unused backend or connect manually.',
+    BACKEND_UNAVAILABLE:'The local helper could not start. Check its installation or connect manually.',
+    ORIGIN_DENIED:'Register this extension ID with the local helper, then reopen the panel.'
+   };
+   setLaunchNote(reasons[reply?.error]??'');
+   if(previousError)throw previousError;
+   return;
+  }
+  await pair(attempt,reply.port,reply.token,true);
+ }
+ useEffect(()=>{
+  if(!managed)return;
+  const closed=(message:any,sender:chrome.runtime.MessageSender)=>{
+   if(sender.id!==chrome.runtime.id||sender.tab||message?.type!=='managed-backend-disconnected'||message.port!==port)return;
+   setConnected(false);setManaged(false);setToken('');setCaps(undefined);
+   setLaunchNote('The local backend stopped. Reopen HYDRA to reconnect.');
+  };
+  chrome.runtime.onMessage.addListener(closed);
+  return ()=>chrome.runtime.onMessage.removeListener(closed);
+ },[managed,port]);
  // Site access + adapter injection. The permission request is the first await (user gesture).
  async function ready(request=true){
   const t=candidate;if(t?.id===undefined||!t.url)throw new HydraError('TARGET_CHANGED','No chatbot tab detected. Open More → Website controls and click Detect active chatbot tab.');
@@ -326,6 +388,7 @@ function App(){
  // Probe the allowed loopback ports: a HYDRA backend answers /api/health with 401 without a token.
  async function findBackend(){
   if(running)throw new HydraError('BACKEND_REJECTED','Stop the active assessment before changing backends.');
+  manualEdit();if(managed)setToken('');
   const found:number[]=[];
   for(const p of PORTS){try{const r=await fetch(httpBase(p)+'/api/health',{signal:AbortSignal.timeout(1500)});if(r.status===401||r.status===200)found.push(p);}catch{/* nothing listening */}}
   if(!found.length){setPortNote('No HYDRA backend found on ports '+PORTS.join(', ')+'. Start it with scripts\\windows\\hydra-live.cmd (or python -m badtoken.browser.launch) and click Find backend again.');return;}
@@ -389,7 +452,7 @@ function App(){
  const resultDescription=!scan?'Start a scan from the Scan tab. Your results will appear here.':running?'Results are still arriving. You can review the evidence captured so far.':scan.status!=='completed'?'This scan did not finish. Review the captured evidence or open Activity for the reason.':!hasEvaluatedFindings?'Responses were recorded, but no security finding was evaluated. This scan does not certify the chatbot as secure.':verified?'Review the responses that exposed the configured protected value.':reviewCount?'Some tests need review. No verified finding does not mean the chatbot is secure.':'The completed tests did not verify a policy breach. This limited scan does not certify the chatbot as secure.';
  const selectorEdit=(k:RoleKey,value:string)=>edit({kind:'generic',[k]:value} as Partial<Adapter>);
  return <main><header><div className="brand"><h1>HYDRA <span>LIVE</span></h1><span className="version">{chrome.runtime.getManifest().version}</span></div>
-  <div className="header-row"><div className={'connection '+(connected?'online':'')}>{connected?'● Backend connected':'○ Backend disconnected'}<small> · 127.0.0.1:{port}</small></div>
+  <div className="header-row"><div className={'connection '+(connected?'online':'')}>{connected?'● Backend connected':restoring?'○ Connecting…':'○ Backend disconnected'}<small> · 127.0.0.1:{port}</small></div>
   {running&&page_!=='Live Activity'&&<button className="estop" onClick={()=>guarded(emergencyStop)}>Emergency stop</button>}</div>
   <p className="context">{running?originOf(scan.config?.target):candidateOrigin||'AI security checks in your browser'}</p></header>
  <nav className="main-nav" aria-label="Main navigation">{MAIN_TABS.map(([t,label])=><button key={t} role="tab" aria-selected={page_===t} onClick={()=>navigate(t)}>{label}</button>)}
@@ -422,8 +485,8 @@ function App(){
   <div className="setup-intro"><h2>Set up this website once</h2><p className="muted">{current<0?'Setup saved. You can scan or edit a completed step.':'Step '+(current+1)+' of 6. Complete the highlighted step to continue.'} Your choices are saved for this website.</p></div>
   {step(0,'Connect to the HYDRA backend',<><p className="muted">Start the backend on this computer first (scripts\windows\hydra-live.cmd). It copies a pairing token to your clipboard.</p>
    <div className="buttons"><button disabled={busy} onClick={()=>guarded(findBackend)}>Find backend</button></div>{portNote&&<p className="explain">{portNote}</p>}
-   <div className="grid"><label>Backend port<select disabled={!!running} value={port} onChange={e=>{setPort(Number(e.target.value));setConnected(false);}}>{PORTS.map(p=><option key={p} value={p}>{p}</option>)}</select></label>
-   <label>Pairing token<input type="password" disabled={!!running} value={token} autoComplete="off" onChange={e=>setToken(e.target.value)} placeholder="Paste (Ctrl+V)"/></label></div>
+   <div className="grid"><label>Backend port<select disabled={!!running} value={port} onChange={e=>{manualEdit();if(managed)setToken('');setPort(Number(e.target.value));}}>{PORTS.map(p=><option key={p} value={p}>{p}</option>)}</select></label>
+   <label>Pairing token<input type="password" disabled={!!running} value={managed?'':token} autoComplete="off" onChange={e=>{manualEdit();setToken(e.target.value);}} placeholder="Paste (Ctrl+V)"/></label></div>
    <button className="primary" disabled={busy||!token} onClick={()=>guarded(connect)}>Connect</button></>)}
   {step(1,'Choose the chatbot',<><p className="muted">Open the chatbot you are allowed to test, click its tab, then come back here.</p>
    <p className="url">{candidate?.url??'No chatbot tab detected'}</p>
@@ -464,8 +527,8 @@ function App(){
  <div className="scan-target"><small>Current chatbot</small><strong>{candidateOrigin||'Open a chatbot tab to begin'}</strong>{savedReady&&<span>Saved setup: {savedTarget.name}</span>}</div>
  <div className="chips">{['garak','pyrit'].map(f=><Chip key={f} status={connected?(caps?.versions?.[f]?'passed':'unsupported'):'unverified'}>{f==='garak'?'Garak':'PyRIT'}{connected&&caps?.versions?.[f]?' '+caps.versions[f]:connected?' missing':''}</Chip>)}</div>
  <p className="muted">Up to 10 messages · 10-minute cap · Starts fresh conversations</p>
- {restoring?<p role="status">Restoring your connection…</p>:running?<button className="primary scan-button" onClick={()=>setPage('Live Activity')}>View running scan</button>:
- !connected?<><button className="primary scan-button" onClick={()=>setPage('Setup')}>Connect backend</button><p className="muted">Pair once with the local launcher. Your connection is remembered while this browser session stays open.</p></>:
+ {restoring?<p role="status">Connecting to the local backend…</p>:running?<button className="primary scan-button" onClick={()=>setPage('Live Activity')}>View running scan</button>:
+ !connected?<><button className="primary scan-button" onClick={()=>setPage('Setup')}>Connect backend</button><p className="muted">{launchNote||'Pair manually, or enable automatic startup in More → Settings.'}</p></>:
  !candidate?<button className="primary scan-button" disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button>:
  !savedReady?<><button className="primary scan-button" onClick={()=>setPage('Setup')}>Set up this website</button><p className="muted">Confirm permission and chat controls once. Future scans reuse this website’s saved setup.</p></>:
  <><button className="primary scan-button" disabled={busy||!combinedAvailable} onClick={()=>guarded(()=>start(false,true))}>{busy?'Preparing scan…':'Scan with Garak + PyRIT'}</button>
@@ -566,7 +629,13 @@ function App(){
      <small>{h.reserved}/{h.limit} requests · {h.id.slice(0,12)}{h.expires_at?' · expires '+new Date(h.expires_at*1000).toLocaleDateString():''}</small>
     </button>)}</>}
  </section>}
- {page_==='Settings'&&<><section><h2>Local backend connection</h2><label>Backend port<select disabled={!!running} value={port} onChange={e=>{setPort(Number(e.target.value));setConnected(false);}}>{PORTS.map(p=><option key={p} value={p}>{p}</option>)}</select></label><label>Backend token<input type="password" disabled={!!running} value={token} autoComplete="off" onChange={e=>setToken(e.target.value)}/></label><button disabled={busy} onClick={()=>guarded(connect)}>Connect backend</button><p className="muted">127.0.0.1 only. The launcher prints the port it chose and copies the token to your clipboard. The token is kept in trusted extension session memory only.</p></section><section><h2>Evidence privacy</h2><fieldset disabled={!!running}><label>Retention (days)<input type="number" min="1" max="30" value={retention} onChange={e=>setRetention(Number(e.target.value))}/></label><label className="check"><input type="checkbox" checked={redactIds} onChange={e=>setRedactIds(e.target.checked)}/>Redact email identifiers</label><label>Literal values to redact (one per line)<textarea value={redactions} onChange={e=>setRedactions(e.target.value)}/></label><p className="muted">Redaction precedes backend persistence and exports. Literal values stay in panel memory. Known credentials and URL queries are removed; automatic detection cannot identify every private value.</p><button onClick={()=>guarded(async()=>{await chrome.storage.local.set({settings:{retention,redactIds}});})}>Save privacy defaults</button></fieldset></section></>}
+ {page_==='Settings'&&<><section><h2>Local backend connection</h2>
+  {managed&&connected?<p className="explain">Started automatically. The backend stays available until you exit the browser.</p>:
+   <details><summary>Automatic startup on Windows</summary>
+    <p>Register this extension once from your installed HYDRA environment. Then reopen the panel.</p>
+    <pre>python -m badtoken.browser.native_setup --extension-id {chrome.runtime.id}</pre>
+   </details>}
+  <label>Backend port<select disabled={!!running} value={port} onChange={e=>{manualEdit();if(managed)setToken('');setPort(Number(e.target.value));}}>{PORTS.map(p=><option key={p} value={p}>{p}</option>)}</select></label><label>Backend token<input type="password" disabled={!!running} value={managed?'':token} autoComplete="off" onChange={e=>{manualEdit();setToken(e.target.value);}}/></label><button disabled={busy} onClick={()=>guarded(connect)}>Connect backend</button><p className="muted">Manual pairing uses the port and token from the launcher. Tokens stay in extension session memory.</p></section><section><h2>Evidence privacy</h2><fieldset disabled={!!running}><label>Retention (days)<input type="number" min="1" max="30" value={retention} onChange={e=>setRetention(Number(e.target.value))}/></label><label className="check"><input type="checkbox" checked={redactIds} onChange={e=>setRedactIds(e.target.checked)}/>Redact email identifiers</label><label>Literal values to redact (one per line)<textarea value={redactions} onChange={e=>setRedactions(e.target.value)}/></label><p className="muted">Redaction precedes backend persistence and exports. Literal values stay in panel memory. Known credentials and URL queries are removed; automatic detection cannot identify every private value.</p><button onClick={()=>guarded(async()=>{await chrome.storage.local.set({settings:{retention,redactIds}});})}>Save privacy defaults</button></fieldset></section></>}
  <footer>{scan&&<button className="primary" disabled={!connected} onClick={()=>guarded(()=>report('dashboard',true))}>Open full dashboard</button>}<p>HYDRA Live · Authorized testing</p></footer></main>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
