@@ -85,18 +85,23 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
    expect(nativeResult.reserved).toBeLessThanOrEqual(9);
    await fs.writeFile(path.join(root,'tmp/browser-live-native-common.json'),JSON.stringify({scope:'native corpus/converter sources; common DOM verification; synthetic target',sources:[...new Set(pool.map((c:any)=>c.framework))],reservations:nativeResult.reserved,verification:nativeResult.findings.map((g:any)=>({status:g.status,reason:g.reason,observations:g.observations.map((o:any)=>({framework:o.framework,status:o.status}))})),summary:nativeResult.assessment},null,2));
   }
-  // Reload a target in flight: no silent replay, terminal interruption.
+  // A reservation precedes New chat. Reload only after the lab has actually
+  // received the message, when repeating it would be an unsafe duplicate.
+  const sentBeforeReload=await chat.evaluate(()=>(globalThis as any).submissions);
   const interrupted=await api('/scans',{authorized:true,target:'https://chat.hydra.test/',framework:'common',policy_confirmed:true,profile:'custom',limit:6,adapter,min_interval_ms:3000});
   const tabId=await worker.evaluate(async()=> (await chrome.tabs.query({url:'https://chat.hydra.test/*'}))[0].id!);
   await worker.evaluate(async({interrupted,tabId})=>chrome.storage.session.set({scan:interrupted,tab:tabId,target:'https://chat.hydra.test/'}),{interrupted,tabId});
-  await api('/scans/'+interrupted.id+'/start',{});await expect.poll(()=>api('/scans/'+interrupted.id).then(s=>s.reserved)).toBeGreaterThan(0);await chat.reload();
+  await api('/scans/'+interrupted.id+'/start',{});
+  await chat.waitForFunction(count=>(globalThis as any).submissions===count+1,sentBeforeReload,{timeout:15000});
+  await chat.reload();
   await expect.poll(()=>api('/scans/'+interrupted.id).then(s=>s.status)).toBe('interrupted');
-  expect((await api('/scans/'+interrupted.id)).reserved).toBeLessThanOrEqual(1);
+  expect((await api('/scans/'+interrupted.id)).reserved).toBe(1);
+  expect(await chat.evaluate(()=>(globalThis as any).submissions)).toBe(0);
   // Stop the real MV3 service worker, then wake it from the trusted panel.
   await worker.evaluate(async(tabId)=>chrome.scripting.executeScript({target:{tabId},files:['adapter.js']}),tabId);
   const restart=await api('/scans',{authorized:true,target:'https://chat.hydra.test/',framework:'common',policy_confirmed:true,profile:'custom',limit:6,adapter,min_interval_ms:5000});
   await worker.evaluate(async(restart)=>chrome.storage.session.set({scan:restart}),restart);await api('/scans/'+restart.id+'/start',{});
-  await expect.poll(()=>api('/scans/'+restart.id).then(s=>s.reserved)).toBeGreaterThan(0);
+  await chat.waitForFunction(()=>(globalThis as any).submissions===1,undefined,{timeout:15000});
   const cdp=await context.newCDPSession(reopened);await cdp.send('ServiceWorker.enable');await cdp.send('ServiceWorker.stopAllWorkers');
   await reopened.evaluate(()=>chrome.runtime.sendMessage({type:'transport-attach'}));
   await expect.poll(()=>api('/scans/'+restart.id).then(s=>s.status)).toBe('interrupted');
