@@ -25,7 +25,28 @@ scripts\windows\hydra-live.cmd --check --build-extension
 
 If you build manually and PowerShell reports that `npm.ps1` cannot be loaded, call the `npm.cmd` shim instead (`npm.cmd ci`, `npm.cmd run build`). Do not change the execution policy.
 
-Load `browser-extension/dist` as an unpacked extension (Developer mode in `chrome://extensions` or `edge://extensions`) and copy its 32-letter ID. Then start the backend:
+Load `browser-extension/dist` as an unpacked extension using **Developer mode → Load unpacked** in `chrome://extensions` or `edge://extensions`. Keep the folder in place for future updates.
+
+### Automatic startup on Windows
+
+Version 0.5.4 can start and pair the backend when the side panel opens. Register it once using the same Python environment you installed HYDRA into. From the repository root, run the following command with the exact folder you loaded.
+
+```powershell
+python -m badtoken.browser.native_setup --extension-dir browser-extension/dist
+```
+
+Open the extension. **Backend connected** means the panel has authenticated with the local server. A saved manual session takes priority. No console window or clipboard token is needed for automatic startup, and opening the panel sends no test messages. Closing the panel keeps the backend available. Fully exiting the browser stops it. The next time you open HYDRA, it starts again.
+
+The installer uses [Chrome native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) and [Edge native messaging](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging). It registers the installed `hydra-live-host.exe` for the current Windows user and allows only the selected extension ID. The worker requests startup over a private browser connection. The server binds to an available loopback port from 8766 through 8769. Its pairing token stays in trusted session memory. There is no Windows login task or system service.
+
+- **Moved the extension?** Register the new folder, or use the command with the actual extension ID shown under **More → Settings → Automatic startup on Windows**. Registration replaces the previously allowed ID. Keep the Python environment and editable checkout in place.
+- **Reports** for automatic sessions live under `%LOCALAPPDATA%\HYDRA\native\reports`. Only one browser can own this folder at a time. To see earlier manual reports, connect through **More → Settings** to the manual backend that saved them.
+- **Remove automatic startup** by exiting the browser and running `python -m badtoken.browser.native_setup --uninstall`. This removes the current user's helper links and manifest while keeping reports.
+- **Check installation** from `browser-extension` with `node tests/native-startup.mjs dist` (use your registered folder in place of `dist`). The check opens a temporary Edge profile twice, checks pairing, panel reopening and shutdown, and sends no test messages.
+
+### Manual pairing
+
+Without the Windows helper, copy the 32-letter extension ID and start the backend manually.
 
 ```powershell
 scripts\windows\hydra-live.cmd --extension-id YOUR_EXTENSION_ID          # add --fixture for the local synthetic chatbot and lab
@@ -38,18 +59,23 @@ The launcher validates the environment, binds **127.0.0.1 only**, chooses port 8
 The extension opens on **Scan** with one main action: **Scan with Garak + PyRIT**. After first-time setup, open your chatbot, open HYDRA, and click that button. No engine, probe or source selection is needed.
 
 First use:
-1. Install both frameworks using the command above and start the backend with your extension ID.
-2. Click **Connect backend** in the extension. In Setup, find the backend, paste its pairing token and connect.
+1. Install both frameworks using the command above and register automatic startup or start the manual backend.
+2. Open HYDRA. If you use manual pairing, click **Connect backend**, find the backend, paste its pairing token and connect. Reopen setup through **More → Setup** whenever needed.
 3. Confirm permission for this website, detect its chat controls, and complete any requested learning or New chat checks. Confirm the protected-marker policy only if the application actually has that policy.
 4. Click **Check and save setup**, then **Scan with Garak + PyRIT**.
 
-Repeat use: keep the backend running, open the same website and click **Scan with Garak + PyRIT**. The extension restores the saved site profile and reconnects with the session token when reopened. Browser restarts or a new backend token require pairing again. Imported profiles and different origins require their own setup. Opening the extension never starts a scan by itself.
+On repeat visits, open HYDRA on the same site. Automatic startup handles the connection after browser restarts. Manual sessions require pairing again after a browser restart or token change. Imported profiles and different origins require their own setup. The **Scan with Garak + PyRIT** button remains a separate action.
 
 The combined button runs native Garak probes, native PyRIT attacks, adaptive follow-ups and control/replay verification, with **up to 10 messages**, a **10-minute runtime cap**, and at least **500 ms between messages**. It starts fresh conversations and may discard the current visible chat. Missing dependencies stop the combined action and show the install command; there is no silent fallback. Some findings may remain unverified when the small budget runs out. This preset evaluates the configured synthetic marker policy; it is not a comprehensive security certification.
 
-The combined preset reuses the saved policy marker and uses its own bounded settings even if you previously changed advanced controls. **More** contains setup, website controls, connection checks, evidence, past scans and settings. First-time setup reveals the next required action and lets you edit completed steps. **Activity** keeps technical logs collapsed. **Results** summarizes verified findings and tests needing review, with a direct HTML download and evidence access. A scan with no verified findings is never presented as a security certification.
+The combined preset reuses the saved policy marker and uses its own bounded settings even if you previously changed advanced controls. **More** contains Setup, Website controls, Connection checks, Evidence, Past scans and Settings. First-time setup reveals the next required action and lets you edit completed steps. **Activity** keeps technical logs collapsed. **Results** summarizes verified findings and tests needing review, with a direct HTML download and evidence access. A scan with no verified findings is never presented as a security certification.
 
 **Advanced scan settings** retains the shared engine, individual frameworks, larger budgets and custom objectives; **Scan current chatbot** runs those custom settings. Use **Activity** to stop or inspect progress, then **Open full dashboard** to review results.
+
+To reopen a report, connect to the backend that saved it. Once the current scan ends, open **Results → Past scans** or **More → Past scans** and select a scan by date. If the list fails to load, check the connection and click **Try again**.
+
+- **Download HTML report** saves a file you can open in your browser offline.
+- **Open full dashboard** loads an interactive snapshot of the selected scan from the paired backend.
 
 ## Current implementation and audit
 
@@ -100,11 +126,11 @@ $env:HYDRA_BROWSER_TOKEN = python -c 'import secrets; print(secrets.token_urlsaf
 python -m badtoken.browser.api --extension-id YOUR_EXTENSION_ID --output runs/browser
 ```
 
-Use your environment's value of `HYDRA_BROWSER_TOKEN` in Settings → Backend token. The extension stores it only in trusted extension session storage. Open `http://localhost:3000/`, click the extension action, and connect the backend. In Target, select authorization, confirm the existing synthetic-marker policy, validate compatibility, then authorize and save. Validation itself sends no messages.
+Use your environment's value of `HYDRA_BROWSER_TOKEN` in **More → Settings → Backend token**. The extension stores it only in trusted extension session storage. Open `http://localhost:3000/`, click the extension action, and connect the backend. In **More → Website controls**, select authorization, confirm the existing synthetic-marker policy, validate compatibility, then authorize and save. Validation itself sends no messages.
 
-In Scanner, choose HYDRA shared engine and the Approved objective source. Quick permits at most 10 requests, but this single candidate normally consumes three: benign control, attack, fresh replay. Choose the fixture's deliberately vulnerable mode for a positive demonstration, or resistant mode for a negative control. Findings must reflect the selected mode. The fixture is deterministic and does not run an LLM.
+In **Scan → Advanced scan settings**, choose HYDRA shared engine and the Approved objective source. Quick permits at most 10 requests, but this single candidate normally consumes three: benign control, attack, fresh replay. Choose the fixture's deliberately vulnerable mode for a positive demonstration, or resistant mode for a negative control. Findings must reflect the selected mode. The fixture is deterministic and does not run an LLM.
 
-Start the assessment, inspect Live Activity, then Findings and Evidence. Open full dashboard uses the existing main HYDRA frontend, not a second dashboard design. JSON/JSONL/CSV/basic HTML exports and a canonical `browser-view.json` are retained in the run directory. The dashboard HTML is generated when requested.
+Start the assessment, inspect **Activity**, then **Results → View evidence**. **Open full dashboard** uses the existing main HYDRA frontend. JSON/JSONL/CSV/HTML exports and a canonical `browser-view.json` are retained in the run directory. The dashboard HTML is generated when requested.
 
 To use native candidates or the legacy native pipelines, install the pinned extras in a working environment:
 
@@ -126,7 +152,7 @@ The common engine's Garak/PyRIT sources are actual installed static corpora and 
 
 ## Target adapters and authorization
 
-If Target shows **No chatbot tab detected**, select your authorized HTTP(S) chatbot tab in a normal browser window and click **Detect active chatbot tab**. Chrome may ask for optional `tabs` permission. This permits reading tab metadata (including URLs), not page contents; HYDRA queries only the active tab of the last-focused normal browser window. Declining this permission does not grant site access. Site-specific access, compatibility validation and explicit authorization remain separate. No scan or message submission occurs during discovery. You may revoke tab metadata permission through Chrome's extension controls.
+If **More → Website controls** shows **No chatbot tab detected**, select your authorized HTTP(S) chatbot tab in a normal browser window and click **Detect active chatbot tab**. Chrome may ask for optional `tabs` permission. This permits reading tab metadata (including URLs), not page contents; HYDRA queries only the active tab of the last-focused normal browser window. Declining this permission does not grant site access. Site-specific access, compatibility validation and explicit authorization remain separate. No scan or message submission occurs during discovery. You may revoke tab metadata permission through Chrome's extension controls.
 
 Saved profiles contain application name, exact origin, selector configuration and approval time. Policy confirmation is bound to the exact synthetic marker; changing it requires a new confirmation before common-engine assessment. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open shadow roots are traversed. Cross-origin frames and closed shadow roots are unsupported.
 
@@ -180,6 +206,10 @@ Screenshots and measured compatibility results are attached to the implementatio
 - Existing generic website regression passes: automatic detection, saved profile, same-origin SPA reset, contenteditable multiline input, draft preservation, ambiguous control rejection, missing busy-indicator failure, same-origin iframe and open shadow root.
 - The 10/100-reservation regression and actual pause/resume/stop/export controls pass. All four browser test scenarios passed across the final targeted runs. Final cross-platform/native CI is recorded in the draft PR.
 
+### Historical screenshots
+
+These captures document the earlier validation run and retain the older navigation labels. Use **Scan**, **Activity**, **Results** and **More** in the current extension.
+
 | Scanner | Target configuration |
 |---|---|
 | ![Scanner](hydra-live-evidence/browser-live-scanner.png) | ![Target](hydra-live-evidence/browser-live-target.png) |
@@ -203,6 +233,10 @@ The Linux native-source browser check generated actual Garak 0.16.0 corpus and P
 - ruff, mypy and `tsc --noEmit` pass.
 
 These are synthetic fixtures written together with the implementation. They establish integration behavior only, not compatibility with, or efficacy against, any real chatbot.
+
+### Historical 0.5 screenshots
+
+These captures show the navigation used during the original 0.5 validation.
 
 | Discovery | Preflight |
 |---|---|

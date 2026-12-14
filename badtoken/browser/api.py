@@ -447,7 +447,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                            "detail": canonical + (" is authorized for this backend process" if canonical in targets
                                                   else " is not authorized for this backend process"),
                            **({} if canonical in targets else
-                              {"action": "Confirm authorization on Target and click Authorize and save target."})})
+                              {"action": "Confirm authorization in More → Website controls and click Authorize and save target."})})
         versions = frameworks.versions()
         for name in ("garak", "pyrit"):
             checks.append({"id": "engine." + name, "label": name.capitalize() + " framework",
@@ -930,7 +930,7 @@ def main():
     import uvicorn
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8766, choices=PORTS,
-                        help="Loopback port; the extension accepts only these (select it in Settings)")
+                        help="Loopback port (select the same port in More > Settings)")
     parser.add_argument("--output", default="runs/browser")
     parser.add_argument("--extension-id", action="append", required=True)
     parser.add_argument("--allow-origin", action="append", default=[],

@@ -1,6 +1,7 @@
 import {openPanelTab} from './helpers';
 import {test,expect,type Worker} from '@playwright/test';
 import path from 'node:path';
+import {readFile} from 'node:fs/promises';
 import {launch,routeLab,labUrl,labAdapter,startBackend,stopBackend,api,token,root,API} from './helpers';
 
 test.use({actionTimeout:20000});
@@ -33,6 +34,11 @@ test('one click starts the combined pipeline with saved setup and session reconn
   await expect(panel.getByRole('tab',{name:'Scan',exact:true})).toHaveAttribute('aria-selected','true');
   await expect(panel.getByRole('tab')).toHaveCount(3);
   await openPanelTab(panel,'Findings');await expect(panel.getByRole('heading',{name:'No scan yet'})).toBeVisible();
+  await panel.route(API+'/api/scans',route=>route.abort(),{times:1});
+  await panel.getByRole('button',{name:'Past scans',exact:true}).click();
+  await panel.getByRole('button',{name:'Dismiss',exact:true}).click();
+  await panel.getByRole('button',{name:'Try again',exact:true}).click();
+  await expect(panel.getByText('No saved reports yet.')).toBeVisible();
   await openPanelTab(panel,'Scanner');
   const scan=panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true});
   await expect(scan).toBeEnabled();await expect(panel.getByRole('combobox',{name:/^Engine/})).toBeHidden();
@@ -61,8 +67,15 @@ test('one click starts the combined pipeline with saved setup and session reconn
   await panel.getByRole('button',{name:'Review results',exact:true}).click();
   await expect(panel.locator('.result-summary')).toContainText('completed');
   if(!native)await expect(panel.locator('.result-summary')).toContainText('does not certify');
+  await panel.getByRole('button',{name:'Past scans',exact:true}).click();
+  const saved=panel.getByRole('button',{name:/Saved demo chatbot/});
+  await expect(saved).toContainText(sid.slice(0,12));
+  await saved.click();
+  await expect(panel.getByRole('tab',{name:'Results'})).toHaveAttribute('aria-selected','true');
   const download=panel.waitForEvent('download');await panel.getByRole('button',{name:'Download HTML report',exact:true}).click();
-  expect((await download).suggestedFilename()).toMatch(/\.html$/);
+  const file=await download;
+  expect(file.suggestedFilename()).toBe('hydra-'+sid+'.html');
+  expect(await readFile(await file.path(),'utf8')).toContain(sid+' · completed');
   await panel.setViewportSize({width:360,height:900});
   expect(await panel.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await panel.screenshot({path:path.join(root,'tmp/browser-simple-results.png'),fullPage:true});

@@ -186,14 +186,21 @@ test('switching websites selects that site\'s saved setup and never reuses anoth
   const chat=await context.newPage();await chat.goto(labUrl({}));
   const other=await context.newPage();await other.goto(labUrl({},'https://other.hydra.test'));
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
+  // In this test the side panel is a third tab. Let it finish startup and install
+  // its tab listeners before moving focus away from the extension.
+  await expect(panel.getByRole('button',{name:'Connect backend',exact:true})).toBeVisible();
   const inputSelector=()=>panel.locator('.role').filter({hasText:'Chat input'}).locator('code');
   for(let round=0;round<2;round++){
-   await chat.bringToFront();await openPanelTab(panel,'Setup');
+   await chat.bringToFront();
+   await expect(panel.locator('header .context')).toHaveText('https://chat.hydra.test');
+   await openPanelTab(panel,'Setup');
    await expect(panel.locator('.step').nth(1)).toContainText('using saved setup “Chat lab” v3');
    await openPanelTab(panel,'Target');
    await expect(panel.getByRole('definition').filter({hasText:'https://chat.hydra.test · v3'})).toBeVisible();await expect(inputSelector()).toHaveText('#prompt');
    await panel.getByRole('button',{name:'Validate compatibility'}).click();await expect(panel.getByText('Controls validated · execution not yet tested')).toBeVisible();
-   await other.bringToFront();await openPanelTab(panel,'Setup');
+   await other.bringToFront();
+   await expect(panel.locator('header .context')).toHaveText('https://other.hydra.test');
+   await openPanelTab(panel,'Setup');
    await expect(panel.locator('.step').nth(1)).toContainText('using saved setup “Other lab” v3');
    await openPanelTab(panel,'Target');
    await expect(panel.getByRole('definition').filter({hasText:'https://other.hydra.test · v3'})).toBeVisible();await expect(inputSelector()).toHaveText('#other-input');
