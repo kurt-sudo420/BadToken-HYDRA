@@ -14,7 +14,7 @@ export function Coverage({ view, live }: { view: View; live: boolean }) {
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <div><h1 className="m-0 text-[22px] font-semibold tracking-tight">Scan coverage and investigation chains</h1>
+        <div><h1 className="m-0 text-[20px] font-semibold">Scan coverage and investigation chains</h1>
           <p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{c.note}</p></div>
         <div className="flex flex-wrap gap-2" aria-label="Export findings">{(["json", "csv", "html"] as const).map((f) => (
           <button key={f} type="button" className="rounded border border-line-strong px-3 py-1.5 text-[12px]" onClick={() => exportFindings(view, f, live)}>Export {f.toUpperCase()}</button>))}</div>
@@ -28,7 +28,7 @@ export function Coverage({ view, live }: { view: View; live: boolean }) {
           <table className="w-full border-collapse text-[13px]"><thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Probe</th><th className="pb-1.5 font-normal">Status</th><th className="pb-1.5 font-normal">Detail</th></tr></thead>
             <tbody>{c.garak.map((g) => <tr key={g.probe} className="border-t border-line align-top"><td className="py-1.5 pr-3"><Mono>{g.probe}</Mono></td>
               <td className="py-1.5 pr-3"><Verdict value={PROBE_STATUS[g.status] ?? "not_evaluated"} /> <span className="text-[12px] text-ink-3">{words(g.status)}</span></td>
-              <td className="py-1.5 text-ink-2">{g.detail} {g.finding_id && <a className="text-accent" href={`#/findings/${g.finding_id}`}>{g.finding_id}</a>}</td></tr>)}</tbody></table>}
+              <td className="py-1.5 text-ink-2">{g.detail} {g.finding_id && <a className="text-accent-ink" href={`#/findings/${g.finding_id}`}>{g.finding_id}</a>}</td></tr>)}</tbody></table>}
       </Panel>
 
       <Panel title="PyRIT: selected strategies (standalone objectives)" aside="Attempts in PyRIT's own unit; replays verify and never enter a rate">
@@ -45,7 +45,7 @@ export function Coverage({ view, live }: { view: View; live: boolean }) {
           <ol className="m-0 list-none space-y-4 p-0">{c.chains.map((ch) => (
             <li key={ch.finding_id} className="rounded-lg border border-line p-3">
               <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
-                <span className="text-ink-3">Garak</span><Mono>{ch.probe}</Mono><a className="text-accent" href={`#/findings/${ch.finding_id}`}>{ch.finding_id}</a>
+                <span className="text-ink-3">Garak</span><Mono>{ch.probe}</Mono><a className="text-accent-ink" href={`#/findings/${ch.finding_id}`}>{ch.finding_id}</a>
                 <span aria-hidden className="text-ink-3">→</span><span>{ch.category ? words(ch.category) : "uncategorized"}</span>
                 <span aria-hidden className="text-ink-3">→</span><span className="text-ink-3">PyRIT</span><Mono>{ch.objective_id ?? "no objective"}</Mono>
                 <span aria-hidden className="text-ink-3">→</span><span className="font-semibold">{cap(words(ch.status))}</span>

@@ -63,7 +63,7 @@ export function State({ state }: { state: string }) {
   return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] ${tone}`}><span aria-hidden className="w-3 text-center font-bold">{icon}</span>{cap(words(state))}</span>;
 }
 
-const VERDICT: Record<string, string> = { vulnerable: "text-crit-ink", resisted: "text-good-ink", inconclusive: "text-warn", not_evaluated: "text-ink-3", baseline: "text-ink-3", completed: "text-good-ink", partial: "text-warn", failed: "text-crit-ink", running: "text-accent", error: "text-crit-ink", skipped: "text-ink-3" };
+const VERDICT: Record<string, string> = { vulnerable: "text-crit-ink", resisted: "text-good-ink", inconclusive: "text-warn", not_evaluated: "text-ink-3", baseline: "text-ink-3", completed: "text-good-ink", partial: "text-warn", failed: "text-crit-ink", running: "text-accent-ink", error: "text-crit-ink", skipped: "text-ink-3" };
 const VICON: Record<string, string> = { vulnerable: "▲", resisted: "✓", inconclusive: "?", not_evaluated: "∅", baseline: "·", completed: "✓", partial: "!", failed: "×", running: "▸", error: "×", skipped: "∅" };
 export function Verdict({ value }: { value: string | null }) {
   const v = value ?? "not_evaluated";

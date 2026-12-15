@@ -20,7 +20,7 @@ export function Ablation() {
     { name: "Shared independent verification", status: "not_studied", where: undefined },
     { name: "Evidence normalization", status: "not_studied", where: undefined },
   ];
-  return <Page title="Ablation Studies" description="The contribution of individual HYDRA components, with negative and null results shown as prominently as gains. Every value comes from a committed artifact.">
+  return <Page title="Ablation studies" description="The contribution of individual HYDRA components, with negative and null results shown as prominently as gains. Every value comes from a committed artifact.">
     <ResearchGate>
       <section className="card"><header className="card-head"><div><h2>Components and evidence status</h2><span className="card-unit">which components have an ablation</span></div><EvidenceClass value="synthetic" /></header>
         <div className="table-scroll"><table className="dt dt-compact"><thead><tr><th>Component</th><th>Evidence</th><th>Artifact</th></tr></thead>

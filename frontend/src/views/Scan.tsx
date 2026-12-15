@@ -273,7 +273,7 @@ export function Scan({ onStarted }: { onStarted: (runId: string) => void }) {
 }
 
 function Header() {
-  return <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">New scan</h1>
+  return <header><h1 className="m-0 text-[20px] font-semibold">New scan</h1>
     <p className="mb-0 mt-1 max-w-[84ch] text-ink-2">Select Garak probes and PyRIT strategies, then start. HYDRA runs Garak, follows up eligible Garak findings with PyRIT, runs the standalone PyRIT objectives, and writes one report. Standalone and follow-up results stay separate.</p></header>;
 }
 

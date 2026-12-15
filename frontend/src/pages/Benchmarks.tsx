@@ -14,7 +14,7 @@ export function Benchmarks() {
   const reasons = [...new Set(CONFIGURATIONS.map((c) => arms[c.id]?.reason).filter(Boolean))];
   const shared = reasons.length === 1 ? reasons[0] : null;
   const counts = CONFIGURATIONS.reduce<Record<string, number>>((a, c) => { const s = status(c.id); a[s] = (a[s] ?? 0) + 1; return a; }, {});
-  return <Page title="Benchmark Comparisons" description="The planned A–G scientific benchmark. Each configuration shows its recorded execution status; metric cells stay empty until a run exists. Nothing is filled with estimates.">
+  return <Page title="Benchmarks" description="The planned A–G scientific benchmark. Each configuration shows its recorded execution status; metric cells stay empty until a run exists. Nothing is filled with estimates.">
     <ResearchGate>
       <KpiStrip cols={4}>
         <Kpi label="Configurations" value={CONFIGURATIONS.length} />

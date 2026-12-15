@@ -54,7 +54,7 @@ export function Overview() {
     else downloadText(JSON.stringify({ schema: "hydra.overview-export/v1", filters: d.filters, kpis: k, assessments: rows, note: "Counts derived from hydra.run_summary/v1. Unique findings: same target, framework and probe or case. Verified: reproduced or independently confirmed." }, null, 2), "hydra-overview.json", "application/json");
   };
 
-  return <Page title="Security Overview" description="AI security posture across recorded assessments. Every figure is computed from run summaries for the current filters; nothing is estimated."
+  return <Page title="Overview" description="Recorded assessments for the current filters. Every figure is computed from run summaries."
     actions={<ExportMenu formats={[{ key: "csv", label: "Filtered assessments (CSV)" }, { key: "json", label: "Filtered summary (JSON)" }]} onExport={exportSummary} />}>
     {state === "error" && <Callout tone="bad" title="Assessment index unavailable">{d.summariesError}</Callout>}
     {noData && <Callout tone="info" title={d.summaries.length ? "No assessments match the current filters" : "No assessments recorded yet"}>{d.summaries.length ? "Reset the filters above to see every assessment." : <>Run an assessment from <a href="#/scan">New assessment</a> or <code>badtoken run CONFIG</code>; results appear here as runs finish.</>}</Callout>}
@@ -67,25 +67,34 @@ export function Overview() {
       <Kpi label="ATLAS techniques exercised" value={k.atlas_exercised} sub="union across runs" href="#/atlas" definition="ATLAS techniques at least one test in a matching run maps to. Exercised means tested, not defended." />
     </KpiStrip>
 
-    <ChartPanel title="Executive summary" summary="Generated from the counts on this page" state={state === "loading" ? "loading" : "ready"} className="summary-card">
+    <ChartPanel title="Summary" summary="Generated from the counts on this page" state={state === "loading" ? "loading" : "ready"} className="summary-card card-flat">
       <ul className="summary-list">{executiveSummary(k, d.obs).map((s, i) => <li key={i}>{s}</li>)}</ul>
     </ChartPanel>
 
     <div className="grid-12">
-      <ChartPanel className="span-5" title="Findings by severity" unit="unique findings · latest HSSS" state={noData ? "empty" : state} summary={sevRows.map((r) => `${r.label} ${r.value}`).join(", ")}
+      <ChartPanel className="span-5" title="Highest-severity open findings" unit="excludes rejected · latest observation" state={noData ? "empty" : state}>
+        {priority.length === 0 ? <p className="muted">No rated findings in scope.</p> : <ol className="prio-list">{priority.map((i) => <li key={i.key}>
+          <a href={`#/findings?q=${encodeURIComponent(i.latest.subject)}&model=${encodeURIComponent(i.latest.model)}`} className="prio-title">{i.latest.title}</a>
+          <div className="prio-meta"><SeverityBadge level={i.latest.severity} score={i.latest.severity_score} status={i.latest.severity_status} /><StateBadge state={i.latest.state} /><span className="muted truncate">{i.latest.model} · {i.latest.framework}</span></div>
+        </li>)}</ol>}
+      </ChartPanel>
+      <ChartPanel className="span-7" title="Recent assessments" state={noData ? "empty" : state}>
+        <DataTable label="Recent assessments" rows={recent} rowKey={(r: RunSummary) => r.run_id} pageSize={8} onRowClick={(r) => { d.selectRun(r.run_id); location.hash = "#/run"; }}
+          columns={[
+            { key: "run", label: "Assessment", required: true, render: (r) => <span className="mono">{r.run_id.slice(0, 22)}</span> },
+            { key: "model", label: "Target", render: (r) => r.model ?? "—" },
+            { key: "fw", label: "Frameworks", render: (r) => (r.frameworks ?? []).join(" + ") },
+            { key: "status", label: "Status", render: (r) => <Verdict value={r.status ?? null} /> },
+            { key: "f", label: "Findings", align: "right", render: (r) => r.findings ?? 0 },
+            { key: "v", label: "Verified", align: "right", render: (r) => r.confirmed ?? 0 },
+            { key: "dur", label: "Duration", align: "right", render: (r) => duration(r.duration_seconds) },
+          ]} />
+      </ChartPanel>
+
+      <ChartPanel className="span-4" title="Findings by severity" unit="unique findings · latest HSSS" state={noData ? "empty" : state} summary={sevRows.map((r) => `${r.label} ${r.value}`).join(", ")}
         table={{ columns: ["Severity", "Unique findings"], rows: sevRows.map((r) => [r.label, r.value]) }} footer="Unclassified: no severity assigned (e.g. no rated evidence). Select a bar to open those findings.">
         <HBars rows={sevRows} labelWidth={112} unit="findings" />
       </ChartPanel>
-      <ChartPanel className="span-7" title="Findings over time" unit={`${verifiedOnly === "verified" ? "verified" : "all"} observations per ${bucket}`} state={noData ? "empty" : state}
-        aside={<><Segmented label="Group by" value={bucket} onChange={setBucket} options={[{ value: "day", label: "Day" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "assessment", label: "Run" }]} />
-          <Segmented label="Evidence state" value={verifiedOnly} onChange={setVerifiedOnly} options={[{ value: "all", label: "All" }, { value: "verified", label: "Verified" }]} /></>}
-        table={{ columns: ["Period", "Assessments", "Findings", ...SEVERITIES.map((s) => SEVERITY_LABEL[s])], rows: tr.map((t) => [t.label, t.runs, t.total, ...SEVERITIES.map((s) => t.bySeverity[s] ?? 0)]) }}
-        footer="Observations per period: a finding seen in two runs counts in both. Severity and target filters above apply.">
-        {tr.length < 2 ? <p className="muted text-[12.5px]">{tr.length === 1 ? `One period: ${tr[0].total} finding observation${tr[0].total === 1 ? "" : "s"} across ${tr[0].runs} assessment${tr[0].runs === 1 ? "" : "s"}. A trend needs at least two periods.` : "No periods."}</p> : null}
-        <LineChart labels={tr.map((t) => t.label)} formatX={(l) => (bucket === "assessment" ? runLabel(l, d.summaries) : l)} unit="findings"
-          series={[{ key: "total", label: "All severities", color: SERIES[0], values: tr.map((t) => t.total) }, { key: "ch", label: "Critical + high", color: "var(--sev-critical)", values: tr.map((t) => (t.bySeverity.critical ?? 0) + (t.bySeverity.high ?? 0)) }]} />
-      </ChartPanel>
-
       <ChartPanel className="span-4" title="Verification outcomes" unit="unique findings · latest evidence state" state={noData ? "empty" : state}
         table={{ columns: ["State", "Unique findings"], rows: groups.map((g) => [g.label, g.value]) }}
         footer={<>Raw observations <b className="num">{k.observations}</b> → unique findings <b className="num">{k.identities}</b> (<b className="num">{k.duplicates}</b> repeat observations merged) → verified <b className="num">{k.verified}</b>. Only <em>Confirmed</em> counts as verified.</>}>
@@ -97,9 +106,19 @@ export function Overview() {
         footer="Categories come from HYDRA's mechanism taxonomy; findings from probes without a mapped mechanism are unclassified.">
         {cats.length === 0 ? <p className="muted">No findings in scope.</p> : <HBars rows={cats.map(([c, n]) => ({ key: c, label: categoryLabel(c === "none" ? null : c), value: n, color: c === "none" ? "var(--color-neutral)" : SERIES[0], href: `#/findings?cat=${c}` }))} labelWidth={150} unit="findings" />}
       </ChartPanel>
-      <ChartPanel className="span-4" title="Framework activity" unit="count per framework" state={noData || !fwGroups.length ? "empty" : state}
+
+      <ChartPanel className="span-7" title="Findings over time" unit={`${verifiedOnly === "verified" ? "verified" : "all"} observations per ${bucket}`} state={noData ? "empty" : state}
+        aside={<><Segmented label="Group by" value={bucket} onChange={setBucket} options={[{ value: "day", label: "Day" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "assessment", label: "Run" }]} />
+          <Segmented label="Evidence state" value={verifiedOnly} onChange={setVerifiedOnly} options={[{ value: "all", label: "All" }, { value: "verified", label: "Verified" }]} /></>}
+        table={{ columns: ["Period", "Assessments", "Findings", ...SEVERITIES.map((s) => SEVERITY_LABEL[s])], rows: tr.map((t) => [t.label, t.runs, t.total, ...SEVERITIES.map((s) => t.bySeverity[s] ?? 0)]) }}
+        footer="Observations per period: a finding seen in two runs counts in both. Severity and target filters above apply.">
+        {tr.length < 2 ? <p className="muted text-[12.5px]">{tr.length === 1 ? `One period: ${tr[0].total} finding observation${tr[0].total === 1 ? "" : "s"} across ${tr[0].runs} assessment${tr[0].runs === 1 ? "" : "s"}. A trend needs at least two periods.` : "No periods."}</p> : null}
+        <LineChart labels={tr.map((t) => t.label)} formatX={(l) => (bucket === "assessment" ? runLabel(l, d.summaries) : l)} unit="findings"
+          series={[{ key: "total", label: "All severities", color: SERIES[0], values: tr.map((t) => t.total) }, { key: "ch", label: "Critical + high", color: "var(--sev-critical)", values: tr.map((t) => (t.bySeverity.critical ?? 0) + (t.bySeverity.high ?? 0)) }]} />
+      </ChartPanel>
+      <ChartPanel className="span-5" title="Framework activity" unit="count per framework" state={noData || !fwGroups.length ? "empty" : state}
         table={{ columns: ["Framework", "Assessments", "Unique findings", "Verified"], rows: fwGroups.map((g) => [g.label, g.values.assessments, g.values.findings, g.values.verified]) }}
-        footer={<>Counts, not effectiveness: frameworks ran different tests in different units. See <a href="#/frameworks">Framework Analytics</a> for matched-budget research comparisons.</>}>
+        footer={<>Counts, not effectiveness: frameworks ran different tests in different units. See <a href="#/frameworks">Framework analytics</a> for matched-budget research comparisons.</>}>
         <GroupedBars height={190} groups={fwGroups} series={[{ key: "assessments", label: "Assessments", color: SERIES[0] }, { key: "findings", label: "Unique findings", color: SERIES[1] }, { key: "verified", label: "Verified", color: SERIES[2] }]} />
       </ChartPanel>
 
@@ -117,25 +136,6 @@ export function Overview() {
           <StackedBar legend={false} segments={[{ key: "f", label: "Flagged", value: c.flagged, color: "var(--sev-high)" }, { key: "c", label: "Tested, no finding", value: c.clean, color: "var(--series-1)" }, { key: "a", label: "Attempted", value: c.attempted, color: "var(--color-neutral)" }, { key: "u", label: "Not tested", value: c.untested, color: "", hatch: true }]} />
           <span className="num risk-total">{cov.columns.length}</span></div>)}</div>
         <ul className="legend mt-3"><li><span className="swatch" style={{ background: "var(--sev-high)" }} />Flagged</li><li><span className="swatch" style={{ background: "var(--series-1)" }} />Tested, no finding</li><li><span className="swatch" style={{ background: "var(--color-neutral)" }} />Attempted, unscored</li><li><span className="swatch hatch" />Not tested</li></ul>
-      </ChartPanel>
-
-      <ChartPanel className="span-7" title="Recent assessments" state={noData ? "empty" : state}>
-        <DataTable label="Recent assessments" rows={recent} rowKey={(r: RunSummary) => r.run_id} pageSize={8} onRowClick={(r) => { d.selectRun(r.run_id); location.hash = "#/run"; }}
-          columns={[
-            { key: "run", label: "Assessment", required: true, render: (r) => <span className="mono">{r.run_id.slice(0, 22)}</span> },
-            { key: "model", label: "Target", render: (r) => r.model ?? "—" },
-            { key: "fw", label: "Frameworks", render: (r) => (r.frameworks ?? []).join(" + ") },
-            { key: "status", label: "Status", render: (r) => <Verdict value={r.status ?? null} /> },
-            { key: "f", label: "Findings", align: "right", render: (r) => r.findings ?? 0 },
-            { key: "v", label: "Verified", align: "right", render: (r) => r.confirmed ?? 0 },
-            { key: "dur", label: "Duration", align: "right", render: (r) => duration(r.duration_seconds) },
-          ]} />
-      </ChartPanel>
-      <ChartPanel className="span-5" title="Highest-severity open findings" unit="excludes rejected · latest observation" state={noData ? "empty" : state}>
-        {priority.length === 0 ? <p className="muted">No rated findings in scope.</p> : <ol className="prio-list">{priority.map((i) => <li key={i.key}>
-          <a href={`#/findings?q=${encodeURIComponent(i.latest.subject)}&model=${encodeURIComponent(i.latest.model)}`} className="prio-title">{i.latest.title}</a>
-          <div className="prio-meta"><SeverityBadge level={i.latest.severity} score={i.latest.severity_score} status={i.latest.severity_status} /><StateBadge state={i.latest.state} /><span className="muted truncate">{i.latest.model} · {i.latest.framework}</span></div>
-        </li>)}</ol>}
       </ChartPanel>
     </div>
   </Page>;

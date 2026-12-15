@@ -38,7 +38,7 @@ export function ScanHistory() {
   const shown = rows.filter((r) => (!engine.length || engine.includes(r.engine)) && (!status.length || status.includes(r.status)) && (!q || `${r.id} ${r.model} ${r.target} ${r.profile}`.toLowerCase().includes(q.toLowerCase())));
   const pickedRows = rows.filter((r) => picked.has(r.id));
   const comparable = pickedRows.length === 2 && pickedRows.every((r) => r.engine === "pipeline");
-  return <Page title="Scan History" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Scan history" }]}
+  return <Page title="Scan history" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Scan history" }]}
     description="Every scan this dashboard can see, across the stable pipeline, the experimental common engine and the browser extension. Reproduce loads a scan's original configuration into the wizard; authorization must be renewed.">
     {error && <Callout tone="bad" title="Some scan sources are unavailable">{error}</Callout>}
     {pickedRows.length === 2 && <Callout tone={comparable ? "info" : "warn"} title={comparable ? "Compare these two pipeline runs" : "These scans are not directly comparable"}>

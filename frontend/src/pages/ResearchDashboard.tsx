@@ -47,7 +47,7 @@ export function ResearchDashboard() {
     "Statistical generalization: the protocols specify descriptive fixture effects only; no intervals or significance tests are reported.",
   ].filter(Boolean) as string[];
 
-  return <Page title="Research Dashboard" description="The scientific state of HYDRA: what the committed research artifacts show, what they do not, and how to reproduce them. Every value is read from a schema-validated artifact.">
+  return <Page title="Research" description="The scientific state of HYDRA: what the committed research artifacts show, what they do not, and how to reproduce them. Every value is read from a schema-validated artifact.">
     <ResearchGate>
       <KpiStrip cols={4}>
         <Kpi label="Studies" value={studies.length} sub={`${studies.filter((s) => s.imported).length} imported`} />

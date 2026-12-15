@@ -2,12 +2,11 @@ import type { ReactNode } from "react";
 import type { CI, View } from "../types";
 import { pct, Verdict } from "../ui";
 
-/** Three independent evaluation paths converging on one evidence record. */
+/** Small monochrome product mark: three evaluation paths joining one record. */
 export function HydraMark() {
-  return <svg viewBox="0 0 48 48" fill="none" aria-hidden="true" className="hydra-mark">
-    <path d="M9 8v10l15 10 15-10V8M24 5v23m0 0v14M9 8l6 4M39 8l-6 4" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="miter" />
-    <path d="M9 27v8l15 9 15-9v-8" stroke="currentColor" strokeOpacity=".4" strokeWidth="1.5" />
-    <path d="m19 25 5-3 5 3v6l-5 3-5-3z" fill="currentColor" />
+  return <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="hydra-mark">
+    <rect x="0.75" y="0.75" width="18.5" height="18.5" rx="4.25" stroke="currentColor" strokeOpacity=".35" strokeWidth="1.5" />
+    <path d="M6 5.5v4l4 3 4-3v-4M10 5v10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
   </svg>;
 }
 

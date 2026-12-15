@@ -10,12 +10,12 @@ const COLLECTION=new Set<PickRole>(['response','user']);
 
 const STYLE=`:host{all:initial}
 .shield{position:fixed;inset:0;z-index:2147483646;cursor:crosshair;background:transparent}
-.box{position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #35b9ed;background:rgba(53,185,237,.12);border-radius:3px;display:none}
-.tip{position:fixed;z-index:2147483647;pointer-events:none;max-width:420px;font:12px/1.45 system-ui,sans-serif;color:#e3eaf4;background:#0c131d;border:1px solid #35b9ed;border-radius:4px;padding:7px 9px;display:none;overflow-wrap:anywhere}
-.tip b{color:#42c1f4;font-weight:600}.tip code{font:11px ui-monospace,monospace;color:#cfe8f7}.tip .warn{color:#ddbb77}
-.bar{position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);pointer-events:none;font:12px system-ui,sans-serif;color:#06141d;background:#34b9ef;border-radius:4px;padding:7px 12px;box-shadow:0 2px 10px rgba(0,0,0,.4)}
-.mark{position:fixed;z-index:2147483647;pointer-events:none;border:2px dashed #6ed5a4;background:rgba(110,213,164,.10);border-radius:3px}
-.mark span{position:absolute;top:-1px;left:-1px;transform:translateY(-100%);font:10px system-ui;background:#6ed5a4;color:#06141d;padding:1px 5px;border-radius:2px}`;
+.box{position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #5e6ad2;background:rgba(94,106,210,.12);border-radius:3px;display:none}
+.tip{position:fixed;z-index:2147483647;pointer-events:none;max-width:420px;font:12px/1.45 system-ui,sans-serif;color:#e6edf3;background:#161b22;border:1px solid #30363d;border-radius:6px;padding:7px 9px;display:none;overflow-wrap:anywhere}
+.tip b{color:#e6edf3;font-weight:600}.tip code{font:11px ui-monospace,monospace;color:#c9d1d9}.tip .warn{color:#d29922}
+.bar{position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);pointer-events:none;font:12px system-ui,sans-serif;color:#fff;background:#5e6ad2;border-radius:6px;padding:7px 12px;box-shadow:0 2px 10px rgba(0,0,0,.4)}
+.mark{position:fixed;z-index:2147483647;pointer-events:none;border:2px dashed #3fb950;background:rgba(63,185,80,.10);border-radius:3px}
+.mark span{position:absolute;top:-1px;left:-1px;transform:translateY(-100%);font:10px system-ui;background:#3fb950;color:#0d1117;padding:1px 5px;border-radius:2px}`;
 
 function mount(){
  const host=document.createElement('hydra-live-overlay');

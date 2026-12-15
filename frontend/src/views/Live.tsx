@@ -89,7 +89,7 @@ export function Live({ view, events, conn, onResumed }: { view: View; events: HE
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <div><h1 className="m-0 text-[22px] font-semibold tracking-tight">{conn === "recorded" ? "Scan timeline" : "Live scan"}</h1>
+        <div><h1 className="m-0 text-[20px] font-semibold">{conn === "recorded" ? "Scan timeline" : "Live scan"}</h1>
           <p className="mb-0 mt-1 max-w-[80ch] text-ink-2">Progress counts completed work, not attack success. {reconstructed && "This run predates the event log, so the timeline uses the manifest's timestamps; Garak's per-probe progress was not recorded and is not shown."}</p></div>
         <div className="flex flex-col items-end gap-2">
           <div className="flex items-center gap-2 text-[13px]" role="status"><span aria-hidden className={`inline-block h-2 w-2 rounded-full ${conn === "live" ? "bg-good" : conn === "reconnecting" ? "bg-warn" : "bg-neutral"}`} />{connLabel[conn]}</div>
@@ -100,7 +100,7 @@ export function Live({ view, events, conn, onResumed }: { view: View; events: HE
       <div className="metric-strip">
         {[["Run", <Verdict value={st.finished ?? view.run.status} />], ["Elapsed", duration(elapsed)], ["Events", String(events.length)],
           ["Now", st.active && running ? (st.active.type === "pyrit_case" ? `${s(st.active.case)} / ${s(st.active.mode)}` : s(st.active.probe) || "garak") : "idle"]].map(([k, v]) => (
-          <div key={String(k)} className="rounded-lg border border-line bg-surface px-4 py-3"><div className="text-[12.5px] text-ink-3">{k}</div><div className="num mt-0.5 truncate text-[16px] font-semibold">{v}</div></div>))}
+          <div key={String(k)} className="rounded-md border border-line bg-surface px-3 py-2"><div className="text-[12.5px] text-ink-3">{k}</div><div className="num mt-0.5 truncate text-[16px] font-semibold">{v}</div></div>))}
       </div>
       <Panel title="Stages">
         {st.stages.length === 0 ? <Empty>No stage has started.</Empty> : <ol className="live-stages m-0 list-none p-0">{st.stages.map((x, i) => (

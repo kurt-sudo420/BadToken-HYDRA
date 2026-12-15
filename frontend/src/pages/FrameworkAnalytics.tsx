@@ -23,7 +23,7 @@ export function FrameworkAnalytics() {
   const policies = eff ? Object.keys(eff.holdout) : [];
   const matched = eff ? new Set(policies.map((p) => eff.holdout[p].target_requests)).size === 1 : false;
 
-  return <Page title="Framework Analytics" description="How each framework and orchestration configuration performed, with the unit of every number stated. Stable-scanner counts and research-engine comparisons are separate sections and are never mixed.">
+  return <Page title="Framework analytics" description="How each framework and orchestration configuration performed, with the unit of every number stated. Stable-scanner counts and research-engine comparisons are separate sections and are never mixed.">
     <h2 className="section-h">Stable scanner · recorded assessments</h2>
     <Callout tone="info" title="Counts, not a fairness-checked comparison">Garak scores detector outputs, PyRIT scores attack conversations and WebRedTeam scores browser trials. Different tests ran in different units against possibly different targets, so these bars describe activity and are not labeled a fair comparison.</Callout>
     <KpiStrip cols={4}>

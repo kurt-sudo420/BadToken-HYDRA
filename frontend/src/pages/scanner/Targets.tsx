@@ -91,8 +91,8 @@ export function ScanTargets() {
   const canEdit = live && !!d.catalog?.launch.enabled;
   const rows = res.data?.targets ?? [];
   const refresh = async () => { await res.reload(); };
-  if (!live) return <Page title="Target Configuration"><div className="state">Target configuration needs the live dashboard server.</div></Page>;
-  return <Page title="Target Configuration" description="Authorized AI assets the scanner may assess. Each target records its endpoint scope, the models in scope, who authorized testing and until when. Scans can only use an authorized, in-scope target."
+  if (!live) return <Page title="Target configuration"><div className="state">Target configuration needs the live dashboard server.</div></Page>;
+  return <Page title="Target configuration" description="Authorized AI assets the scanner may assess. Each target records its endpoint scope, the models in scope, who authorized testing and until when. Scans can only use an authorized, in-scope target."
     actions={canEdit ? <button type="button" className="btn-primary" onClick={() => setEditing("new")}><Icon name="targets" size={14} />Register target</button> : undefined}>
     {!canEdit && <Callout tone="info" title="Read-only">{d.catalog?.launch.reason ?? "Registering targets needs a dashboard started with launching enabled on a loopback address."}</Callout>}
     {res.error && <Callout tone="bad" title="Targets unavailable">{res.error}</Callout>}

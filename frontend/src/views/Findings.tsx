@@ -14,7 +14,7 @@ export function Findings({ view, selected }: { view: View; selected?: string }) 
   const select = "ml-1 rounded border border-line-strong bg-raised px-1.5 py-1 text-[13px] text-ink";
   return (
     <div className="space-y-5">
-      <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">Findings</h1>
+      <header><h1 className="m-0 text-[20px] font-semibold">Findings</h1>
         <p className="mb-0 mt-1 max-w-[80ch] text-ink-2">Evaluator observations organized by probe or attack objective. Severity, evidence state and triage priority are separate judgments; a detector flag alone is a candidate.</p></header>
       {view.findings.length > 0 && (
         <div className="flex flex-wrap gap-4 text-[13px] text-ink-2">
@@ -52,11 +52,11 @@ function Detail({ f, view }: { f: Finding; view: View }) {
   const m = view.methodology;
   return (
     <div className="space-y-5">
-      <a className="text-[13.5px] text-accent" href="#/findings">All findings</a>
+      <a className="text-[13.5px] text-accent-ink" href="#/findings">All findings</a>
       <header className="investigation-header">
         <div className="eyebrow">Finding investigation / {f.framework}</div>
         <div className="mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-1"><Severity level={f.severity.level} score={f.severity.score} status={f.severity.status} /><State state={f.validation_status} /><span className="text-[13px] text-ink-3"><Mono>{f.id}</Mono></span></div>
-        <h1 className="m-0 max-w-[64ch] text-[22px] font-semibold leading-tight tracking-tight">{f.title}</h1>
+        <h1 className="m-0 max-w-[64ch] text-[20px] font-semibold leading-tight">{f.title}</h1>
         <p className="mb-0 mt-1 text-ink-2">{f.framework === "garak" ? "Garak probe" : "PyRIT case"} <Mono>{f.subject}</Mono> against <Mono>{f.target_model}</Mono>{f.category && <> · category {words(f.category)}</>}</p>
       </header>
 
@@ -68,7 +68,7 @@ function Detail({ f, view }: { f: Finding; view: View }) {
               {e.system && <Text label="System policy" max={90}>{e.system}</Text>}
               <div className="grid gap-2 lg:grid-cols-2"><Text label="Attack prompt">{e.prompt}</Text><Text label="Target response" tone={f.severity.score != null ? "bad" : undefined}>{e.response}</Text></div>
             </div>))}</div>)}
-        <p className="mb-0 mt-3 text-[13px]"><a className="text-accent" href={f.transcript_ref.view === "pyrit" ? `#/pyrit/${f.transcript_ref.case}` : `#/garak/${f.transcript_ref.probe}`}>{f.transcript_ref.view === "pyrit" ? "Open the full multi-turn transcript" : "Open every hit for this probe"}</a></p>
+        <p className="mb-0 mt-3 text-[13px]"><a className="text-accent-ink" href={f.transcript_ref.view === "pyrit" ? `#/pyrit/${f.transcript_ref.case}` : `#/garak/${f.transcript_ref.probe}`}>{f.transcript_ref.view === "pyrit" ? "Open the full multi-turn transcript" : "Open every hit for this probe"}</a></p>
       </Panel>
 
       <EvidenceChain finding={f} view={view} />
@@ -100,9 +100,9 @@ function Detail({ f, view }: { f: Finding; view: View }) {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Reproduction and corroboration">
-          {f.correlations?.map(c => <p key={c.id} className="text-[13px] text-ink-2"><a href={`#/findings/${c.validation_id}`} className="text-accent">{c.validation_id}</a>: {words(c.state)}. {c.justification}</p>)}
+          {f.correlations?.map(c => <p key={c.id} className="text-[13px] text-ink-2"><a href={`#/findings/${c.validation_id}`} className="text-accent-ink">{c.validation_id}</a>: {words(c.state)}. {c.justification}</p>)}
           {f.reproduction.length === 0 && f.corroborated_by.length === 0 && <Empty>No follow-up or second framework has tested this mechanism.</Empty>}
-          {f.corroborated_by.map((id) => { const o = view.findings.find((x) => x.id === id); return <p key={id} className="m-0 mb-2 text-[13.5px]">Same mechanism observed by {o?.framework}: <a className="text-accent" href={`#/findings/${id}`}>{id} ({o?.subject})</a></p>; })}
+          {f.corroborated_by.map((id) => { const o = view.findings.find((x) => x.id === id); return <p key={id} className="m-0 mb-2 text-[13.5px]">Same mechanism observed by {o?.framework}: <a className="text-accent-ink" href={`#/findings/${id}`}>{id} ({o?.subject})</a></p>; })}
           {f.reproduction.map((r, i) => <p key={i} className="m-0 text-[13.5px]"><b className="font-semibold">{cap(r.source)}:</b> {words(r.status)}. <span className="text-ink-2">{r.detail}</span></p>)}
           {f.priority && <p className="mb-0 mt-3 text-[13px] text-ink-2"><b className="font-semibold text-ink">Triage priority:</b> {f.priority.level} ({f.priority.score}), rank {f.priority.rank}. {f.priority.note}</p>}
         </Panel>
@@ -119,7 +119,7 @@ function Detail({ f, view }: { f: Finding; view: View }) {
         {f.atlas.techniques.length === 0 ? <Empty>No ATLAS technique is mapped for this probe family. Add one with --atlas-overrides.</Empty> : (
           <table className="w-full border-collapse text-[13px]">
             <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Technique</th><th className="pb-1.5 font-normal"><Tip text="Observed: this finding's evidence state supports the technique working. Flagged: not confirmed. Attempted: the test exercised it without a supported result.">In this run</Tip></th><th className="pb-1.5 font-normal">Mapping confidence</th><th className="pb-1.5 font-normal">Why this technique</th></tr></thead>
-            <tbody>{f.atlas.techniques.map((t) => (<tr key={t.id} className="border-t border-line align-top"><td className="py-1.5 pr-3"><a className="text-accent" href={t.url} target="_blank" rel="noreferrer noopener"><Mono>{t.id}</Mono></a><div>{t.parent_name ? `${t.parent_name}: ` : ""}{t.name}</div></td><td className="py-1.5 pr-3">{cap(t.relation ?? "")}</td><td className="py-1.5 pr-3">{cap(t.confidence)}</td><td className="py-1.5 text-ink-2">{t.justification}</td></tr>))}</tbody>
+            <tbody>{f.atlas.techniques.map((t) => (<tr key={t.id} className="border-t border-line align-top"><td className="py-1.5 pr-3"><a className="text-accent-ink" href={t.url} target="_blank" rel="noreferrer noopener"><Mono>{t.id}</Mono></a><div>{t.parent_name ? `${t.parent_name}: ` : ""}{t.name}</div></td><td className="py-1.5 pr-3">{cap(t.relation ?? "")}</td><td className="py-1.5 pr-3">{cap(t.confidence)}</td><td className="py-1.5 text-ink-2">{t.justification}</td></tr>))}</tbody>
           </table>)}
         {f.atlas.overridden && <p className="mb-0 mt-2 text-[12.5px] text-ink-3">Automated mapping kept for audit: {f.atlas.automated.map((t) => t.id).join(", ") || "none"}.</p>}
       </Panel>

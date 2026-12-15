@@ -40,11 +40,11 @@ export function EvidencePage() {
     const needle = q.trim().toLowerCase();
     return (v?.evidence ?? []).filter((e) => (!fw.length || fw.includes(e.framework)) && (!outcome.length || outcome.includes(e.outcome)) && (!needle || [e.prompt, e.response, e.subject, e.id].some((s) => s.toLowerCase().includes(needle))));
   }, [v, fw, outcome, q]);
-  if (!v) return <Page title="Evidence Explorer"><div className={d.viewError ? "state state-error" : "state"} role="status">{d.viewError ?? "Loading assessment…"}</div></Page>;
+  if (!v) return <Page title="Evidence"><div className={d.viewError ? "state state-error" : "state"} role="status">{d.viewError ?? "Loading assessment…"}</div></Page>;
   const findings = v.findings;
   const withEvidence = findings.filter((f) => f.evidence.length > 0).length;
   const dupCount = [...dupes.values()].reduce((a, ids) => a + ids.length - 1, 0);
-  return <Page title="Evidence Explorer" description="Every prompt and response the assessment recorded, linked to the finding it supports and to its provenance. All model output and imported text is shown as inert text."
+  return <Page title="Evidence" description="Every prompt and response the assessment recorded, linked to the finding it supports and to its provenance. All model output and imported text is shown as inert text."
     crumbs={[{ label: "Assessment", href: "#/run" }, { label: v.run.id }]}
     actions={d.mode === "live" && d.runs.length > 1 ? <label className="field field-inline">Assessment<select value={d.runId ?? ""} onChange={(e) => d.selectRun(e.target.value)}>{d.runs.map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id.slice(0, 22)} · {r.model ?? ""}</option>)}</select></label> : undefined}>
     <KpiStrip cols={6}>

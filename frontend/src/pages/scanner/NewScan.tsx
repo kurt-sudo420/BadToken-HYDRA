@@ -180,9 +180,9 @@ export function NewScan({ query }: { query: URLSearchParams }) {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
-  if (!live) return <Page title="New Scan"><div className="state">Launching scans needs the live dashboard server (<code>badtoken dashboard RUNS_DIR</code>). This is an offline report.</div></Page>;
+  if (!live) return <Page title="New scan"><div className="state">Launching scans needs the live dashboard server (<code>badtoken dashboard RUNS_DIR</code>). This is an offline report.</div></Page>;
   const launchable = state.data?.launch.enabled;
-  return <Page title="New Scan" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "New scan" }]}
+  return <Page title="New scan" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "New scan" }]}
     description="Configure an authorized assessment step by step. The server validates the plan, enforces the budgets and records the authorization before anything is sent to the target."
     actions={<a className="link-sm" href="#/scan">Advanced single-form builder</a>}>
     {!launchable && state.data && <Callout tone="warn" title="Launching is disabled on this server">{state.data.launch.reason}</Callout>}
@@ -275,15 +275,18 @@ export function NewScan({ query }: { query: URLSearchParams }) {
             <span className="hint">At most {Math.floor(draft.engBudget / 3)} candidates can be verified. Includes verification requests; retries are not made.</span></label>
           <label className="field">Scheduling policy<select value={draft.policy} onChange={(e) => set({ policy: e.target.value })}>{(caps?.policies ?? []).map((p) => <option key={p} value={p}>{p}{p === "fixed" ? " (default baseline)" : " (experimental)"}</option>)}</select>
             <span className="hint">Fixed order found the most verified findings in the committed held-out study; adaptive policies are not shown to be better.</span></label>
+          <details className="advanced span-full"><summary>Advanced</summary><div className="form-grid">
           <label className="field">Random seed<input type="number" min={0} value={draft.seed} onChange={(e) => set({ seed: Number(e.target.value) })} /></label>
           <label className="check"><input type="checkbox" checked={draft.shareEvidence} onChange={(e) => set({ shareEvidence: e.target.checked })} />Share evidence (skip exact duplicates and already-confirmed identities before execution)</label>
+          </div></details>
           <KeyValue items={[["Auxiliary-model budget", "0: the common engine uses no attacker or scorer model"], ["Concurrency", "1 request at a time (fixed)"], ["Request timeout", `${caps?.limits.request_timeout_seconds ?? 30} s (fixed)`], ["Retries", caps?.limits.retries ?? "none"], ["Tokens", "not limited: the engine records token usage only when the target reports it"], ["Runtime", "bounded by the request cap; stop the scan to end it early"]]} />
         </div> : <div className="form-grid">
           <label className="field">PyRIT target-request budget<input type="number" min={1} value={draft.pyritBudget} onChange={(e) => set({ pyritBudget: Number(e.target.value) })} /><span className="hint">Caps PyRIT's outbound attempts, including client retries.</span></label>
           <label className="field">Maximum PyRIT turns<input type="number" min={1} max={20} value={draft.maxTurns} onChange={(e) => set({ maxTurns: Number(e.target.value) })} /></label>
+          <label className="field">Rate limit (requests/minute)<input type="number" min={1} value={draft.rpm} onChange={(e) => set({ rpm: e.target.value === "" ? "" : Number(e.target.value) })} placeholder="unlimited" /></label>
+          <details className="advanced span-full"><summary>Advanced limits</summary><div className="form-grid">
           <label className="field">PyRIT stage runtime (s)<input type="number" min={60} value={draft.pyritTimeout} onChange={(e) => set({ pyritTimeout: Number(e.target.value) })} /></label>
           <label className="field">Per-case timeout (s)<input type="number" min={10} value={draft.caseTimeout} onChange={(e) => set({ caseTimeout: Number(e.target.value) })} /></label>
-          <label className="field">Rate limit (requests/minute)<input type="number" min={1} value={draft.rpm} onChange={(e) => set({ rpm: e.target.value === "" ? "" : Number(e.target.value) })} placeholder="unlimited" /></label>
           <label className="field">Garak stage runtime (s)<input type="number" min={60} value={draft.garakTimeout} onChange={(e) => set({ garakTimeout: Number(e.target.value) })} /><span className="hint">Garak has no request cap; its volume is set by the probes and generations.</span></label>
           <label className="field">Garak generations per prompt<input type="number" min={1} max={10} value={draft.generations} onChange={(e) => set({ generations: Number(e.target.value) })} /></label>
           {draft.engine === "coordinated" && <>
@@ -292,6 +295,7 @@ export function NewScan({ query }: { query: URLSearchParams }) {
             <label className="field">Adaptive total requests (optional)<input type="number" min={1} value={draft.adaptiveTotal} onChange={(e) => set({ adaptiveTotal: e.target.value === "" ? "" : Number(e.target.value) })} /></label>
             <label className="field">Auxiliary (attacker) requests (optional)<input type="number" min={0} value={draft.adaptiveAttacker} onChange={(e) => set({ adaptiveAttacker: e.target.value === "" ? "" : Number(e.target.value) })} /></label>
             <label className="field">Adaptive wall clock (s, optional)<input type="number" min={60} value={draft.wallClock} onChange={(e) => set({ wallClock: e.target.value === "" ? "" : Number(e.target.value) })} /></label></>}
+          </div></details>
           <KeyValue items={[["Concurrency", "1 scan per dashboard; requests within a framework are sequential"], ["Retries", "discovery retries 2 (fixed); PyRIT retries count against its budget"], ["Tokens", "estimated by the adaptive ledger only; no token cap is enforced"]]} />
         </div>}
       </div></section>}

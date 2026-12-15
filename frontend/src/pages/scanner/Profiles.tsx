@@ -31,8 +31,8 @@ export function ScanProfiles() {
       await save(null, { name: `${j.name} (imported)`, engine: j.engine, description: j.description, request: j.request, source: `imported from ${f.name}` });
     } catch (e) { setError(`${f.name}: ${e instanceof Error ? e.message : String(e)}`); }
   };
-  if (!live) return <Page title="Scan Profiles"><div className="state">Profiles are stored by the dashboard server.</div></Page>;
-  return <Page title="Scan Profiles" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Profiles" }]}
+  if (!live) return <Page title="Scan profiles"><div className="state">Profiles are stored by the dashboard server.</div></Page>;
+  return <Page title="Scan profiles" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Profiles" }]}
     description="Reusable assessment configurations. Every edit creates a new immutable version, so a scan that recorded profile and version can be reproduced exactly. Profiles never store authorization or a target scope; both are confirmed per scan."
     actions={canEdit ? <><input ref={file} type="file" accept=".json,application/json" className="sr-only" aria-label="Import a scan profile file" onChange={(e) => { const f = e.target.files?.[0]; if (f) importProfile(f); e.target.value = ""; }} />
       <button type="button" className="tool-btn" onClick={() => file.current?.click()}><Icon name="upload" size={14} />Import</button><a className="btn-primary" href="#/scan-new">Create from a new scan</a></> : undefined}>
@@ -58,7 +58,7 @@ export function ScanProfiles() {
             save(open, { name: editing.name, description: editing.description, engine, request, target_ids: editing.target_ids, note: editing.note }); }}>Save version</button></div>
       </div></section>}
     <section className="card"><header className="card-head"><div><h2>Saved profiles</h2><span className="card-unit">{saved.length} profiles</span></div></header>
-      {saved.length === 0 ? <div className="state">No saved profiles. Save one from the review step of New Scan, duplicate a built-in profile, or import a file.</div> :
+      {saved.length === 0 ? <div className="state">No saved profiles. Save one from the review step of New scan, duplicate a built-in profile, or import a file.</div> :
         <div className="table-scroll"><table className="dt"><thead><tr><th>Profile</th><th>Engine</th><th>Latest version</th><th>Targets</th><th>Created</th></tr></thead>
           <tbody>{saved.map((p) => <tr key={p.id} className="clickable" tabIndex={0} onClick={() => { setOpen(p); setCompare(null); }} onKeyDown={(e) => { if (e.key === "Enter") setOpen(p); }}>
             <td><b>{p.name}</b><div className="muted text-[12px]">{p.description}</div></td><td><Tag tone={p.engine === "hydra_common" ? "violet" : "good"}>{p.engine}</Tag></td>

@@ -381,9 +381,9 @@ export function BrowserScanner({ query }: { query: URLSearchParams }) {
     const q = new URLSearchParams(query); for (const [k, v] of Object.entries(patch)) { if (v == null) q.delete(k); else q.set(k, v); }
     location.hash = `#/browser-scanner?${q.toString()}`;
   };
-  if (!live) return <Page title="Browser Scanner"><div className="state">The browser scanner needs the dashboard server (badtoken dashboard). Saved reports do not include live browser assessments.</div></Page>;
+  if (!live) return <Page title="Browser scanner"><div className="state">The browser scanner needs the dashboard server (badtoken dashboard). Saved reports do not include live browser assessments.</div></Page>;
   const active = rows.filter((r) => !TERMINAL.has(r.status));
-  return <Page title="Browser Scanner" wide crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Browser scanner" }]}
+  return <Page title="Browser scanner" wide crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Browser scanner" }]}
     description={<>Authorized web chatbots assessed through the HYDRA Live extension. The extension performs browser interaction; the local backend owns budgets, state and evidence. Findings concern an operator-declared synthetic marker policy and carry their evidence, transcript and verification status.</>}>
     <EmergencyBar status={status.data} reload={status.reload} />
     <ConnectionCard status={status.data} reload={status.reload} />
