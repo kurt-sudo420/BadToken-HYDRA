@@ -168,16 +168,29 @@ def run(origin, source, sink):
     return 1
 
 
+def _browser_input():
+    fd = sys.stdin.fileno()
+    if sys.platform == "win32":
+        import msvcrt
+        msvcrt.setmode(fd, os.O_BINARY)
+        # An idle read on Windows standard input can stall NumPy's initialization
+        # during the PyRIT import. Only the protocol reader should see this pipe.
+        pipe = os.dup(fd)
+        with open(os.devnull, "rb") as empty:
+            os.dup2(empty.fileno(), fd, inheritable=False)
+        fd = pipe
+    # The process owns the pipe. Closing it from another thread with a pending
+    # read can block shutdown when the server fails before the browser exits.
+    return os.fdopen(fd, "rb", buffering=0, closefd=False)
+
+
 def main():
     origin = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         if sys.platform == "win32":
             import msvcrt
-            msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
             msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
-        # Keep the raw stdin handle owned by the process. On Windows, closing a file
-        # descriptor while the reader is blocked in read() can stall host shutdown.
-        source = os.fdopen(sys.stdin.fileno(), "rb", buffering=0, closefd=False)
+        source = _browser_input()
         # Preserve the protocol pipe and redirect incidental writes from app imports.
         with os.fdopen(os.dup(sys.stdout.fileno()), "wb") as sink:
             os.dup2(sys.stderr.fileno(), sys.stdout.fileno())

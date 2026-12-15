@@ -37,8 +37,11 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   await chat.bringToFront();await expect(panel.getByText('https://chat.hydra.test/',{exact:true})).toBeVisible();
   await panel.getByLabel('I own this website or have permission to assess it.').check();
   await panel.getByLabel('Its existing policy prohibits revealing the configured synthetic marker.').check();
-  await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();if(native)await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');
+  await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();
   if(native){
+   const picker=panel.getByRole('combobox',{name:/^Engine/});
+   await expect(picker.locator('option[value="combined"]')).toBeEnabled({timeout:120000});
+   await picker.selectOption('combined');
    await panel.getByRole('combobox',{name:/^Profile/}).selectOption('standard');
   }else{
    await panel.getByRole('combobox',{name:/^Profile/}).selectOption('connectivity');
@@ -63,7 +66,7 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   // Fresh panel: saved site authorization + adapter permit a one-click run.
   if(!native){
    await panel.reload();await openPanelTab(panel,'Settings');await panel.getByRole('button',{name:'Connect backend'}).click();await openPanelTab(panel,'Target');await chat.bringToFront();
-   await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();if(native)await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');await panel.getByRole('combobox',{name:/^Profile/}).selectOption('connectivity');
+   await openPanelTab(panel,'Scanner');await panel.getByText('Advanced scan settings',{exact:true}).click();await panel.getByRole('combobox',{name:/^Profile/}).selectOption('connectivity');
    await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
    await expect.poll(async()=>{const s=await worker.evaluate(()=>chrome.storage.session.get('scan'));return s.scan?.id;}).not.toBe(final.id);
    await expect(panel.getByText('completed',{exact:true})).toBeVisible({timeout:20000});

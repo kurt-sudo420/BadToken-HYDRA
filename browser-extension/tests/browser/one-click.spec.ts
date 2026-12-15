@@ -41,7 +41,7 @@ test('one click starts the combined pipeline with saved setup and session reconn
   await expect(panel.getByText('No saved reports yet.')).toBeVisible();
   await openPanelTab(panel,'Scanner');
   const scan=panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true});
-  await expect(scan).toBeEnabled();await expect(panel.getByRole('combobox',{name:/^Engine/})).toBeHidden();
+  await expect(scan).toBeEnabled({timeout:native?120000:5000});await expect(panel.getByRole('combobox',{name:/^Engine/})).toBeHidden();
   expect(await api('/scans')).toHaveLength(0);
   expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
   await panel.screenshot({path:path.join(root,'tmp/browser-simple-scan.png'),fullPage:true});
@@ -109,6 +109,44 @@ test('combined button explains missing frameworks without starting or falling ba
   missing=true;await panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true}).click();
   await expect(panel.getByRole('alert')).toContainText('requires both frameworks');
   expect(await api('/scans')).toHaveLength(0);
+ }finally{await stopBackend(backend);await context.close();}
+});
+
+test('an installed framework is checked before use and a policy block is explained without a reinstall prompt',async()=>{
+ const {context,worker,id}=await launch('readiness-blocked');
+ let backend:Awaited<ReturnType<typeof startBackend>>|undefined;
+ try{
+  await routeLab(context);backend=await startBackend(id);await savedSetup(worker);
+  let checking=true;
+  const detail='Windows Application Control blocked a dependency of PyRIT.';
+  const action='Ask your administrator to review the restriction.';
+  await context.route(API+'/api/capabilities',async route=>{
+   const response=await route.fetch();const caps=await response.json();
+   caps.versions.pyrit='0.14.0';
+   for(const name of ['pyrit','combined']){
+    Object.assign(caps.engine_details[name],checking?{available:false,status:'checking'}:{available:false,status:'blocked',detail,action});
+    caps.engines.find((engine:any)=>engine.id===name).available=false;
+   }
+   await route.fulfill({response,json:caps});
+  });
+  const chat=await context.newPage();await chat.goto(labUrl());
+  const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
+  const scan=panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true});
+  const quick=panel.locator('.quick-scan');
+  await expect(quick).toContainText('PyRIT 0.14.0 · checking');
+  await expect(scan).toBeDisabled();
+  checking=false;
+  await expect(quick).toContainText(detail,{timeout:10000});await expect(quick).toContainText(action);
+  await expect(quick).toContainText('PyRIT 0.14.0 · blocked');
+  await expect(quick).not.toContainText('pip install');await expect(scan).toBeDisabled();
+  await panel.getByText('Advanced scan settings',{exact:true}).click();
+  const option=panel.getByLabel('Engine').locator('option[value="pyrit"]');
+  await expect(option).toBeDisabled();await expect(option).toContainText('blocked');
+  await openPanelTab(panel,'Preflight');await panel.getByRole('button',{name:'Run passive preflight'}).click();
+  await expect(panel.locator('.checks')).toContainText(detail);
+  await expect(panel.locator('.checks')).not.toContainText('pip install');
+  expect(await api('/scans')).toHaveLength(0);
+  expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
  }finally{await stopBackend(backend);await context.close();}
 });
 

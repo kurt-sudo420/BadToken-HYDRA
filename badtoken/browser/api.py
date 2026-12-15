@@ -395,13 +395,18 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     @app.get("/api/capabilities", dependencies=[Depends(auth)])
     async def capabilities():
         versions = frameworks.versions()
-        # Installed and, once checked at startup, importable: an engine that is installed but blocked is not offered.
-        broken = {n: frameworks.known_import_problem(n) for n in ("garak", "pyrit")}
-        usable = {n: bool(versions[n]) and not broken[n] for n in ("garak", "pyrit")}
-        available = {"common": True, "garak": usable["garak"], "pyrit": usable["pyrit"], "combined": all(usable.values())}
-        missing = {"garak": broken["garak"] or "pip install -e \".[browser,scan]\"",
-                   "pyrit": broken["pyrit"] or "pip install -e \".[browser,redteam]\"",
-                   "combined": broken["garak"] or broken["pyrit"] or "pip install -e \".[browser,scan,redteam]\""}
+        states = frameworks.readiness(versions, native=runner is frameworks.execute)
+        available = {name: state.status == "ready" for name, state in states.items()}
+        # Older panels read the install field for both missing and unimportable dependencies.
+        install = {"garak": 'pip install -e ".[browser,scan]"', "pyrit": 'pip install -e ".[browser,redteam]"',
+                   "combined": 'pip install -e ".[browser,scan,redteam]"'}
+        details = {}
+        for name, description in ENGINES.items():
+            state = states[name]
+            hint = install[name] if state.status == "missing" else (
+                f"{state.detail} {state.action}" if state.status in ("blocked", "import_failed") else None)
+            details[name] = {"description": description, "available": available[name], "install": hint,
+                             "status": state.status, "detail": state.detail, "action": state.action}
         return {"contract": CONTRACT, "features": ["structured-errors", "idempotent-create", "emergency-stop", "audit-log",
                                                      "presence", "handoffs", "scan-validation", "normalized-findings"],
             "engines": [
@@ -409,8 +414,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             {"id": "garak", "name": "Garak static probes", "available": available["garak"]},
             {"id": "pyrit", "name": "PyRIT browser attacks", "available": available["pyrit"]},
             {"id": "combined", "name": "Garak + PyRIT legacy pipeline", "available": available["combined"]}],
-            "engine_details": {k: {"description": v, "available": available[k],
-                                   "install": None if available[k] else missing.get(k)} for k, v in ENGINES.items()},
+            "engine_details": details,
             "sources": {"approved": True, "garak": bool(versions["garak"]), "pyrit": bool(versions["pyrit"])},
             "source_details": SOURCES, "versions": versions,
             "profiles": ["connectivity", "quick", "standard", "custom"], "schedulers": ["fixed", "round_robin", "greedy", "ucb"],
@@ -448,13 +452,13 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                                                   else " is not authorized for this backend process"),
                            **({} if canonical in targets else
                               {"action": "Confirm authorization in More → Website controls and click Authorize and save target."})})
-        versions = frameworks.versions()
-        for name in ("garak", "pyrit"):
-            checks.append({"id": "engine." + name, "label": name.capitalize() + " framework",
-                           "status": "passed" if versions[name] else "unsupported", "component": "backend",
-                           "detail": (name + " " + versions[name]) if versions[name] else name + " is not installed",
-                           **({} if versions[name] else {"action": "Optional. Install with pip install -e \".[browser,"
-                                                         + ("scan" if name == "garak" else "redteam") + "]\""})})
+        states = frameworks.readiness(frameworks.versions(), native=runner is frameworks.execute)
+        for name, label in (("garak", "Garak"), ("pyrit", "PyRIT")):
+            state = states[name]
+            status = {"ready": "passed", "checking": "unverified"}.get(state.status, "unsupported")
+            checks.append({"id": "engine." + name, "label": label + " framework", "component": "backend",
+                           "status": status, "engine_status": state.status, "detail": state.detail,
+                           **({"action": state.action} if state.action else {})})
         busy = [s.id for s in scans.values() if s.status not in TERMINAL or (s.task and not s.task.done())]
         checks.append({"id": "transport", "label": "Browser transport", "status": "failed" if busy else "passed",
                        "component": "backend", "detail": ("Scan " + busy[0][:12] + " still owns the browser transport") if busy

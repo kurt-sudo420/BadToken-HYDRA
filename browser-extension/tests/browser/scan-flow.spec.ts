@@ -81,7 +81,7 @@ test('an engine that is not installed is not offered, and the backend refuses it
  // The real framework runner, so the backend checks the engine as it does for operators.
  await stopBackend(backend);backend=await startBackend(id,['--native']);
  const caps=await api('/capabilities');
- test.skip(caps.engine_details?.garak?.available,'Garak is installed in this interpreter');
+ test.skip(!!caps.versions?.garak,'Garak is installed in this interpreter');
  const chat=await context.newPage();await chat.goto(labUrl({mode:'vulnerable',greeting:'immediate'}));
  const panel=await context.newPage();await panel.setViewportSize({width:440,height:1100});await panel.goto('chrome-extension://'+id+'/panel.html');
  await connect(panel);await openAdvancedSettings(panel,chat);
