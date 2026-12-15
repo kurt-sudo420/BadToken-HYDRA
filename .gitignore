@@ -6,6 +6,8 @@ runs/
 models/
 .pyrit/
 *.log
+# Committed research evidence (see research/validation/); keep it visible to git.
+!research/validation/artifacts/*.log
 build/
 # Build output; publish wheels and source zips as release assets, not commits.
 dist/
@@ -33,3 +35,26 @@ htmlcov/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Local test runner output and CI packaging checks
+/test-results/
+/dist-ci/
+
+# Secrets and machine-specific settings never belong in the repository
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Browser profiles created by local rendering or extension tests
+*-profile/
+user-data-dir/
+
+# Editor and operating system files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
