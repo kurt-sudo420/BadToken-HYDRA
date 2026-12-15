@@ -1,1 +1,10 @@
+# Windows command files must keep CRLF line endings.
 *.cmd text eol=crlf
+
+# The dashboard build copies frontend/index.html's whitespace into the committed
+# bundle, so a CRLF checkout (core.autocrlf=true on Windows) produced a bundle 15
+# bytes larger than the committed one. Keep the build input and its committed
+# output LF on every platform; CI rebuilds the bundle on Linux and Windows and
+# compares it byte for byte (scripts/check_generated_assets.py).
+frontend/index.html text eol=lf
+badtoken/assets/hydra/index.html text eol=lf
