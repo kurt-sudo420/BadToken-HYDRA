@@ -6,7 +6,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -170,17 +172,125 @@ def find_browser():
 BROWSER = find_browser()
 
 
+class BrowserRenderError(Exception):
+    """The headless browser did not produce a DOM; kind says whether it could not start, failed or timed out."""
+
+    def __init__(self, kind, message):
+        super().__init__(f"{kind}: {message}")
+        self.kind = kind
+
+
+def sanitize(text, *secrets, limit=20):
+    """The last lines of browser output with temporary paths replaced, for a readable failure message."""
+    for secret in secrets:
+        if secret:
+            text = text.replace(str(secret), "<tmp>").replace(str(secret).replace("\\", "/"), "<tmp>")
+    lines = [line for line in text.strip().splitlines() if line.strip()]
+    return "\n".join(lines[-limit:]) or "(no output)"
+
+
+def render_dom(browser, path, view, timeout=120):
+    """Load a report view in headless Chrome/Edge with a throwaway profile and return the serialized DOM.
+
+    browser is a command prefix (a list), so tests can substitute a stub. Raises
+    BrowserRenderError when the browser cannot start, exits with an error status,
+    times out, or prints no document, instead of handing an empty string to the
+    assertions. The profile directory is always removed and, on POSIX, the whole
+    process group is killed on timeout so no renderer process outlives the test.
+    """
+    profile = tempfile.mkdtemp(prefix="bt-browser-")
+    url = Path(path).resolve().as_uri() + "#" + view
+    command = [*browser, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={profile}",
+               "--virtual-time-budget=4000", "--dump-dom", url]
+    try:
+        try:
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                       encoding="utf-8", errors="replace", start_new_session=(os.name == "posix"))
+        except OSError as exc:
+            raise BrowserRenderError("browser could not start", f"{browser[0]}: {exc.strerror or exc}") from None
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                try:
+                    os.killpg(process.pid, 9)
+                except OSError:
+                    pass
+            process.kill()
+            stdout, stderr = process.communicate()
+            raise BrowserRenderError("browser timed out", f"no DOM for view {view!r} after {timeout} s; "
+                                     f"stderr:\n{sanitize(stderr, profile, Path(path).parent)}") from None
+        if process.returncode != 0:
+            raise BrowserRenderError("browser failed", f"exit code {process.returncode} for view {view!r}; "
+                                     f"stderr:\n{sanitize(stderr, profile, Path(path).parent)}")
+        if "<html" not in stdout[:4000].lower():
+            raise BrowserRenderError("browser produced no document", f"view {view!r}; stderr:\n"
+                                     f"{sanitize(stderr, profile, Path(path).parent)}")
+        return stdout
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+class BrowserHelperTests(unittest.TestCase):
+    """render_dom reports browser problems instead of returning empty output (uses a stub, no real browser)."""
+
+    def stub(self, body):
+        directory = tempfile.mkdtemp(prefix="bt-stub-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        script = Path(directory) / "browser.py"
+        script.write_text("import sys, time\n" + body, encoding="utf-8")
+        page = Path(directory) / "report.html"
+        page.write_text("<html></html>", encoding="utf-8")
+        return [sys.executable, str(script)], page
+
+    def test_dom_is_returned_on_success(self):
+        browser, page = self.stub("print('<html><body data-render=\"ok\"></body></html>')")
+        self.assertIn('data-render="ok"', render_dom(browser, page, "overview"))
+
+    def test_non_zero_exit_is_a_failure_with_sanitized_stderr(self):
+        browser, page = self.stub("sys.stderr.write('profile at ' + sys.argv[4] + ' broke\\n'); sys.exit(3)")
+        with self.assertRaises(BrowserRenderError) as caught:
+            render_dom(browser, page, "results")
+        self.assertEqual(caught.exception.kind, "browser failed")
+        self.assertIn("exit code 3", str(caught.exception))
+        self.assertIn("<tmp>", str(caught.exception))
+        self.assertNotIn("bt-browser-", str(caught.exception))
+
+    def test_empty_output_is_a_failure(self):
+        browser, page = self.stub("pass")
+        with self.assertRaises(BrowserRenderError) as caught:
+            render_dom(browser, page, "overview")
+        self.assertEqual(caught.exception.kind, "browser produced no document")
+
+    def test_timeout_is_reported_and_the_process_is_stopped(self):
+        browser, page = self.stub("time.sleep(60)")
+        started = time.monotonic()
+        with self.assertRaises(BrowserRenderError) as caught:
+            render_dom(browser, page, "overview", timeout=1)
+        self.assertEqual(caught.exception.kind, "browser timed out")
+        self.assertLess(time.monotonic() - started, 30)
+
+    def test_missing_executable_is_reported_as_a_start_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(BrowserRenderError) as caught:
+                render_dom([str(Path(directory) / "no-such-browser")], Path(directory) / "r.html", "overview")
+        self.assertEqual(caught.exception.kind, "browser could not start")
+
+    def test_profile_directory_is_removed(self):
+        browser, page = self.stub("import pathlib; print(sys.argv[4].split('=', 1)[1]); print('<html></html>')")
+        profile = render_dom(browser, page, "overview").splitlines()[0]
+        self.assertFalse(Path(profile).exists())
+
+
 @unittest.skipUnless(BROWSER, "Chrome/Edge not found; set BADTOKEN_BROWSER to enable rendering tests")
 class BrowserRenderTests(unittest.TestCase):
     """Execute reports in a real headless browser and audit the live DOM."""
 
     def dom(self, path, view):
-        profile = tempfile.mkdtemp(prefix="bt-browser-")
-        self.addCleanup(shutil.rmtree, profile, True)
-        url = path.resolve().as_uri() + "#" + view
-        return subprocess.run([BROWSER, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={profile}",
-                               "--virtual-time-budget=4000", "--dump-dom", url], capture_output=True, text=True,
-                              encoding="utf-8", timeout=120).stdout
+        try:
+            return render_dom([BROWSER], path, view)
+        except BrowserRenderError as exc:
+            self.fail(f"{exc} (browser: {BROWSER})")
 
     def test_hostile_evidence_renders_as_text_in_every_view(self):
         with tempfile.TemporaryDirectory() as directory:
