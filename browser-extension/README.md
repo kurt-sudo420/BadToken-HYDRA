@@ -4,7 +4,9 @@ Persistent browser-native assessments for explicitly authorized chatbot applicat
 
 Read the [setup and architecture](../docs/HYDRA_LIVE.md) and the [lifecycle, compatibility and limitations](../docs/HYDRA_LIVE_COMPATIBILITY.md).
 
-**Windows automatic startup (0.5.4)** — after installing the Python package and building the extension, register the exact unpacked folder once from the repository root with `python -m badtoken.browser.native_setup --extension-dir browser-extension/dist`. Open HYDRA to start and pair the local backend. Chrome and Edge share the registration for the current Windows account. The helper exits with the browser. See [setup, removal and report locations](../docs/HYDRA_LIVE.md#automatic-startup-on-windows).
+**Windows automatic startup (0.5.5)** — after installing the Python package and building the extension, register the exact unpacked folder once from the repository root with `python -m badtoken.browser.native_setup --extension-dir browser-extension/dist`. Open HYDRA to start and pair the local backend. Chrome and Edge share the registration for the current Windows account. The helper exits with the browser. See [setup, removal and report locations](../docs/HYDRA_LIVE.md#automatic-startup-on-windows).
+
+The panel checks that Garak and PyRIT can load before enabling the combined scan for a saved, authorized site. **Checking** updates automatically. For a failed import, run `python -m badtoken.browser.launch --check --check-frameworks` in the registered environment. A Windows policy block needs administrator review.
 
 **Everyday use** — open the panel, complete website setup once, and use **Scan**, **Activity** and **Results**. Opening the panel never starts a scan. **More** contains manual pairing, site controls, checks, evidence and past reports.
 

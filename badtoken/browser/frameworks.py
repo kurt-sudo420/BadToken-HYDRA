@@ -5,6 +5,7 @@ import importlib.metadata
 import logging
 import threading
 import uuid
+from typing import NamedTuple
 from ..pyrit_adapter import stored_role
 from .state import Halt, TERMINAL, incomplete
 
@@ -19,11 +20,85 @@ def versions():
     return result
 
 
-_import_problems: dict[str, str | None] = {}
-_import_lock = threading.Lock()
-_MODULES = {"garak": "garak._plugins", "pyrit": "pyrit.prompt_target"}
+IMPORT_MODULES = {"garak": ("garak._plugins",), "pyrit": ("pyrit.prompt_target", "pyrit.score")}
 _EXTRAS = {"garak": "scan", "pyrit": "redteam"}
 _LABELS = {"garak": "Garak", "pyrit": "PyRIT"}
+POLICY_ACTION = "Ask your administrator to review the restriction and do not bypass the policy."
+
+
+class Readiness(NamedTuple):
+    status: str
+    detail: str
+    action: str | None = None
+
+
+# Readers never take the slow import lock. An absent entry means the check has not finished.
+_import_problems: dict[str, Readiness | None] = {}
+_import_lock = threading.Lock()
+_cache_lock = threading.Lock()
+
+
+def policy_blocked(error: str | BaseException | None) -> bool:
+    # Optional packages may wrap the OS error inside a generic ImportError.
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        text = str(error).casefold()
+        if "application control" in text or "blocked by group policy" in text:
+            return True
+        if isinstance(error, str):
+            break
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    return False
+
+
+def _check_import(name):
+    # The warmup thread and an explicit validation can arrive at the same time.
+    with _cache_lock:
+        if name in _import_problems:
+            return  # A different package may still be loading.
+    with _import_lock:
+        with _cache_lock:
+            if name in _import_problems:
+                return
+        problem = None
+        try:
+            for module in IMPORT_MODULES[name]:
+                importlib.import_module(module)
+        except Exception as exc:
+            # Import exceptions can include local paths or environment values. Keep them out of the API and audit.
+            label = _LABELS[name]
+            if policy_blocked(exc):
+                problem = Readiness("blocked", f"Windows Application Control blocked a dependency of {label}.",
+                                    POLICY_ACTION)
+            else:
+                problem = Readiness("import_failed", f"{label} is installed but failed to import ({type(exc).__name__}).",
+                                    "Run python -m badtoken.browser.launch --check --check-frameworks for details.")
+        with _cache_lock:
+            _import_problems[name] = problem
+
+
+def _readiness(name, version, native=True):
+    label = _LABELS[name]
+    if not version:
+        return Readiness("missing", f"{label} is not installed on this backend.",
+                         f'Install it with python -m pip install -e ".[browser,{_EXTRAS[name]}]" and restart the backend.')
+    if not native:
+        return Readiness("ready", f"{label} {version} installed. Test transport skips native imports.")
+    with _cache_lock:
+        if name not in _import_problems:
+            return Readiness("checking", f"Checking {label} {version}.", "Wait for the import check to finish.")
+        return _import_problems[name] or Readiness("ready", f"{label} {version} import check passed.")
+
+
+def readiness(installed, *, native):
+    """A nonblocking snapshot shared by capabilities and passive checks."""
+    states = {name: _readiness(name, installed[name], native) for name in IMPORT_MODULES}
+    priority = ("ready", "checking", "missing", "import_failed", "blocked")
+    worst = max(states.values(), key=lambda state: priority.index(state.status))
+    states["combined"] = Readiness("ready", "Both frameworks are ready.") if worst.status == "ready" else worst
+    states["common"] = Readiness("ready", "The shared engine is available.")
+    return states
 
 
 def engine_problems(framework):
@@ -36,37 +111,13 @@ def engine_problems(framework):
     found = versions()
     problems = []
     for name in needed:
-        label = _LABELS[name]
-        if not found[name]:
-            problems.append(f"{label} is not installed on this backend. Install it with "
-                            f"python -m pip install -e \".[browser,{_EXTRAS[name]}]\" and restart the launcher, "
-                            "or choose the HYDRA shared engine [ENGINE_UNAVAILABLE]")
-            continue
-        with _import_lock:
-            checked = name in _import_problems
-        if not checked:
-            try:
-                importlib.import_module(_MODULES[name])
-                with _import_lock:
-                    _import_problems[name] = None
-            except Exception as exc:  # any import failure, including OSError from a blocked DLL
-                detail = f"{type(exc).__name__}: {exc}"[:240]
-                hint = (" Windows Application Control blocked one of its libraries; do not bypass the policy: use an "
-                        "approved environment such as Linux or WSL, or ask your administrator."
-                        if "Application Control" in detail else
-                        " Run python -m badtoken.browser.launch --check-frameworks for details.")
-                with _import_lock:
-                    _import_problems[name] = (f"{label} {found[name]} is installed but failed to import ({detail}).{hint}"
-                                              " [ENGINE_IMPORT_FAILED]")
-        if _import_problems.get(name):
-            problems.append(_import_problems[name])
+        if found[name]:
+            _check_import(name)
+        state = _readiness(name, found[name])
+        if state.status != "ready":
+            code = "ENGINE_UNAVAILABLE" if state.status == "missing" else "ENGINE_IMPORT_FAILED"
+            problems.append(f"{state.detail} {state.action} [{code}]")
     return problems
-
-
-def known_import_problem(name):
-    """A cached import failure for an installed framework, without importing anything (None if unknown or fine)."""
-    with _import_lock:
-        return _import_problems.get(name)
 
 
 def warm_engine_checks():

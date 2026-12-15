@@ -47,7 +47,7 @@ class Report:
         if level == FAIL:
             self.failed = True
         tag = {OK: "[ ok ]", WARN: "[warn]", FAIL: "[FAIL]", INFO: "[info]"}[level]
-        print(f"{tag} {label}" + (f": {detail}" if detail else ""), file=self.stream)
+        print(f"{tag} {label}" + (f": {detail}" if detail else ""), file=self.stream, flush=True)
         if action:
             print(f"       -> {action}", file=self.stream)
 
@@ -122,31 +122,43 @@ def check_backend_dependencies(report):
         report.line(OK, "Backend dependencies", "fastapi, uvicorn and pydantic importable")
 
 
-def check_frameworks(report, deep=False):
+def check_frameworks(report, deep=False, *, required=False):
+    from . import frameworks
+
+    issue = FAIL if required else WARN
     for name, extra in (("garak", "scan"), ("pyrit", "redteam")):
+        label = "Garak" if name == "garak" else "PyRIT"
         try:
             version = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
-            report.line(INFO, name.capitalize(), "not installed (optional; the shared engine works without it)",
-                        f'Optional: python -m pip install -e ".[browser,{extra}]"  (or --install {extra})')
+            report.line(FAIL if required else INFO, label, "not installed",
+                        f'Install with python -m pip install -e ".[browser,{extra}]"  (or --install {extra})')
             continue
         if not deep:
-            report.line(OK, name.capitalize(), version + " installed (import checked when used)")
+            report.line(INFO, label, version + " installed (imports not checked)")
             continue
-        module = "garak._plugins" if name == "garak" else "pyrit.score"
+        modules = frameworks.IMPORT_MODULES[name]
+        report.line(INFO, label, "Checking " + ", ".join(modules))
+        script = "\n".join(f"import {module}" for module in modules)
         try:
-            done = subprocess.run([sys.executable, "-c", f"import {module}"], capture_output=True, text=True, timeout=180)
+            done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                                  errors="replace", timeout=180)
         except subprocess.TimeoutExpired:
-            report.line(WARN, name.capitalize(), version + " import timed out")
+            report.line(issue, label, version + " import timed out after 180 seconds")
+            continue
+        except OSError as exc:
+            if frameworks.policy_blocked(exc):
+                report.line(issue, label, "Windows Application Control blocked the check", frameworks.POLICY_ACTION)
+            else:
+                report.line(issue, label, f"Could not launch the import check ({type(exc).__name__})")
             continue
         if done.returncode == 0:
-            report.line(OK, name.capitalize(), version + " imports successfully")
-        elif "Application Control" in done.stderr:
-            report.line(WARN, name.capitalize(), version + " is blocked by Windows Application Control",
-                        "Do not bypass the policy. Use an approved Linux/WSL environment, or ask your administrator.")
+            report.line(OK, label, version + " imports successfully")
+        elif frameworks.policy_blocked(done.stderr):
+            report.line(issue, label, version + " is blocked by Windows Application Control", frameworks.POLICY_ACTION)
         else:
             last = (done.stderr.strip().splitlines() or ["unknown error"])[-1]
-            report.line(WARN, name.capitalize(), version + " failed to import: " + last[:200])
+            report.line(issue, label, version + " failed to import: " + last[:200])
 
 
 def check_extension(report, extension_id, build=False):
@@ -303,7 +315,8 @@ def main(argv=None):
     parser.add_argument("--output", default="runs/browser")
     parser.add_argument("--allow-origin", action="append", default=[], help="Pre-authorize an exact chatbot origin")
     parser.add_argument("--check", action="store_true", help="Run diagnostics only")
-    parser.add_argument("--check-frameworks", action="store_true", help="Also import Garak/PyRIT (slow)")
+    parser.add_argument("--check-frameworks", action="store_true",
+                        help="Check Garak/PyRIT imports. Without an extension ID, run diagnostics only.")
     parser.add_argument("--install", choices=["browser", "scan", "redteam", "all"], help="pip install the extra first")
     parser.add_argument("--build-extension", action="store_true", help="npm ci && npm run build (uses npm.cmd on Windows)")
     parser.add_argument("--fixture", action="store_true", help="Also start the synthetic local chatbot on port 3000")
@@ -316,13 +329,14 @@ def main(argv=None):
         install(args.install, report)
     check_python(report)
     check_backend_dependencies(report)
-    check_frameworks(report, deep=args.check_frameworks)
+    diagnostics = args.check or (args.check_frameworks and not args.extension_id)
+    check_frameworks(report, deep=args.check_frameworks, required=diagnostics and args.check_frameworks)
     for extension_id in args.extension_id or [None]:
         check_extension(report, extension_id, build=args.build_extension)
-    port = choose_port(args.port, report)
-    if not args.check and not args.extension_id:
+    port = args.port if diagnostics and args.check_frameworks else choose_port(args.port, report)
+    if not diagnostics and not args.extension_id:
         report.line(FAIL, "Extension ID", "required to start the backend", "Pass --extension-id <id>.")
-    if args.check or report.failed or port is None:
+    if diagnostics or report.failed or port is None:
         print("Diagnostics complete." + (" Fix the failures above." if report.failed or port is None else ""))
         return 1 if report.failed or port is None else 0
     token = pairing_token(report, args)

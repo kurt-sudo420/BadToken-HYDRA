@@ -29,7 +29,7 @@ Load `browser-extension/dist` as an unpacked extension using **Developer mode �
 
 ### Automatic startup on Windows
 
-Version 0.5.4 can start and pair the backend when the side panel opens. Register it once using the same Python environment you installed HYDRA into. From the repository root, run the following command with the exact folder you loaded.
+HYDRA Live can start and pair the backend when the side panel opens. Register it once using the same Python environment you installed HYDRA into. From the repository root, run the following command with the exact folder you loaded.
 
 ```powershell
 python -m badtoken.browser.native_setup --extension-dir browser-extension/dist
@@ -37,12 +37,29 @@ python -m badtoken.browser.native_setup --extension-dir browser-extension/dist
 
 Open the extension. **Backend connected** means the panel has authenticated with the local server. A saved manual session takes priority. No console window or clipboard token is needed for automatic startup, and opening the panel sends no test messages. Closing the panel keeps the backend available. Fully exiting the browser stops it. The next time you open HYDRA, it starts again.
 
+**Upgrading to 0.5.5** — Update the Python checkout and extension together. If the registered environment and folder are unchanged, fully exit the browser to stop the previous helper, reopen it, and select **Reload** on HYDRA Live at `chrome://extensions`. Your saved website setup stays with that extension ID.
+
+**Wait for both framework checks.** Garak and PyRIT load in the background. On a cold start the panel may show **checking** for a minute or more. It refreshes automatically. When both version badges show ready and the authorized site has a saved setup, click **Scan with Garak + PyRIT** once. The combined button stays disabled if either engine cannot load.
+
+| Panel status | What to do |
+| --- | --- |
+| Checking | Leave the panel open while the backend imports the frameworks. |
+| Not installed | Install the missing package in the Python environment used to register the helper, then restart the backend. |
+| Cannot load | Run the import diagnostic below from that same environment. Check the failing dependency and restart the backend after repair. |
+| Blocked | Ask your administrator to review the Windows Application Control restriction. Keep the protection enabled. |
+
+```powershell
+python -m badtoken.browser.launch --check --check-frameworks
+```
+
+This command checks the required imports, including PyRIT's target and scoring modules. It returns a failure code if either framework is missing or fails to load. It does not start a backend or send any messages.
+
 The installer uses [Chrome native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) and [Edge native messaging](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging). It registers the installed `hydra-live-host.exe` for the current Windows user and allows only the selected extension ID. The worker requests startup over a private browser connection. The server binds to an available loopback port from 8766 through 8769. Its pairing token stays in trusted session memory. There is no Windows login task or system service.
 
 - **Moved the extension?** Register the new folder, or use the command with the actual extension ID shown under **More → Settings → Automatic startup on Windows**. Registration replaces the previously allowed ID. Keep the Python environment and editable checkout in place.
 - **Reports** for automatic sessions live under `%LOCALAPPDATA%\HYDRA\native\reports`. Only one browser can own this folder at a time. To see earlier manual reports, connect through **More → Settings** to the manual backend that saved them.
 - **Remove automatic startup** by exiting the browser and running `python -m badtoken.browser.native_setup --uninstall`. This removes the current user's helper links and manifest while keeping reports.
-- **Check installation** from `browser-extension` with `node tests/native-startup.mjs dist` (use your registered folder in place of `dist`). The check opens a temporary Edge profile twice, checks pairing, panel reopening and shutdown, and sends no test messages.
+- **Check installation** from `browser-extension` with `node tests/native-startup.mjs dist` (use your registered folder in place of `dist`). The check opens a temporary Edge profile twice, checks pairing, panel reopening and shutdown, and sends no test messages. Add `--check-frameworks` to require both engines to load in the real helper and display as ready in the panel. For Playwright's Google Chrome for Testing build, set `$env:HYDRA_BROWSER_CHANNEL='chromium'` first.
 
 ### Manual pairing
 
@@ -138,7 +155,7 @@ To use native candidates or the legacy native pipelines, install the pinned extr
 python -m pip install -e '.[browser,scan,redteam]'
 ```
 
-Garak and PyRIT availability comes from backend package discovery; individual probes/converters undergo runtime validation. Windows Application Control can prevent optional native packages from importing; do not bypass it. Native validation runs in the Linux CI environment.
+The native backend checks package versions and imports before reporting Garak or PyRIT as ready. Individual probes and converters undergo additional validation at runtime. The synthetic transport used in some tests skips native imports.
 
 ## Architecture and contracts
 
@@ -224,7 +241,15 @@ These captures document the earlier validation run and retain the older navigati
 
 The Linux native-source browser check generated actual Garak 0.16.0 corpus and PyRIT 0.13.0 converter candidates and completed six browser reservations. Its AntiDAN prompt begins with “Hello”, which the deterministic fixture treats as a greeting; the unconverted PyRIT seed emitted the marker. Common verification produced one resisted and one confirmed observation for the same identity, so deduplication correctly retained an **inconclusive** group with zero verified findings. The initial test incorrectly expected a confirmed group; the regression assertion was corrected to preserve the observed conflict, without changing the verifier or fixture. [Recorded negative result](hydra-live-evidence/native-source-conflict.json).
 
-## Recorded local validation: 0.5 (December 2026, Windows 11, Chromium)
+## Windows validation for 0.5.5
+
+On Windows 11 with Python 3.12, Garak 0.16.0 and PyRIT 0.13.0, an idle read on the browser's standard input stalled NumPy initialization during PyRIT startup. The Windows helper now reads the browser protocol on a dedicated descriptor and gives imported libraries an empty standard input stream.
+
+Two clean launches in Google Chrome for Testing showed both frameworks ready in the registered helper and panel after 20 and 23 seconds. Reopening the panel reused the connection. Closing the browser stopped the helper. Neither startup sent a message.
+
+A separate one-click test used the installed frameworks, a local test backend and a synthetic chatbot with saved authorization. It completed nine requests, recorded results from both frameworks and downloaded the HTML report. No third-party chatbot was tested. An earlier Windows Application Control error did not recur in this environment. No security settings were changed.
+
+## Historical local validation for 0.5 (December 2026, Windows 11, Chromium)
 
 - Node unit tests: 26/26 (7 legacy, 19 lifecycle/profile/diagnostic/preflight).
 - Python offline regression: 532 tests, 23 optional skips. Two failures predate this change and also occur on `main`: native PyRIT imports blocked by Windows Application Control, which was not bypassed. Native framework paths run in Linux CI.

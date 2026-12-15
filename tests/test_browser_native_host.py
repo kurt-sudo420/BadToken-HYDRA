@@ -87,6 +87,30 @@ class NativeHostTests(unittest.TestCase):
             with patch.object(host, "PORTS", (occupied.getsockname()[1],)):
                 self.reject("NO_FREE_PORT")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows standard input isolation")
+    def test_windows_imports_can_finish_while_browser_pipe_stays_open(self):
+        child = """
+import importlib.util, os, queue, threading
+from badtoken.browser import native_host as host
+
+source = host._browser_input()
+assert os.read(0, 1) == b""  # A dependency cannot consume the browser's message.
+events = queue.Queue()
+threading.Thread(target=host._read_next, args=(source, events), daemon=True).start()
+assert events.get(timeout=5) == "ensure"
+if importlib.util.find_spec("numpy"):
+    import numpy
+"""
+        with subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.PIPE) as proc:
+            proc.stdin.write(ENSURE)
+            proc.stdin.flush()
+            try:
+                # Keep stdin open just like Chrome while the reader waits for a second request.
+                self.assertEqual(proc.wait(timeout=30), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
     @unittest.skipUnless(HAS_API, "browser backend dependencies required")
     def test_failed_server_exits_while_browser_input_stays_open(self):
         # Exercise the actual OS pipes. On Windows a file close may wait forever on

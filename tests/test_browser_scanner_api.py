@@ -5,7 +5,9 @@ Every target here is synthetic and never contacted; scans are created, not execu
 import importlib.util
 import json
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HAS_API = importlib.util.find_spec("fastapi") is not None and importlib.util.find_spec("httpx") is not None
@@ -274,16 +276,90 @@ class EngineAvailabilityTests(unittest.TestCase):
 
     def test_installed_but_unimportable_engine_is_refused_and_not_offered(self):
         def blocked(name):
-            raise OSError("An Application Control policy has blocked this file: pyarrow.dll")
-        with self.versions(garak="0.17.1", pyrit="0.14.0"), \
-                self.mock.patch.object(self.frameworks.importlib, "import_module", side_effect=blocked):
+            cause = OSError("An Application Control policy has blocked this file: pyarrow.dll")
+            raise ImportError("Failed loading a dependency") from cause
+        with self.versions(garak="0.17.1", pyrit="0.14.0"), self.mock.patch.object(self.frameworks, "importlib") as imports:
+            imports.import_module.side_effect = blocked
             r = self.client.post("/api/scans", headers=self.h, json=self.body("pyrit"))
             self.assertEqual((r.status_code, r.json()["code"]), (422, "ENGINE_IMPORT_FAILED"))
             self.assertIn("do not bypass the policy", r.json()["detail"])
             caps = self.client.get("/api/capabilities", headers=self.h).json()
             self.assertFalse(caps["engine_details"]["pyrit"]["available"])
             self.assertIn("Application Control", caps["engine_details"]["pyrit"]["install"])
+            for name in ("pyrit", "combined"):
+                state = caps["engine_details"][name]
+                self.assertEqual(state["status"], "blocked")
+                self.assertNotIn("pyarrow.dll", state["detail"])
+                self.assertIn("administrator", state["action"])
+            check = self.framework_checks()["engine.pyrit"]
+            self.assertEqual((check["status"], check["engine_status"]), ("unsupported", "blocked"))
+            self.assertNotIn("pip install", check["action"])
         self.assertEqual(self.client.get("/api/scans", headers=self.h).json(), [])
+
+    def framework_checks(self):
+        checks = self.client.get("/api/preflight", headers=self.h).json()["checks"]
+        return {c["id"]: c for c in checks if c["id"].startswith("engine.")}
+
+    def test_readiness_while_importing_is_passive_and_concurrent_checks_share_one_result(self):
+        started, release = threading.Event(), threading.Event()
+
+        def slow_import(module):
+            if module == "pyrit.prompt_target":
+                started.set()
+                if not release.wait(10):
+                    raise TimeoutError("health or capabilities blocked on the import")
+
+        with (self.versions("1", "2"), self.mock.patch.object(self.frameworks, "importlib") as imports,
+              ThreadPoolExecutor(max_workers=2) as pool):
+            imports.import_module.side_effect = slow_import
+            first = pool.submit(self.frameworks.engine_problems, "combined")
+            try:
+                self.assertTrue(started.wait(5))
+                other = pool.submit(self.frameworks.engine_problems, "pyrit")
+                self.assertEqual(self.client.get("/api/health", headers=self.h).json()["status"], "ok")
+                states = self.client.get("/api/capabilities", headers=self.h).json()["engine_details"]
+                self.assertEqual(states["garak"]["status"], "ready")
+                self.assertEqual(self.frameworks.engine_problems("garak"), [])
+                for name in ("pyrit", "combined"):
+                    self.assertEqual(states[name]["status"], "checking")
+                    self.assertFalse(states[name]["available"])
+                check = self.framework_checks()["engine.pyrit"]
+                self.assertEqual((check["status"], check["engine_status"]), ("unverified", "checking"))
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=5), [])
+            self.assertEqual(other.result(timeout=5), [])
+            self.assertEqual([call.args[0] for call in imports.import_module.call_args_list],
+                             ["garak._plugins", "pyrit.prompt_target", "pyrit.score"])
+            details = self.client.get("/api/capabilities", headers=self.h).json()["engine_details"]
+            self.assertTrue(all(d["available"] and d["status"] == "ready" for d in details.values()))
+            self.assertEqual(self.framework_checks()["engine.pyrit"]["status"], "passed")
+
+    def test_partial_import_failure_is_distinct_from_missing_package(self):
+        with self.versions(pyrit="2"), self.mock.patch.object(self.frameworks, "importlib") as imports:
+            imports.import_module.side_effect = [None, ImportError("private/path/missing.dll")]
+            self.assertTrue(self.frameworks.engine_problems("pyrit"))
+            details = self.client.get("/api/capabilities", headers=self.h).json()["engine_details"]
+            self.assertEqual(details["garak"]["status"], "missing")
+            self.assertEqual(details["combined"]["status"], "import_failed")
+            self.assertFalse(details["pyrit"]["available"])
+            checks = self.framework_checks()
+            self.assertEqual(checks["engine.garak"]["engine_status"], "missing")
+            self.assertIn("pip install", checks["engine.garak"]["action"])
+            self.assertEqual(checks["engine.pyrit"]["engine_status"], "import_failed")
+            self.assertNotIn("private/path", checks["engine.pyrit"]["detail"])
+            self.assertIn("--check --check-frameworks", checks["engine.pyrit"]["action"])
+
+    def test_test_transport_uses_metadata_without_native_imports(self):
+        from fastapi.testclient import TestClient
+        from badtoken.browser.api import create_app
+        app = create_app(TOKEN, self.tmp.name, runner=self.mock.Mock())
+        with (self.versions("1", "2"), self.mock.patch.object(self.frameworks, "importlib") as imports,
+              TestClient(app) as client):
+            details = client.get("/api/capabilities", headers=self.h).json()["engine_details"]
+            self.assertTrue(details["combined"]["available"])
+            self.assertEqual(details["pyrit"]["status"], "ready")
+            imports.import_module.assert_not_called()
 
     def test_scope_is_reported_before_engine_problems(self):
         with self.versions():

@@ -310,6 +310,38 @@ class LifecycleAPITests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_deep_check_uses_backend_imports_and_reports_policy_blocks_without_starting(self):
+        from badtoken.browser import launch
+        out = io.StringIO()
+        replies = [mock.Mock(returncode=0), mock.Mock(returncode=1, stderr="Application Control blocked a library")]
+        with (contextlib.redirect_stdout(out), mock.patch.object(launch, "check_extension"),
+              mock.patch.object(launch, "check_backend_dependencies"),
+              mock.patch.object(launch, "choose_port") as choose, mock.patch.object(launch, "pairing_token") as token,
+              mock.patch.object(launch.importlib.metadata, "version", return_value="1"),
+              mock.patch.object(launch.subprocess, "run", side_effect=replies) as run):
+            self.assertEqual(launch.main(["--check-frameworks"]), 1)
+            scripts = [call.args[0][2] for call in run.call_args_list]
+            self.assertEqual(scripts, ["import garak._plugins", "import pyrit.prompt_target\nimport pyrit.score"])
+            self.assertIn("[FAIL] PyRIT", out.getvalue())
+            self.assertIn("Application Control", out.getvalue())
+            self.assertNotIn("Extension ID", out.getvalue())
+            choose.assert_not_called()
+            token.assert_not_called()
+
+    def test_framework_diagnostics_are_strict_only_when_requested(self):
+        from badtoken.browser import launch
+        for required in (False, True):
+            out = io.StringIO()
+            report = launch.Report(out)
+            with (mock.patch.object(launch.importlib.metadata, "version",
+                                    side_effect=[launch.importlib.metadata.PackageNotFoundError(), "2"]),
+                  mock.patch.object(launch.subprocess, "run",
+                                    side_effect=launch.subprocess.TimeoutExpired("import", 180))):
+                launch.check_frameworks(report, deep=True, required=required)
+            self.assertIn("not installed", out.getvalue())
+            self.assertIn("timed out", out.getvalue())
+            self.assertEqual(report.failed, required)
+
     def test_extension_id_and_ports(self):
         from badtoken.browser import launch
         self.assertTrue(launch.valid_extension_id("a" * 32))
