@@ -29,10 +29,13 @@ SKIP_SCHEMES = ("http://", "https://", "mailto:", "data:", "#", "javascript:", "
 def tracked_files(root):
     """Paths in the Git index (POSIX form), or every file on disk outside a checkout."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True).stdout
-        return {name for name in out.decode("utf-8").split("\0") if name}
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, check=True)
+        if Path(top.stdout.decode("utf-8").strip()).resolve() == root:
+            out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True).stdout
+            return {name for name in out.decode("utf-8").split("\0") if name}
     except (OSError, subprocess.CalledProcessError):
-        return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts}
+        pass
+    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts}
 
 
 def links(text):
