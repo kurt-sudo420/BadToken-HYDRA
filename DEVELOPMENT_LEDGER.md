@@ -1,3 +1,5 @@
+> **Historical record.** This document describes the repository as it was on the dates stated in each entry and is kept unchanged as evidence. For the current state see [docs/engineering/REPOSITORY_HEALTH.md](docs/engineering/REPOSITORY_HEALTH.md).
+
 # Research validation development ledger
 
 ## HYDRA Live browser integration (2026-11-28)

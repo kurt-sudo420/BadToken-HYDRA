@@ -2,6 +2,8 @@
 
 This repository implements the BadToken workflow. The results below show that the integration works; they are not a security evaluation of any real model.
 
+Each section is a dated record of what was run at that time and is kept unchanged. For the current measured state of the repository see [docs/engineering/REPOSITORY_HEALTH.md](docs/engineering/REPOSITORY_HEALTH.md).
+
 ## Python 3.14 round (2026-11-29, Ubuntu)
 
 Python 3.14 support (`requires-python >=3.10,<3.15`). PyRIT 0.13.0 declares `<3.14`, and Garak 0.16.0

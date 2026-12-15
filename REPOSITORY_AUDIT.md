@@ -1,3 +1,5 @@
+> **Historical record.** This document describes the repository as it was at the date and commit stated below and is kept unchanged as evidence. For the current state see [docs/engineering/REPOSITORY_HEALTH.md](docs/engineering/REPOSITORY_HEALTH.md).
+
 # Repository audit — 2026-11-29
 
 Branch `refactor/repository-audit`, based on `main` at `de23671`.

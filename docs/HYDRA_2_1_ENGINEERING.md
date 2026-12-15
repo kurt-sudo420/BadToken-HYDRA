@@ -1,3 +1,5 @@
+> **Historical record.** This document describes the repository as it was at the date and commit stated below and is kept unchanged as evidence. For the current state see [engineering/REPOSITORY_HEALTH.md](engineering/REPOSITORY_HEALTH.md).
+
 # HYDRA 2.1 engineering and measurement notes
 
 Audit baseline: `main` at `890f03a` (2026-11-12), including merged PR #19's

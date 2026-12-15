@@ -55,8 +55,12 @@ machines produce identical archives when their Python `zlib` produces identical
 deflate output, which is the case for the same zlib version; the inventory in
 `RELEASE_INFO.json` (SHA-256 per file) is identical regardless.
 
-Wheel and sdist builds receive `SOURCE_DATE_EPOCH` set to the commit time; their
-byte-level reproducibility depends on setuptools and is not asserted by tests.
+Wheel and sdist builds receive `SOURCE_DATE_EPOCH` set to the commit time. Measured on
+2026-12-15 with setuptools from `build`'s isolated environment: the **wheel** is byte-identical
+across builds (CI checks this on every pull request), and the extension archive was identical
+across two local builds. The **sdist** is not: its file contents are identical, but directory
+entries and the gzip header carry the build time, so its SHA-256 differs between builds. Publish
+the checksum of the sdist you actually upload.
 The extension archive depends on the npm toolchain resolved from
 `browser-extension/package-lock.json`.
 

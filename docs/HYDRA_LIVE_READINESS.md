@@ -1,3 +1,5 @@
+> **Historical record.** This document describes the repository as it was at the date and commit stated below and is kept unchanged as evidence. For the current state see [engineering/REPOSITORY_HEALTH.md](engineering/REPOSITORY_HEALTH.md).
+
 # HYDRA Live engineering audit and readiness
 
 Audit date: December 1, 2026. Baselines: main `713647e`, PR #43 `236bc03`. This is a focused follow-up to PR #43, not an independently authored efficacy benchmark. No public chatbot or commercial model endpoint is tested.
