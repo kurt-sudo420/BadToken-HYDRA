@@ -35,12 +35,14 @@ jobs:
           retention-days: 30
 
   unittest:
+    # Every supported Python with the test extra, so the only expected skips are the
+    # opt-in integration tests, the Garak/PyRIT imports and missing browser binaries.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.12', '3.13', '3.14']
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -48,12 +50,44 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Install package
-        run: python -m pip install -e .
+      - name: Install package with the test extra
+        run: python -m pip install -e ".[test]"
       - name: Run offline tests (without live endpoints)
         env:
           BADTOKEN_TEST_INTEGRATIONS: '0'
-        run: python -m unittest discover -s tests -v
+        # Skip budgets make a newly missing dependency or platform skip fail the job.
+        run: >-
+          python scripts/run_tests.py -v --json test-results/unittest-${{ matrix.python-version }}.json
+          --label "Python ${{ matrix.python-version }} on Linux, test extra"
+          --max-skips dependency=5 --max-skips platform=1 --max-skips other=0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unittest-results-${{ matrix.python-version }}
+          path: test-results
+          retention-days: 14
+
+  unittest-base:
+    # The core package with no optional dependencies must import and pass on its own.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package without extras
+        run: python -m pip install -e .
+      - name: Run offline tests (dependency skips expected and counted)
+        env:
+          BADTOKEN_TEST_INTEGRATIONS: '0'
+        run: >-
+          python scripts/run_tests.py --label "Python ${{ matrix.python-version }} on Linux, no extras"
+          --max-skips platform=1 --max-skips other=0
 
   lint:
     # Rule sets live in pyproject.toml ([tool.ruff], [tool.mypy]).
@@ -73,24 +107,86 @@ jobs:
       - name: Mypy
         run: mypy badtoken
 
-  windows:
-    # Primary development platform; exercises path, encoding and process-group code.
-    runs-on: windows-latest
-    timeout-minutes: 15
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
+      - name: Relative documentation links resolve to tracked files
+        run: python scripts/check_doc_links.py
+
+  package:
+    # Wheel, sdist and release archives built the way a release is built.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install packaging tools
+        run: python -m pip install build twine
+      - name: Build wheel and sdist twice from the commit time
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          python -m build --outdir dist-ci/a
+          python -m build --wheel --outdir dist-ci/b
+          cmp dist-ci/a/*.whl dist-ci/b/*.whl
+          echo "Wheel is byte-identical across two builds."
+      - name: Check package metadata
+        run: python -m twine check --strict dist-ci/a/*
+      - name: Install the wheel into a clean environment and use its data files
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-env"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist-ci/a/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-env/bin/python" -I -c "import badtoken; from badtoken.hydra import atlas; atlas.taxonomy(); print('badtoken', badtoken.__version__, 'imports and loads its ATLAS data')"
+          "$RUNNER_TEMP/wheel-env/bin/badtoken" --help > /dev/null
+      - name: Build release archives from HEAD and verify their checksums
+        run: |
+          python scripts/build_release.py --output dist-ci/release
+          cd dist-ci/release && sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-check
+          path: dist-ci
+          retention-days: 7
+
+  windows:
+    # Primary development platform; exercises path, encoding and process-group code.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Install package
-        run: python -m pip install -e .
+      - name: Install package with the test extra
+        run: python -m pip install -e ".[test]"
       - name: Run offline tests (without live endpoints)
         env:
           BADTOKEN_TEST_INTEGRATIONS: '0'
-        run: python -m unittest discover -s tests -v
-
+        run: >-
+          python scripts/run_tests.py -v --json test-results/windows-${{ matrix.python-version }}.json
+          --label "Python ${{ matrix.python-version }} on Windows, test extra"
+          --max-skips dependency=5 --max-skips platform=1 --max-skips other=0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-results-${{ matrix.python-version }}
+          path: test-results
+          retention-days: 14
 
   frontend:
     # Compile the actual dashboard and chart components on every PR.
@@ -103,7 +199,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Install pinned frontend dependencies
+      - name: Install pinned frontend dependencies (fails if the lockfile is out of date)
         working-directory: frontend
         run: npm ci
       - name: Verify live outcomes and research exports
@@ -112,6 +208,33 @@ jobs:
       - name: Typecheck and bundle the self-contained HYDRA report
         working-directory: frontend
         run: npm run build
+      - name: Committed dashboard bundle matches the build byte for byte
+        run: python3 scripts/check_generated_assets.py
+
+  dashboard-windows:
+    # The same rebuild on Windows with Git's default CRLF checkout conversion.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Use Git's usual Windows line-ending conversion
+        run: git config --global core.autocrlf true
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Bundle the HYDRA report
+        working-directory: frontend
+        run: npm run build
+      - name: Committed dashboard bundle matches the build byte for byte
+        run: python scripts/check_generated_assets.py
 
 
   integration:
