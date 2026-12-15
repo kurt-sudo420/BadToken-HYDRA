@@ -1,0 +1,143 @@
+{
+  "schema": "badtoken.release-manifest/v1",
+  "description": "What each release artifact may contain. Files come only from the Git tree of the selected revision; untracked and ignored files can never enter an archive. Patterns are matched against repository-relative POSIX paths: '*' and '?' stay within one path segment, '**' crosses segments, and a trailing '/' matches everything below a directory. 'allow' re-admits a reviewed file that an exclusion would otherwise drop.",
+  "exclude": [
+    ".git/",
+    "**/.git/",
+    "**/__pycache__/",
+    "**/*.pyc",
+    "**/*.pyo",
+    "**/.venv*/",
+    "**/venv/",
+    "**/node_modules/",
+    "**/.pytest_cache/",
+    "**/.mypy_cache/",
+    "**/.ruff_cache/",
+    "**/*.egg-info/",
+    "build/",
+    "dist/",
+    "**/dist/",
+    "tmp/",
+    "output/",
+    "runs/",
+    "models/",
+    "benchmarks/",
+    ".pyrit/",
+    ".vendor-inspect/",
+    "campaigns/*/configs/",
+    "campaigns/*/jobs.tsv",
+    "browser-extension/test-results/",
+    "browser-extension/playwright-report/",
+    "**/*.log",
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.p12",
+    "**/*.pfx",
+    "**/id_rsa*",
+    "**/*.safetensors",
+    "**/*.gguf",
+    "**/*.ckpt",
+    "**/*.pt",
+    "**/*.pth",
+    "**/*.onnx",
+    "**/*.coverage",
+    "**/.coverage",
+    "**/.coverage.*",
+    "**/htmlcov/",
+    "**/*-profile/",
+    "**/user-data-dir/",
+    "**/.DS_Store",
+    "**/Thumbs.db"
+  ],
+  "allow": [
+    "research/validation/artifacts/*.log"
+  ],
+  "artifacts": {
+    "source": {
+      "filename": "badtoken-{version}-source.zip",
+      "prefix": "badtoken-{version}",
+      "description": "Complete portable source: Python package, tests, scripts, dashboard and extension sources with lockfiles, examples, documentation and CI configuration. Historical research evidence is in the research archive instead.",
+      "include": ["**"],
+      "exclude": ["research/", "reports/"],
+      "required": [
+        "README.md",
+        "pyproject.toml",
+        "badtoken.py",
+        "badtoken/__init__.py",
+        "badtoken/cli.py",
+        "badtoken/hydra/atlas_data.json",
+        "badtoken/assets/hydra/index.html",
+        "badtoken/schemas/",
+        "tests/",
+        "scripts/build_release.py",
+        "scripts/release_manifest.json",
+        "frontend/package.json",
+        "frontend/package-lock.json",
+        "frontend/index.html",
+        "frontend/src/",
+        "browser-extension/package.json",
+        "browser-extension/package-lock.json",
+        "browser-extension/manifest.json",
+        "browser-extension/src/",
+        "docs/engineering/RELEASING.md",
+        "examples/",
+        ".gitattributes",
+        ".gitignore"
+      ],
+      "install": [
+        "Extract the archive and change into the badtoken-{version} directory.",
+        "Python {python}: python -m pip install .  (add extras as needed, for example .[dashboard] or .[scan,redteam]; see docs/engineering/COMPATIBILITY.md)",
+        "Dashboard sources: cd frontend && npm ci && npm run build  (Node {node})",
+        "Extension sources: cd browser-extension && npm ci && npm run build, then load browser-extension/dist as an unpacked extension"
+      ]
+    },
+    "research": {
+      "filename": "badtoken-{version}-research.zip",
+      "prefix": "badtoken-{version}-research",
+      "description": "Historical research protocols, validation studies, raw evidence archives and published scan reports, exactly as tracked at the source revision. Read-only evidence; not needed to install or run BadToken.",
+      "include": ["research/", "reports/"],
+      "exclude": [],
+      "required": ["research/", "reports/"],
+      "install": [
+        "No installation. Extract next to the source archive to restore the research/ and reports/ directories that the documentation links to."
+      ]
+    },
+    "dashboard": {
+      "filename": "hydra-dashboard-{dashboard_version}.zip",
+      "prefix": "hydra-dashboard-{dashboard_version}",
+      "description": "The self-contained HYDRA dashboard bundle as committed at the source revision (built from frontend/; CI checks that it matches its source).",
+      "include": ["badtoken/assets/hydra/index.html"],
+      "exclude": [],
+      "strip_prefix": "badtoken/assets/hydra/",
+      "required": ["index.html"],
+      "install": [
+        "The bundle is already inside the Python package; this archive is for inspection or for serving the static file separately.",
+        "Open index.html in a browser for an empty dashboard, or run badtoken hydra serve / badtoken report to view runs."
+      ]
+    }
+  },
+  "built_artifacts": {
+    "extension": {
+      "filename": "hydra-live-extension-{extension_version}.zip",
+      "prefix": "hydra-live-extension-{extension_version}",
+      "description": "Built HYDRA Live MV3 extension (browser-extension/dist), built from the exported source revision with npm ci and npm run build.",
+      "required": ["manifest.json", "panel.html", "panel.js", "worker.js", "adapter.js", "dashboard.html", "dashboard-app.js"],
+      "install": [
+        "Extract the archive. In Chrome or Edge open the extensions page, enable Developer mode, choose Load unpacked and select the extracted hydra-live-extension-{extension_version} directory.",
+        "Install the Python package with the [browser] extra and run hydra-live; see docs/HYDRA_LIVE.md."
+      ]
+    },
+    "python": {
+      "description": "Python wheel and source distribution built with python -m build from the exported source revision.",
+      "install": ["python -m pip install badtoken-{version}-py3-none-any.whl"]
+    }
+  },
+  "compatibility": {
+    "python": ">=3.10,<3.15 (CI: 3.10, 3.11, 3.12, 3.13, 3.14)",
+    "node": "22 (CI); see docs/engineering/COMPATIBILITY.md",
+    "operating_systems": "Linux and Windows are tested in CI; macOS is not tested",
+    "browsers": "Chrome or Edge 116+ for HYDRA Live"
+  }
+}
