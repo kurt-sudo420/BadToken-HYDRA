@@ -14,7 +14,7 @@ archive picked up untracked local files and left out the frontend, extension, re
 CI configuration; 68 of the 96 skipped tests never ran in CI because their light dependencies were not
 installed; Python 3.10 was advertised but untested; and one test failed intermittently under load.
 
-All of these are fixed, each with a regression test or a CI check, in 25 focused commits. Release
+All of these are fixed, each with a regression test or a CI check, in the focused commits listed in Section 5. Release
 archives are now built from the files committed at one Git revision, with an inventory and checksums,
 and are byte-reproducible (the sdist excepted, documented). CI now runs Python 3.10–3.14 with the test
 dependencies installed, Windows on three Python versions, a wheel install in a clean environment, a
@@ -41,9 +41,9 @@ on Linux. Rows marked *CI* are reported from GitHub Actions on the pull request,
 | Measure | Before | After |
 | --- | --- | --- |
 | Python tests discovered | 588 | 631 (43 new) |
-| Python 3.10–3.14, test extra installed: passed / failed / skipped | not run in CI (3.13 locally: 555 / 0 / 33) | 598 / 0 / 33 on each of 3.10–3.14 |
+| Python 3.10–3.14, test extra installed: passed / failed / skipped | not run in CI (3.13 locally: 555 / 0 / 33) | 0 failed on each; 598 / 0 / 33 on 3.10 and 3.14, 597 / 0 / 34 on 3.11–3.13 (the extra skip: a lifecycle test found its two ports busy while seven suites ran at once) |
 | Python 3.10 and 3.14, no extras: passed / failed / skipped | 491 / 0 / 97 and 492 / 0 / 96 | 535 / 0 / 96 on both |
-| Flaky failures in parallel runs of the whole suite | 3 failures in 10 suite runs (same test) | 0 in 22 suite runs |
+| Flaky failures in parallel runs of the whole suite | 3 failures in 10 suite runs (same test) | 0 in 29 suite runs |
 | Skips that hid a missing light dependency in CI | 68 per Linux job | 0 (5 remaining dependency skips are Garak/PyRIT, by design) |
 | Frontend tests | 21 of 21 pass | 21 of 21 pass |
 | Extension tests | 39 of 39 pass | 39 of 39 pass |
@@ -56,7 +56,7 @@ on Linux. Rows marked *CI* are reported from GitHub Actions on the pull request,
 | Wheel | 606,784 bytes, 101 entries, missing `atlas_data.json` | 617,038 bytes, 102 entries, includes it; byte-identical across builds |
 | Dashboard bundle reproducibility | Identical on LF checkouts; 15 bytes larger from a CRLF checkout | Identical on LF and on `core.autocrlf=true` checkouts (Linux, measured); Windows *CI* |
 | Dashboard bundle size | 718,026 bytes | 718,026 bytes (unchanged) |
-| Release archive | One source ZIP: 10,344,256 bytes, 291 entries, including an untracked file and missing 255 tracked files; not reproducible across clones | Source ZIP 9,904,812 bytes, 446 entries; research ZIP 7,088,244 bytes, 130 entries; dashboard ZIP 196,534 bytes; every tracked file in exactly one archive; reproducible |
+| Release archive | One source ZIP: 10,344,256 bytes, 291 entries, including an untracked file and missing 255 tracked files; not reproducible across clones | At commit `f5f3c27`: source ZIP 9,878,171 bytes, 441 entries; research ZIP 7,088,248 bytes, 130 entries; dashboard ZIP 196,531 bytes, 2 entries; every tracked file in exactly one of the source and research archives; reproducible |
 
 ## 3. Findings by severity
 
@@ -155,7 +155,7 @@ Validation run for this audit (clean clone, Linux x86_64, fresh environments):
 
 | Check | Result |
 | --- | --- |
-| `run_tests.py`, test extra, Python 3.10.20 / 3.11.18 / 3.12.3 / 3.13.18 / 3.14.6 | 631 run, 598 passed, 0 failed, 33 skipped on each |
+| `run_tests.py`, test extra, Python 3.10.20 / 3.11.18 / 3.12.3 / 3.13.18 / 3.14.6, seven suites at once | 631 run and 0 failed on each; 598 passed / 33 skipped on 3.10 and 3.14, 597 / 34 on 3.11–3.13 (one "environment" skip: ports busy) |
 | `run_tests.py`, no extras, Python 3.10.20 and 3.14.6 | 631 run, 535 passed, 0 failed, 96 skipped on each |
 | Ruff, mypy | 0 findings, 0 errors |
 | `npm ci`, `npm run test:research`, `npm run build`, `check_generated_assets.py` (frontend) | 21/21 pass; bundle identical (718,026 bytes) |
@@ -163,7 +163,7 @@ Validation run for this audit (clean clone, Linux x86_64, fresh environments):
 | Wheel built twice; `twine check --strict`; installed in a clean venv; `atlas.taxonomy()`; `badtoken --help` | Identical; passed; loads; runs |
 | `build_release.py --with-python --with-extension`, twice; `sha256sum -c` | All artifacts identical except the sdist; checksums verify |
 | `check_doc_links.py` | 0 broken |
-| Flaky-test check: 5 versions × 3 rounds of the full suite in parallel, then 7 suites in parallel | 0 failures of the fixed test |
+| Flaky-test check: 5 versions × 3 rounds of the full suite in parallel, then two rounds of 7 suites in parallel | 0 failures of the fixed test in 29 suite runs |
 
 **Not run locally**, and why:
 
@@ -209,7 +209,7 @@ Requires owner decision · Accepted limitation · No longer applicable.
 | F-02 | Packaging | High | Source archive includes untracked files | Untracked placeholder appeared in the archive | Script walked the disk with `rglob` | Builder reads the Git tree of one revision | Fixture test with untracked and ignored files | Fixed and verified |
 | F-03 | Packaging | High | Source archive omits 255 tracked files | Diff against `git ls-files` | Hard-coded directory list | Manifest with source and research archives covering the tree | Test: every tracked file in exactly one archive | Fixed and verified |
 | F-04 | Reproducibility | Medium | Archives differ between clones | Timestamps from file mtimes | Disk metadata in archive | Commit time, sorted entries, fixed modes | Two builds identical; test builds twice | Fixed and verified |
-| F-05 | Tests | Medium | `test_live_child_reports_only_a_running_garak_on_this_host` flaky | 3 failures in 10 parallel suite runs; instrumented: child alive, `/proc` cmdline empty | Read cmdline before the child had started its program | Child signals readiness first; negative case uses its own child | 0 failures in 22 parallel suite runs | Fixed and verified |
+| F-05 | Tests | Medium | `test_live_child_reports_only_a_running_garak_on_this_host` flaky | 3 failures in 10 parallel suite runs; instrumented: child alive, `/proc` cmdline empty | Read cmdline before the child had started its program | Child signals readiness first; negative case uses its own child | 0 failures in 29 parallel suite runs | Fixed and verified |
 | F-06 | Reproducibility | Medium | CRLF checkout changes the dashboard bundle | 718,041 vs 718,026 bytes reproduced with CRLF input | Vite copies template line endings; no `.gitattributes` rule | LF rules for template and bundle; byte check against the committed blob | Linux `core.autocrlf=true` clone: identical; Windows CI job added | Fixed, verification pending |
 | F-07 | CI | Medium | 68 tests never ran in CI | Baseline skip analysis | Light test dependencies not installed in CI | `test` extra installed in Linux and Windows jobs | Locally 33 skips with the extra; CI on the PR | Fixed, verification pending |
 | F-08 | CI | Medium | Python 3.10 advertised but untested | Workflow matrix | Not in the matrix | Added (Linux, Windows, no-extras job) | Local 3.10 runs pass; CI on the PR | Fixed, verification pending |
