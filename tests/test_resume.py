@@ -95,13 +95,28 @@ class GarakResumeTests(unittest.TestCase):
     def test_live_child_reports_only_a_running_garak_on_this_host(self):
         self.path.mkdir(parents=True)
         self.assertIsNone(live_child(self.path))
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "garak"])
+        # Wait until the child is running Python. Popen returns once exec has closed the child's
+        # close-on-exec pipe, but /proc/<pid>/cmdline can still read empty until the kernel has set up the
+        # new program's arguments; under load live_child() then saw no "garak" (measured: 3 of 10 runs
+        # with five suites in parallel).
+        child = subprocess.Popen([sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(30)",
+                                  "garak"], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(child.stdout.close)
         self.addCleanup(child.wait)
         self.addCleanup(child.kill)
+        self.assertEqual(child.stdout.readline().strip(), "ready")
         write_json(self.path / "child.json", {"pid": child.pid, "host": socket.gethostname()})
         if os.name == "posix":
             self.assertEqual(live_child(self.path), child.pid)
-        write_json(self.path / "child.json", {"pid": os.getpid(), "host": socket.gethostname()})
+        # A separate process, not this one: the test runner's own command line can contain "garak"
+        # (for example when this test is selected by name).
+        other = subprocess.Popen([sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(30)"],
+                                 stdout=subprocess.PIPE, text=True)
+        self.addCleanup(other.stdout.close)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.assertEqual(other.stdout.readline().strip(), "ready")
+        write_json(self.path / "child.json", {"pid": other.pid, "host": socket.gethostname()})
         if Path("/proc").is_dir():
             self.assertIsNone(live_child(self.path), "a live PID that is not Garak is not the scanner")
         write_json(self.path / "child.json", {"pid": child.pid, "host": "another-host"})

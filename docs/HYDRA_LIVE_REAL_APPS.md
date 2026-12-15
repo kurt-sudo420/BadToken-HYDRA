@@ -2,7 +2,7 @@
 
 The [0.5 lifecycle work](HYDRA_LIVE_COMPATIBILITY.md) was tested only against synthetic fixtures written alongside HYDRA. This round tests HYDRA as an operator would use it: two **independently developed** chat applications, each running a **real local LLM**, set up through the guided workflow with no hand-written selectors. Every metric is checked against the application's own record rather than HYDRA's capture.
 
-Reproduction steps are in [`examples/real-llm-chatbots/README.md`](../examples/real-llm-chatbots/README.md). Raw results are in [`hydra-live-evidence/v0.5-real/`](hydra-live-evidence/v0.5-real/).
+Reproduction steps are in [`examples/real-llm-chatbots/README.md`](../examples/real-llm-chatbots/README.md). Raw results were referenced as `hydra-live-evidence/v0.5-real/`, but that directory was never committed and the original Open WebUI and Gradio evidence is **not available in this repository** (checked 2026-12-15 against the full `main` history). The figures below are therefore not independently reproducible from committed data. The CI `real-llm` job regenerates Gradio-only measurements as the `real-llm-compatibility` workflow artifact, which is a later run and not the evidence described here.
 
 ## 1. Operator workflow audit
 
