@@ -19,7 +19,8 @@ and adds:
 - counts of passed, failed, errored, skipped, expected-failure and unexpected-success tests;
 - skips grouped by cause: **dependency** (optional package missing), **integration** (opt-in with
   `BADTOKEN_TEST_INTEGRATIONS=1`), **browser** (no Chrome/Edge/Chromium binary), **platform** (test only
-  applies to another OS), **other**;
+  applies to another OS), **environment** (a local resource such as a free port was not available),
+  **other**;
 - `--json PATH` for a machine-readable record, and a Markdown table in the GitHub job summary;
 - `--max-skips CATEGORY=N`, which fails the run if a category grows. CI sets `dependency=5`,
   `platform=1` and `other=0` with the test extra installed, so a dependency that silently stops

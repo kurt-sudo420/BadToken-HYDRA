@@ -8,7 +8,8 @@ This runner keeps the standard unittest output and adds:
 * counts of passed, failed, errored, skipped, expected-failure and
   unexpected-success tests;
 * skips grouped by why they were skipped (optional dependency, opt-in
-  integration, missing browser binary, other platform, other);
+  integration, missing browser binary, other platform, busy or missing
+  local resources such as ports, other);
 * optional skip budgets (``--max-skips dependency=5``) that fail the run when
   a category grows, so a lost dependency or a new platform skip is visible;
 * a JSON record (``--json``) and a Markdown table for the GitHub job summary
@@ -41,11 +42,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SKIP_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("integration", re.compile(r"BADTOKEN_TEST_INTEGRATIONS|integration environment", re.I)),
     ("browser", re.compile(r"chrome|chromium|edge not found|BADTOKEN_BROWSER|browser binary|playwright", re.I)),
+    ("environment", re.compile(r"free .*ports?|port .*in use|address already in use|no network|disk space", re.I)),
     ("platform", re.compile(r"windows|posix|linux|macos|darwin|sigterm|platform|os\.name", re.I)),
     ("dependency", re.compile(
         r"optional dependenc|not installed|needs |requires |install |badtoken\[|dependenc|import|extras", re.I)),
 )
-CATEGORIES = ("dependency", "integration", "browser", "platform", "other")
+CATEGORIES = ("dependency", "integration", "browser", "platform", "environment", "other")
 
 
 def skip_category(reason: str) -> str:

@@ -30,6 +30,7 @@ class SkipCategoryTests(unittest.TestCase):
             "no Chromium-family browser available": "browser",
             "Windows standard input isolation": "platform",
             "POSIX process groups only": "platform",
+            "needs two free HYDRA ports": "environment",
             "something unexpected": "other",
         }
         for reason, category in cases.items():
