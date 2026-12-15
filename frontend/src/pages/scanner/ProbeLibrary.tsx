@@ -48,7 +48,7 @@ export function ProbeLibrary() {
   ], [g, p, caps, state.data]);
   const shown = entries.filter((e) => (!kinds.length || kinds.includes(e.kind)) && (!fws.length || fws.includes(e.framework)) && (!cats.length || cats.includes(e.category ?? "none"))
     && (!avail.length || avail.includes(e.available ? "available" : "unavailable")) && (!q || `${e.name} ${e.description} ${e.tags.join(" ")}`.toLowerCase().includes(q.toLowerCase())));
-  return <Page title="Probe Library" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Probe library" }]}
+  return <Page title="Probe library" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Probe library" }]}
     description="Every evaluation the scanner knows about, loaded from the installed Garak and PyRIT catalogs and the common engine's capabilities. The class column separates native framework evaluations from candidate-source integrations, verification components, research fixtures and unsupported evaluations.">
     {live && !d.catalog && d.catalogState !== "error" && <div className="state" role="status">Loading the installed framework catalogs…</div>}
     {d.catalog && !d.catalog.launch.enabled && <Callout tone="info" title="Framework catalogs are not loaded on this server">{d.catalog.launch.reason} Common-engine entries are still shown.</Callout>}

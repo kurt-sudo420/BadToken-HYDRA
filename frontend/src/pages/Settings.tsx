@@ -1,7 +1,7 @@
 import { useData } from "../data";
 import { Callout, KeyValue, Page, Segmented, Tag } from "../components/kit";
 import { DEFAULT_PREFS, setPrefs, usePrefs } from "../lib/prefs";
-import { NAV } from "../components/Shell";
+import { NAV_ITEMS } from "../components/Shell";
 
 function Section({ title, children, tag }: { title: string; children: React.ReactNode; tag?: React.ReactNode }) {
   return <section className="card settings-section"><header className="card-head"><div><h2>{title}</h2></div>{tag}</header><div className="card-body">{children}</div></section>;
@@ -23,7 +23,7 @@ export function Settings() {
         <Row label="Reduce motion" hint="Also follows the operating system setting."><input type="checkbox" checked={p.reducedMotion} onChange={(e) => setPrefs({ reducedMotion: e.target.checked })} aria-label="Reduce motion" /></Row>
       </Section>
       <Section title="General">
-        <Row label="Landing page"><select className="select" value={p.landing} onChange={(e) => setPrefs({ landing: e.target.value })} aria-label="Landing page">{NAV.flatMap((g) => g.items).map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}</select></Row>
+        <Row label="Landing page"><select className="select" value={p.landing} onChange={(e) => setPrefs({ landing: e.target.value })} aria-label="Landing page">{NAV_ITEMS.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}</select></Row>
         <Row label="Table rows per page"><select className="select" value={p.pageSize} onChange={(e) => setPrefs({ pageSize: Number(e.target.value) })} aria-label="Rows per page">{[10, 25, 50, 100].map((n) => <option key={n}>{n}</option>)}</select></Row>
         <Row label="Reset interface preferences"><button type="button" className="tool-btn" onClick={() => setPrefs(DEFAULT_PREFS)}>Reset</button></Row>
       </Section>

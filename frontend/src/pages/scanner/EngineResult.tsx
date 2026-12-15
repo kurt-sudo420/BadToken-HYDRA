@@ -69,8 +69,8 @@ export function EngineResult({ id }: { id: string }) {
         <KeyValue items={[["Git commit", r.versions?.git_commit ? <span className="mono">{r.versions.git_commit}</span> : "not a source checkout"], ["badtoken", r.versions?.badtoken], ["Python", r.versions?.python], ["Platform", r.versions?.platform],
           ["Garak", r.versions?.garak ?? "not installed"], ["PyRIT", r.versions?.pyrit ?? "not installed"], ["Model revision", r.target.revision], ["Statistics", "Descriptive counts only; one run is not a sample for inference."]]} />
         <h3 className="drawer-h">Reproduce</h3><pre className="plan-est">{r.reproduce}</pre>
-        <p className="hint">Or use Reproduce above to load this exact configuration into the New Scan wizard (authorization must be renewed).</p>
-        <div className="flex flex-wrap gap-2 mt-2"><a className="tool-btn" href="#/research">Research Dashboard</a><a className="tool-btn" href="#/frameworks">Framework Analytics</a><a className="tool-btn" href="#/ablation">Ablation Studies</a></div></div></section>
+        <p className="hint">Or use Reproduce above to load this exact configuration into the new scan wizard (authorization must be renewed).</p>
+        <div className="flex flex-wrap gap-2 mt-2"><a className="tool-btn" href="#/research">Research</a><a className="tool-btn" href="#/frameworks">Framework Analytics</a><a className="tool-btn" href="#/ablation">Ablation Studies</a></div></div></section>
     </div>
     <Drawer open={!!open} onClose={() => setOpen(null)} title={<div><div className="drawer-kicker mono">{open?.id}</div><h2 className="drawer-title">{open?.status} · {categoryLabel(open?.identity.category)}</h2></div>}>
       {open && <>

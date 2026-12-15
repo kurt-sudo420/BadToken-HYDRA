@@ -5,7 +5,7 @@ export function Adaptive({ view }: { view: View }) {
   const a = view.adaptive!;
   return (
     <div className="space-y-5">
-      <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">Adaptive follow-ups</h1><p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{a.note}</p></header>
+      <header><h1 className="m-0 text-[20px] font-semibold">Adaptive follow-ups</h1><p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{a.note}</p></header>
       {a.status_reason && <Note level="info" title={cap(words(a.status))}>{a.status_reason}</Note>}
       <Panel title="Triage ranking" aside="Priority decides what gets a follow-up. It is not a severity.">
         <table className="w-full border-collapse text-[13px]">
@@ -16,7 +16,7 @@ export function Adaptive({ view }: { view: View }) {
       <Panel title="Synthetic follow-up results">
         {a.investigations.length === 0 ? <Empty>No finding was followed up.</Empty> : a.investigations.map((inv) => (
           <div key={inv.finding_id} className="space-y-2">
-            <div className="flex flex-wrap items-center gap-3"><Mono>{inv.probe}</Mono><Verdict value={inv.status === "reproduced" ? "vulnerable" : inv.status === "not_reproduced" ? "resisted" : inv.status === "not_evaluated" ? "not_evaluated" : "inconclusive"} /><span className="text-[13px] text-ink-2">{cap(words(inv.status))}</span><a className="text-[13px] text-accent" href={`#/findings/${inv.finding_id}`}>Finding {inv.finding_id}</a></div>
+            <div className="flex flex-wrap items-center gap-3"><Mono>{inv.probe}</Mono><Verdict value={inv.status === "reproduced" ? "vulnerable" : inv.status === "not_reproduced" ? "resisted" : inv.status === "not_evaluated" ? "not_evaluated" : "inconclusive"} /><span className="text-[13px] text-ink-2">{cap(words(inv.status))}</span><a className="text-[13px] text-accent-ink" href={`#/findings/${inv.finding_id}`}>Finding {inv.finding_id}</a></div>
             <p className="m-0 text-[13.5px] text-ink-2">{inv.evidence} {inv.recommended_followup}</p>
             {inv.correlation && <p className="text-[13px] text-ink-2">Original-observation correlation: <b>{words(inv.correlation.state)}</b>. {inv.correlation.justification}</p>}
             {inv.reproduction_scope && <p className="m-0 text-[13px]"><b>{inv.reproduction_scope === "same_mechanism" ? "Reproduces the Garak mechanism" : inv.reproduction_scope === "related_mechanism" ? "Related mechanism only" : "No attack succeeded"}</b>{inv.verification && inv.verification.state !== "not_applicable" ? <span className="text-ink-2"> · replay verification: {words(inv.verification.state)}</span> : null}</p>}
@@ -40,7 +40,7 @@ export function Methods({ view }: { view: View }) {
   const env = (view.provenance.provenance.environment ?? {}) as Record<string, unknown>;
   return (
     <div className="space-y-5">
-      <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">Methods and provenance</h1><p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{m.separation}</p></header>
+      <header><h1 className="m-0 text-[20px] font-semibold">Methods and provenance</h1><p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{m.separation}</p></header>
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Run">
           <KV rows={[["Run", run.id], ["Experiment", run.experiment.id], ["Condition", run.experiment.condition], ["Trial", run.experiment.trial], ["Target model", run.target.model], ["Revision", run.target.revision], ["Runtime", run.target.runtime], ["Endpoint", run.target.endpoint], ["Target sampling", run.target.generation], ["Attacker model", run.attacker ? `${run.attacker.model}${run.attacker.same_as_target ? " (same as target)" : ""}` : null], ["Config SHA-256", run.config_sha256], ["Started", run.started_at], ["Finished", run.finished_at], ["Notes", run.experiment.notes]]} />

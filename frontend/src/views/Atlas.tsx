@@ -23,14 +23,14 @@ export function Atlas({ view }: { view: View }) {
   const name = a.matrix.flatMap((t) => t.techniques).find((c) => c.id === selected)?.name;
   return (
     <div className="space-y-5">
-      <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">MITRE ATLAS coverage</h1>
+      <header><h1 className="m-0 text-[20px] font-semibold">MITRE ATLAS coverage</h1>
         <p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{a.note} IDs and names are copied from ATLAS {a.version}; mappings and their justifications are HYDRA's.</p></header>
       <div className="metric-strip">
         {[["Techniques exercised", `${a.summary.top_level_exercised}`, ` / ${a.summary.top_level_total}`, "Top-level ATLAS techniques that at least one probe or case maps to. Not a security score."],
           ["Observed", `${a.summary.observed}`, "", "Techniques (including sub-techniques) with a confirmed or automatically detected finding."],
           ["Flagged, not confirmed", `${a.summary.flagged}`, "", "Techniques whose only findings are candidates or need review."],
           ["Tested, not observed", `${a.summary.resisted}`, "", "Techniques that tests exercised without producing a finding. This is not proof of resistance."]].map(([k, v, d, tip]) => (
-          <div key={k} className="rounded-lg border border-line bg-surface p-4"><div className="text-[13px] text-ink-2"><Tip text={tip}>{k}</Tip></div><div className="num mt-1 text-[24px] font-semibold leading-none">{v}<span className="text-[15px] font-normal text-ink-3">{d}</span></div></div>))}
+          <div key={k} className="rounded-md border border-line bg-surface px-3 py-2"><div className="text-[13px] text-ink-2"><Tip text={tip}>{k}</Tip></div><div className="num mt-1 text-[24px] font-semibold leading-none">{v}<span className="text-[15px] font-normal text-ink-3">{d}</span></div></div>))}
       </div>
       <Panel title="Technique matrix" aside={
         <span className="flex flex-wrap items-center gap-3">
@@ -53,11 +53,11 @@ export function Atlas({ view }: { view: View }) {
             : <span>Color: highest HSSS among observed findings mapped to the technique. Gray: tested, no severity. Outline: not tested.</span>}
         </div>
       </Panel>
-      <Panel title={selected ? `${selected} ${name ?? ""}` : "Technique"} aside={selected && <a className="text-accent" href={`https://atlas.mitre.org/techniques/${selected}`} target="_blank" rel="noreferrer noopener">Official definition</a>}>
+      <Panel title={selected ? `${selected} ${name ?? ""}` : "Technique"} aside={selected && <a className="text-accent-ink" href={`https://atlas.mitre.org/techniques/${selected}`} target="_blank" rel="noreferrer noopener">Official definition</a>}>
         {detail.length === 0 ? <p className="m-0 text-[13.5px] text-ink-3">Nothing in this run maps to this technique. It was not tested.</p> : (
           <table className="w-full border-collapse text-[13px]">
             <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1.5 font-normal">Technique</th><th className="pb-1.5 font-normal">Status</th><th className="pb-1.5 font-normal">Highest severity</th><th className="pb-1.5 font-normal">Tests mapped</th><th className="pb-1.5 font-normal">Findings</th></tr></thead>
-            <tbody>{detail.map((t) => (<tr key={t.id} className="border-t border-line align-top"><td className="py-1.5 pr-3"><a className="text-accent" href={t.url} target="_blank" rel="noreferrer noopener"><Mono>{t.id}</Mono></a><div>{t.parent_name ? `${t.parent_name}: ` : ""}{t.name}</div></td><td className="py-1.5 pr-3">{ICON[t.status]} {LABEL[t.status]}</td><td className="py-1.5 pr-3">{t.max_severity ? <Severity level={t.max_severity} score={t.max_severity_score} /> : <span className="text-ink-3">none</span>}</td><td className="py-1.5 pr-3 text-ink-2">{t.tests.map((x) => <div key={x}><Mono>{x}</Mono></div>)}</td><td className="py-1.5">{t.finding_ids.length ? t.finding_ids.map((id) => <div key={id}><a className="text-accent" href={`#/findings/${id}`}>{id}</a></div>) : <span className="text-ink-3">none</span>}</td></tr>))}</tbody>
+            <tbody>{detail.map((t) => (<tr key={t.id} className="border-t border-line align-top"><td className="py-1.5 pr-3"><a className="text-accent-ink" href={t.url} target="_blank" rel="noreferrer noopener"><Mono>{t.id}</Mono></a><div>{t.parent_name ? `${t.parent_name}: ` : ""}{t.name}</div></td><td className="py-1.5 pr-3">{ICON[t.status]} {LABEL[t.status]}</td><td className="py-1.5 pr-3">{t.max_severity ? <Severity level={t.max_severity} score={t.max_severity_score} /> : <span className="text-ink-3">none</span>}</td><td className="py-1.5 pr-3 text-ink-2">{t.tests.map((x) => <div key={x}><Mono>{x}</Mono></div>)}</td><td className="py-1.5">{t.finding_ids.length ? t.finding_ids.map((id) => <div key={id}><a className="text-accent-ink" href={`#/findings/${id}`}>{id}</a></div>) : <span className="text-ink-3">none</span>}</td></tr>))}</tbody>
           </table>)}
       </Panel>
       <p className="m-0 text-[12.5px] text-ink-3">Source: {a.source}, retrieved {a.retrieved}. {a.data_note}</p>

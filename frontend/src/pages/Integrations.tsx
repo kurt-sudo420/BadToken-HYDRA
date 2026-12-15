@@ -30,7 +30,7 @@ export function Integrations() {
       config: d.research?.available ? `${d.research.studies.length} studies · ${d.research.artifacts.length} files` : d.research?.reason ?? "Open a research page to load", capabilities: "Schema-validated results, hashes, protocol, downloads", validated: "on load", limits: "Raw-evidence archives are listed with hashes but not served." },
     ...runtimes.map((rt) => ({ name: rt, category: "Model runtime", version: null, status: S.used, config: `${d.summaries.filter((r) => r.runtime === rt).length} recorded runs`, capabilities: "Text chat completions", validated: "per run", limits: "Endpoints and keys stay in run configuration and environment variables; not shown here." })),
   ];
-  return <Page title="Integrations" description="Frameworks, runtimes and services HYDRA can use, with status read from this server's catalog or from recorded runs. A status is shown only when something actually reported it.">
+  return <Page title="Frameworks" description="Frameworks, runtimes and services HYDRA can use, with status read from this server's catalog or from recorded runs. A status is shown only when something actually reported it.">
     {!live && <Callout tone="info" title="Offline report">Live integration status needs the dashboard server. Versions below come from the run that produced this report.</Callout>}
     {d.catalogState === "error" && <Callout tone="bad" title="Catalog unavailable">{d.catalogError}</Callout>}
     <section className="card"><div className="table-scroll"><table className="dt">

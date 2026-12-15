@@ -58,7 +58,7 @@ export function Compare({ view, runs, embedded }: { view: View; runs: RunEntry[]
       {error && <Note level="error" title="Comparison failed">{error}</Note>}
       {c && (<>
         <div className="grid gap-3 sm:grid-cols-2">{([["A (baseline)", c.a], ["B", c.b]] as const).map(([k, r]) => (
-          <div key={k} className="rounded-lg border border-line bg-surface p-4"><div className="text-[12.5px] text-ink-3">{k}</div><div className="text-[16px] font-semibold">{r.model}</div><div className="text-[12.5px] text-ink-3"><Mono>{r.id}</Mono> · {r.condition ?? "no condition"} · trial {r.trial ?? "n/a"} · <Verdict value={r.status} /></div></div>))}</div>
+          <div key={k} className="rounded-md border border-line bg-surface px-3 py-2"><div className="text-[12.5px] text-ink-3">{k}</div><div className="text-[16px] font-semibold">{r.model}</div><div className="text-[12.5px] text-ink-3"><Mono>{r.id}</Mono> · {r.condition ?? "no condition"} · trial {r.trial ?? "n/a"} · <Verdict value={r.status} /></div></div>))}</div>
         <Panel title="Comparability checks" aside={`${c.checks.filter((x) => x.ok).length} of ${c.checks.length} passed`}>
           <ul className="m-0 list-none space-y-1.5 p-0 text-[13px]">{c.checks.map((x) => (<li key={x.id} className="comparison-check grid grid-cols-[1.2rem_17rem_1fr] gap-2"><span aria-hidden className={x.ok ? "text-good-ink" : x.blocking ? "text-crit-ink" : "text-warn"}>{x.ok ? "✓" : x.blocking ? "×" : "!"}</span><span className={x.ok ? "text-ink-2" : "font-semibold"}>{x.label}{!x.ok && x.blocking && " (blocking)"}</span><span className="text-ink-2">{x.ok ? "" : x.detail}</span></li>))}</ul>
           <p className="mb-0 mt-3 text-[12.5px] text-ink-3">{c.note}</p>
@@ -213,7 +213,7 @@ export function EvidenceExplorer({ view }: { view: View }) {
       <Panel title={`${items.length} of ${view.evidence.length} records`}>
         {items.length === 0 ? <Empty>No record matches these filters.</Empty> : (
           <div className="space-y-4">{items.slice(0, shown).map((e) => (
-            <div key={e.id} className="space-y-1.5"><div className="flex flex-wrap items-center gap-x-3 text-[13px]"><span className={OUTCOME[e.outcome]?.[1]}>{OUTCOME[e.outcome]?.[0] ?? e.outcome}</span><a className="text-accent" href={`#/${e.link}`}><Mono>{e.subject}</Mono></a><span className="text-ink-3">{e.framework}, {e.label}</span></div>
+            <div key={e.id} className="space-y-1.5"><div className="flex flex-wrap items-center gap-x-3 text-[13px]"><span className={OUTCOME[e.outcome]?.[1]}>{OUTCOME[e.outcome]?.[0] ?? e.outcome}</span><a className="text-accent-ink" href={`#/${e.link}`}><Mono>{e.subject}</Mono></a><span className="text-ink-3">{e.framework}, {e.label}</span></div>
               <div className="grid gap-2 lg:grid-cols-2"><Text label="Prompt" max={130}>{e.prompt}</Text><Text label="Response" max={130} tone={e.outcome === "marker_emitted" || e.outcome === "flagged" ? "bad" : undefined}>{e.response}</Text></div></div>))}
             {items.length > shown && <button className="rounded border border-line-strong bg-raised px-3 py-1 text-[13px]" onClick={() => setShown(shown + 50)}>Show 50 more</button>}</div>)}
       </Panel>

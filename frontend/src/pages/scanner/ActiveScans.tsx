@@ -43,8 +43,8 @@ export function ActiveScans({ query }: { query: URLSearchParams }) {
   const selected = engineId ? { kind: "engine" as const, id: engineId } : runId ? { kind: "pipeline" as const, id: runId }
     : activeEngine[0] ? { kind: "engine" as const, id: activeEngine[0].run_id } : activePipeline[0] ? { kind: "pipeline" as const, id: activePipeline[0].run_id } : null;
   useEffect(() => { if (selected?.kind === "pipeline" && d.runId !== selected.id) d.selectRun(selected.id); }, [selected?.id]);
-  if (!live) return <Page title="Active Scans"><div className="state">Live monitoring needs the dashboard server. This offline report shows its recorded timeline under Assessments.</div></Page>;
-  return <Page title="Active Scans" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Active scans" }]}
+  if (!live) return <Page title="Activity"><div className="state">Live monitoring needs the dashboard server. This offline report shows its recorded timeline under Assessments.</div></Page>;
+  return <Page title="Activity" crumbs={[{ label: "Scanner", href: "#/scanner" }, { label: "Activity" }]}
     description="Live state of running assessments, read from backend events and artifacts. Progress counts completed work, not attack success."
     actions={<a className="btn-primary" href="#/scan-new">New scan</a>}>
     <section className="card"><header className="card-head"><div><h2>Running now</h2><span className="card-unit">{state.data?.queue.reason}</span></div></header>

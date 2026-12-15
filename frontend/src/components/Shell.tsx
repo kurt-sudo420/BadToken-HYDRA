@@ -5,15 +5,50 @@ import { DateRange, MultiSelect } from "./kit";
 import { setPrefs, usePrefs } from "../lib/prefs";
 import { activeFilterCount, EMPTY_FILTERS, Filters } from "../lib/portfolio";
 
-export interface NavItem { key: string; label: string; icon: IconName; count?: number | null }
+export interface NavItem { key: string; label: string; icon: IconName; children?: NavItem[] }
+/** Every entry is a working page. Route keys are stable: saved links and the
+ *  extension's "Open full dashboard" depend on them. */
 export const NAV: { group: string; items: NavItem[] }[] = [
-  { group: "Operations", items: [{ key: "overview", label: "Overview", icon: "overview" }, { key: "assessments", label: "Assessments", icon: "assessments" }, { key: "findings", label: "Findings", icon: "findings" }, { key: "targets", label: "Targets", icon: "targets" }, { key: "coverage", label: "Coverage", icon: "coverage" }] },
-  { group: "Scanner", items: [{ key: "scanner", label: "Scanner Overview", icon: "live" }, { key: "scan-new", label: "New Scan", icon: "play" }, { key: "scans-active", label: "Active Scans", icon: "refresh" }, { key: "scan-history", label: "Scan History", icon: "calendar" }, { key: "browser-scanner", label: "Browser Scanner", icon: "live" }, { key: "scan-profiles", label: "Scan Profiles", icon: "ablation" }, { key: "probe-library", label: "Probe Library", icon: "experiments" }, { key: "scan-targets", label: "Target Configuration", icon: "targets" }] },
-  { group: "Intelligence", items: [{ key: "evidence", label: "Evidence Explorer", icon: "evidence" }, { key: "frameworks", label: "Framework Analytics", icon: "frameworks" }, { key: "atlas", label: "MITRE ATLAS", icon: "atlas" }, { key: "owasp", label: "OWASP GenAI", icon: "owasp" }] },
-  { group: "Research", items: [{ key: "research", label: "Research Dashboard", icon: "research" }, { key: "benchmarks", label: "Benchmark Comparisons", icon: "benchmarks" }, { key: "experiments", label: "Experimental Results", icon: "experiments" }, { key: "ablation", label: "Ablation Studies", icon: "ablation" }] },
-  { group: "Management", items: [{ key: "reports", label: "Reports", icon: "reports" }, { key: "integrations", label: "Integrations", icon: "integrations" }, { key: "settings", label: "Settings", icon: "settings" }] },
+  { group: "Workspace", items: [
+    { key: "overview", label: "Overview", icon: "overview" },
+    { key: "scanner", label: "Scanner", icon: "scanner", children: [
+      { key: "scan-new", label: "New scan", icon: "play" },
+      { key: "browser-scanner", label: "Browser scanner", icon: "globe" },
+      { key: "scan-history", label: "Scan history", icon: "history" },
+      { key: "scan-profiles", label: "Profiles", icon: "ablation" },
+      { key: "probe-library", label: "Probe library", icon: "library" },
+      { key: "scan-targets", label: "Target configuration", icon: "targets" },
+    ] },
+    { key: "scans-active", label: "Activity", icon: "activity" },
+    { key: "assessments", label: "Assessments", icon: "assessments" },
+    { key: "targets", label: "Targets", icon: "targets" },
+  ] },
+  { group: "Security", items: [
+    { key: "findings", label: "Findings", icon: "findings" },
+    { key: "evidence", label: "Evidence", icon: "evidence" },
+    { key: "coverage", label: "Coverage", icon: "coverage" },
+    { key: "atlas", label: "MITRE ATLAS", icon: "atlas" },
+    { key: "owasp", label: "OWASP GenAI", icon: "owasp" },
+    { key: "reports", label: "Reports", icon: "reports" },
+  ] },
+  { group: "Research", items: [
+    { key: "research", label: "Research", icon: "research" },
+    { key: "frameworks", label: "Framework analytics", icon: "frameworks" },
+    { key: "benchmarks", label: "Benchmarks", icon: "benchmarks" },
+    { key: "experiments", label: "Experiments", icon: "experiments" },
+    { key: "ablation", label: "Ablation studies", icon: "ablation" },
+  ] },
+  { group: "Configuration", items: [
+    { key: "integrations", label: "Frameworks", icon: "integrations" },
+    { key: "settings", label: "Settings", icon: "settings" },
+  ] },
 ];
-export const navLabel = (key: string) => NAV.flatMap((g) => g.items).find((i) => i.key === key)?.label;
+/** Every navigable page, nested entries included, in sidebar order. */
+export const NAV_ITEMS: NavItem[] = NAV.flatMap((g) => g.items.flatMap((i) => [i, ...(i.children ?? [])]));
+export const navLabel = (key: string) => NAV_ITEMS.find((i) => i.key === key)?.label;
+/** The page a nested entry sits under, for breadcrumbs. */
+export const navParent = (key: string) => NAV.flatMap((g) => g.items).find((i) => i.children?.some((c) => c.key === key));
+export const navGroup = (key: string) => NAV.find((g) => g.items.some((i) => i.key === key || i.children?.some((c) => c.key === key)))?.group;
 
 export interface Status { mode: "report" | "live"; backend: "connected" | "unreachable" | "offline"; stream: string; runId: string | null; version: string }
 
@@ -26,7 +61,7 @@ export function Sidebar({ section, counts, status, mobileOpen, onClose }: { sect
     {mobileOpen && <div className="nav-scrim" onClick={onClose} aria-hidden />}
     <nav className={`side ${compact ? "is-compact" : ""} ${mobileOpen ? "is-open" : ""}`} aria-label="Primary">
       <div className="side-brand">
-        <a href="#/overview" className="brand-link" aria-label="BadToken HYDRA overview"><HydraMark /><span className="brand-words"><strong>HYDRA</strong><span>AI security assessment</span></span></a>
+        <a href="#/overview" className="brand-link" aria-label="BadToken HYDRA overview"><HydraMark /><span className="brand-words"><strong>HYDRA</strong><span>BadToken</span></span></a>
         <button type="button" className="icon-btn side-close" aria-label="Close navigation" onClick={onClose}><Icon name="close" /></button>
       </div>
       <div className="side-scroll">
@@ -34,10 +69,14 @@ export function Sidebar({ section, counts, status, mobileOpen, onClose }: { sect
           const closed = !compact && prefs.closedGroups.includes(group);
           return <div className="side-group" key={group}>
             {compact ? <div className="side-sep" aria-hidden /> : <button type="button" className="side-group-btn" aria-expanded={!closed} onClick={() => toggleGroup(group)}>{group}<Icon name="down" size={12} className={closed ? "-rotate-90" : ""} /></button>}
-            {!closed && <ul>{items.map((item) => <li key={item.key}>
-              <a href={`#/${item.key}`} className="side-link" aria-current={section === item.key ? "page" : undefined} title={compact ? item.label : undefined} aria-label={compact ? item.label : undefined}>
-                <Icon name={item.icon} /><span className="side-label">{item.label}</span>{counts[item.key] != null && <span className="side-count num">{counts[item.key]}</span>}
-              </a></li>)}</ul>}
+            {!closed && <ul>{items.map((item) => {
+              const inside = !!item.children?.some((c) => c.key === section);
+              return <li key={item.key}>
+                <SideLink item={item} section={section} compact={compact} count={counts[item.key]} />
+                {item.children && (inside || section === item.key) && !compact && <ul className="side-sub">{item.children.map((c) => <li key={c.key}><SideLink item={c} section={section} compact={compact} count={counts[c.key]} plain /></li>)}</ul>}
+                {item.children && compact && <ul>{item.children.map((c) => <li key={c.key}><SideLink item={c} section={section} compact={compact} count={counts[c.key]} /></li>)}</ul>}
+              </li>;
+            })}</ul>}
           </div>;
         })}
       </div>
@@ -54,9 +93,15 @@ export function Sidebar({ section, counts, status, mobileOpen, onClose }: { sect
   </>;
 }
 
+function SideLink({ item, section, compact, count, plain }: { item: NavItem; section: string; compact: boolean; count?: number | null; plain?: boolean }) {
+  return <a href={`#/${item.key}`} className="side-link" aria-current={section === item.key ? "page" : undefined} title={compact ? item.label : undefined} aria-label={compact ? item.label : undefined}>
+    {!plain && <Icon name={item.icon} />}<span className="side-label">{item.label}</span>{count != null && <span className="side-count num">{count}</span>}
+  </a>;
+}
+
 export interface FilterOptions { models: string[]; frameworks: string[]; runtimes: string[] }
-export function TopBar({ title, filters, setFilters, options, showFilters, onRefresh, refreshing, updatedAt, onMenu, onSearch, right, newScan }:
-  { title: string; filters: Filters; setFilters: (f: Filters) => void; options: FilterOptions; showFilters: boolean; onRefresh?: () => void; refreshing?: boolean; updatedAt?: number | null; onMenu: () => void; onSearch: (q: string) => void; right?: ReactNode; newScan?: { enabled: boolean; reason: string } }) {
+export function TopBar({ title, parent, filters, setFilters, options, showFilters, onRefresh, refreshing, updatedAt, onMenu, onSearch, right, newScan }:
+  { title: string; parent?: { label: string; href?: string }; filters: Filters; setFilters: (f: Filters) => void; options: FilterOptions; showFilters: boolean; onRefresh?: () => void; refreshing?: boolean; updatedAt?: number | null; onMenu: () => void; onSearch: (q: string) => void; right?: ReactNode; newScan?: { enabled: boolean; reason: string } }) {
   const [q, setQ] = useState(filters.q);
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => setQ(filters.q), [filters.q]);
@@ -69,16 +114,16 @@ export function TopBar({ title, filters, setFilters, options, showFilters, onRef
   return <header className="topbar">
     <div className="topbar-row">
       <button type="button" className="icon-btn menu-btn" aria-label="Open navigation" onClick={onMenu}><Icon name="menu" /></button>
-      <div className="topbar-title">{title}</div>
+      <nav className="topbar-title" aria-label="Breadcrumb">{parent && <>{parent.href ? <a className="crumb-parent" href={parent.href}>{parent.label}</a> : <span className="crumb-parent">{parent.label}</span>}<span className="crumb-sep" aria-hidden>/</span></>}<span aria-current="page">{title}</span></nav>
       <form role="search" className="search" onSubmit={(e) => { e.preventDefault(); onSearch(q.trim()); }}>
         <Icon name="search" size={14} />
-        <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search findings, targets, runs" aria-label="Search findings, targets and assessments" />
+        <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search findings" aria-label="Search findings, targets and assessments" />
         <kbd aria-hidden>/</kbd>
       </form>
       <div className="topbar-actions">
         {right}
-        {newScan && (newScan.enabled ? <a className="btn-primary" href="#/scan-new"><Icon name="play" size={14} /><span className="hide-sm">New Scan</span></a>
-          : <span className="btn-primary is-disabled" aria-disabled="true" title={newScan.reason}><Icon name="play" size={14} /><span className="hide-sm">New Scan</span></span>)}
+        {newScan && (newScan.enabled ? <a className="btn-primary" href="#/scan-new"><Icon name="play" size={14} /><span className="hide-sm">New scan</span></a>
+          : <span className="btn-primary is-disabled" aria-disabled="true" title={newScan.reason}><Icon name="play" size={14} /><span className="hide-sm">New scan</span></span>)}
         {onRefresh && <button type="button" className="tool-btn" onClick={onRefresh} disabled={refreshing} title={updatedAt ? `Last updated ${new Date(updatedAt).toLocaleTimeString()}` : undefined}><Icon name="refresh" size={14} className={refreshing ? "spin" : ""} /><span className="hide-sm">Refresh</span></button>}
       </div>
     </div>

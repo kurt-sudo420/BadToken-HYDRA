@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Catalog, Comparison, HEvent, History, RunEntry, RunSummary, View } from "./types";
 import { AppData, Conn, DataContext } from "./data";
-import { NAV, navLabel, Sidebar, TopBar } from "./components/Shell";
+import { NAV_ITEMS, navGroup, navLabel, navParent, Sidebar, TopBar } from "./components/Shell";
 import { filterRuns, observations, parseFilters, serializeFilters, summarizeView, Filters } from "./lib/portfolio";
 import type { ResearchIndex, Study } from "./lib/research";
 import type { PanelState } from "./components/charts";
@@ -195,7 +195,10 @@ export default function App() {
   const active = isRun ? (section === "scan" ? "scan-new" : "assessments") : section === "engine-run" ? "scan-history" : section;
   const counts = { assessments: summaries.length || null, findings: summaries.length ? obs.length : null };
   const title = isRun ? "Assessment workspace" : section === "engine-run" ? "Scan results" : navLabel(section) ?? "HYDRA";
-  const known = NAV.some((g) => g.items.some((i) => i.key === section)) || RUN_SECTIONS.has(section) || section === "engine-run";
+  const known = NAV_ITEMS.some((i) => i.key === section) || RUN_SECTIONS.has(section) || section === "engine-run";
+  const parentItem = navParent(section);
+  const parent = isRun ? { label: "Assessments", href: "#/assessments" } : section === "engine-run" ? { label: "Scan history", href: "#/scan-history" }
+    : parentItem ? { label: parentItem.label, href: `#/${parentItem.key}` } : navGroup(section) ? { label: navGroup(section)! } : undefined;
 
   const page = (() => {
     if (section === "findings" && arg) return <RunWorkspace tab="finding" arg={decodeURIComponent(arg)} onResumed={() => setStreamKey((k) => k + 1)} />;
@@ -237,7 +240,7 @@ export default function App() {
         <Sidebar section={active} counts={counts} mobileOpen={menuOpen} onClose={() => setMenuOpen(false)}
           status={{ mode: report ? "report" : "live", backend, stream: conn, runId, version: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev" }} />
         <div className="main-col">
-          <TopBar title={title} filters={filters} setFilters={setFilters} options={options} showFilters={PORTFOLIO.has(section) && !isRun} onMenu={() => setMenuOpen(true)}
+          <TopBar title={title} parent={parent} filters={filters} setFilters={setFilters} options={options} showFilters={PORTFOLIO.has(section) && !isRun} onMenu={() => setMenuOpen(true)}
             onRefresh={report ? undefined : refresh} refreshing={refreshing} updatedAt={updatedAt}
             onSearch={(q) => { location.hash = `#/findings?${serializeFilters({ ...filters, q })}`; }}
             right={report ? <span className="tag tag-warn" title="This page is a saved report. Data is embedded and does not update.">Offline report</span> : undefined}
@@ -245,7 +248,7 @@ export default function App() {
           <main id="main" ref={mainRef} tabIndex={-1} className="content">
             {known ? page : <div className="state">This page does not exist. <a href="#/overview">Go to the overview</a></div>}
           </main>
-          <footer className="app-foot"><span>BadToken HYDRA · evidence-led AI security assessment</span><span>{report ? `Offline report · ${report.view.run.id}` : `${summaries.length} assessment${summaries.length === 1 ? "" : "s"} indexed`}</span></footer>
+          <footer className="app-foot"><span>BadToken HYDRA</span><span>{report ? `Offline report · ${report.view.run.id}` : `${summaries.length} assessment${summaries.length === 1 ? "" : "s"} indexed`}</span></footer>
         </div>
       </div>
     </DataContext.Provider>

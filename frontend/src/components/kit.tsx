@@ -10,7 +10,7 @@ export function Page({ title, crumbs, description, actions, children, wide }: { 
   return <div className={`page ${wide ? "page-wide" : ""}`}>
     <header className="page-head">
       <div className="min-w-0">
-        {crumbs && crumbs.length > 0 && <nav aria-label="Breadcrumb" className="crumbs"><ol>{crumbs.map((c, i) => <li key={i}>{c.href ? <a href={c.href}>{c.label}</a> : <span aria-current="page">{c.label}</span>}</li>)}</ol></nav>}
+        {crumbs && crumbs.length > 2 && <nav aria-label="Breadcrumb" className="crumbs"><ol>{crumbs.map((c, i) => <li key={i}>{c.href ? <a href={c.href}>{c.label}</a> : <span aria-current="page">{c.label}</span>}</li>)}</ol></nav>}
         <h1>{title}</h1>
         {description && <p className="page-desc">{description}</p>}
       </div>
@@ -36,7 +36,7 @@ export function SeverityBadge({ level, score, status }: { level: string | null |
     <span aria-hidden style={{ color: SEV_COLOR[key] }}>{SEV_GLYPH[key]}</span>{SEVERITY_LABEL[key] ?? key}{score != null && <span className="num sev-score">{score.toFixed(1)}</span>}{status === "estimated" && <span className="sev-est">est.</span>}
   </span>;
 }
-const GROUP_GLYPH: Record<string, string> = { confirmed: "●", detected: "◐", candidate: "○", inconclusive: "–", rejected: "×" };
+export const GROUP_GLYPH: Record<string, string> = { confirmed: "●", detected: "◐", candidate: "○", inconclusive: "–", rejected: "×" };
 export function StateBadge({ state }: { state: string }) {
   const g = stateGroup(state), def = STATE_GROUPS.find((x) => x.key === g);
   return <span className={`state-badge state-${g}`} title={def?.definition}><span aria-hidden>{GROUP_GLYPH[g]}</span>{state.replace(/_/g, " ")}</span>;

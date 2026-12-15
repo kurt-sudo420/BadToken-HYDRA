@@ -33,7 +33,7 @@ export function ScannerOverview() {
   const caps = state.data?.engine;
   const tlist = targets.data?.targets ?? [];
   if (!live) return <Page title="Scanner"><div className="state">The scanner console needs the live dashboard server (<code>badtoken dashboard RUNS_DIR</code>). Recorded assessments are under Assessments.</div></Page>;
-  return <Page title="Scanner Overview" description="Operational state of the scanner, read from launch records, run manifests, engine artifacts and the audit log."
+  return <Page title="Scanner" description="Operational state of the scanner, read from launch records, run manifests, engine artifacts and the audit log."
     actions={<><a className="tool-btn" href="#/scan-targets">Manage targets</a><a className="tool-btn" href="#/scan-profiles">Profiles</a><a className="tool-btn" href="#/scan-history">Results</a><a className="btn-primary" href="#/scan-new">New scan</a></>}>
     {state.data && !state.data.launch.enabled && <Callout tone="warn" title="Launching is disabled on this server">{state.data.launch.reason}</Callout>}
     {state.error && <Callout tone="bad" title="Scanner state unavailable">{state.error}</Callout>}

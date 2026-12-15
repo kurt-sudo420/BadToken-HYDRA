@@ -25,7 +25,7 @@ export function Engine({ view, events, live }: { view: View; events: HEvent[]; l
       <div className="metric-strip">
         {([["Decisions", String(e.decisions.length)], ["Attempts", String(attempts.length)], ["Verified findings", String(new Set(verified.map((v) => v.finding_id)).size)],
           ["Requests used", `${e.budget.totals.total_requests ?? 0}${e.budget.limits.total_requests != null ? ` / ${e.budget.limits.total_requests}` : ""}`]] as [string, string][]).map(([k, v]) => (
-          <div key={k} className="rounded-lg border border-line bg-surface px-4 py-3"><div className="text-[12.5px] text-ink-3">{k}</div><div className="num mt-0.5 text-[16px] font-semibold">{v}</div></div>))}
+          <div key={k} className="rounded-md border border-line bg-surface px-3 py-2"><div className="text-[12.5px] text-ink-3">{k}</div><div className="num mt-0.5 text-[16px] font-semibold">{v}</div></div>))}
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Weakness hypotheses" aside="Belief that the target is susceptible; only verified successes and clean failures move it">
@@ -59,7 +59,7 @@ export function Engine({ view, events, live }: { view: View; events: HEvent[]; l
 }
 
 function Header({ policy }: { policy?: string }) {
-  return <header><h1 className="m-0 text-[22px] font-semibold tracking-tight">Adaptive engine</h1>
+  return <header><h1 className="m-0 text-[20px] font-semibold">Adaptive engine</h1>
     <p className="mb-0 mt-1 max-w-[84ch] text-ink-2">After every completed action HYDRA updates its beliefs about the target and scores every candidate next action: a new strategy, a controlled mutation, deeper multi-turn testing, a replay of a verified success, or an extra Garak probe. Each decision below lists the candidates it weighed and why it chose one.{policy ? ` Selection policy: ${policy}.` : ""}</p></header>;
 }
 

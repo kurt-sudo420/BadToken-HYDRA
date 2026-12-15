@@ -24,7 +24,7 @@ export function Experiments() {
   const fields: [string, (s: Study) => React.ReactNode][] = [["Schema", (s) => <span className="mono">{s.schema}</span>], ["Class", (s) => <EvidenceClass value={s.imported ? "imported" : s.evidence_class} />], ["Registered", (s) => s.registered ?? "—"],
     ["Trial runs", (s) => s.rows?.length ?? "—"], ["Target requests", (s) => s.totals?.target_requests.toLocaleString() ?? "—"], ["Request budget", (s) => budget(s) ?? "—"], ["Token budget", () => "not recorded"], ["Seeds", (s) => seeds(s) ?? "—"],
     ["Environment", (s) => { const e = (s as { environment?: Record<string, string> | null }).environment; return e ? `Python ${e.python} · ${e.platform}` : "—"; }], ["Result", headline], ["Limitations", limitation]];
-  return <Page title="Experimental Results" description="Each registered experiment with its protocol, environment, budgets, seeds, results and limitations. Select two to compare side by side; import results from local or HPC runs.">
+  return <Page title="Experiments" description="Each registered experiment with its protocol, environment, budgets, seeds, results and limitations. Select two to compare side by side; import results from local or HPC runs.">
     <ResearchGate>
       <section className="card">
         <DataTable label="Experiments" rows={studies} rowKey={(s) => s.id} selectable selected={picked} onSelect={setPicked} onRowClick={setOpen} activeKey={open?.id}
