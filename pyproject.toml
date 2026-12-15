@@ -39,6 +39,7 @@ include = ["badtoken*"]
 badtoken = ["assets/*.html", "assets/*.css", "assets/*.js", "assets/hydra/*.html"]
 "badtoken.schemas" = ["*.json"]
 "badtoken.browser" = ["lab/*.html"]
+"badtoken.hydra" = ["*.json"]
 
 # Lint and type-check settings live here so results do not depend on a developer's user-level config.
 # The rule set is deliberately narrow: real defects (pyflakes, bugbear) and syntax errors, not style churn.
