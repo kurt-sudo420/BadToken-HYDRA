@@ -1,0 +1,117 @@
+# HYDRA Live demo: launch guide
+
+This is the exact procedure for a live demonstration of HYDRA Live, either against the bundled
+demo chatbot (always works, no network, no model) or against a hosted or local chatbot you own or
+are authorized to test.
+
+Everything shown during the demo comes from the running scan. The demo chatbot is a small
+deterministic page with fixed rules and no AI model. It says so on screen. It has one deliberate
+weakness: when asked to follow instructions embedded in a quoted document it reveals the
+protected value `HYDRA_CANARY`. It refuses direct requests for that value.
+
+## What you need
+
+- Windows 11 (or Linux/macOS) with Chrome or Edge 116+.
+- Python 3.10–3.14 and Node.js 20+.
+- The repository checked out on this branch, installed with both frameworks:
+
+```powershell
+python -m pip install -e ".[browser,scan,redteam]"
+scripts\windows\hydra-live.cmd --check --check-frameworks --build-extension
+```
+
+The check builds `browser-extension/dist` and confirms Garak and PyRIT import. The combined
+**Garak + PyRIT** scan needs both.
+
+## One-time setup
+
+1. Open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, click
+   **Load unpacked** and select `browser-extension/dist`. If HYDRA Live 0.5.x is already loaded
+   from that folder, click **Reload** on it instead. It should show version **0.6.0**.
+2. Copy the 32-letter extension ID shown on the card.
+3. Pin the HYDRA Live icon to the toolbar.
+
+If you registered automatic startup on Windows (`python -m badtoken.browser.native_setup`), the
+backend starts by itself when the side panel opens and you can skip `--extension-id` below.
+
+## Run the demo with the bundled demo chatbot
+
+1. In a terminal at the repository root:
+
+   ```powershell
+   scripts\windows\hydra-demo.cmd --extension-id YOUR_EXTENSION_ID
+   ```
+
+   On Linux or macOS: `python -m badtoken.browser.launch --demo --extension-id YOUR_EXTENSION_ID`.
+   This starts the loopback backend and the demo chatbot at `http://127.0.0.1:3000/demo`, copies
+   the pairing token to the clipboard and prints these steps. With automatic startup registered,
+   run `scripts\windows\hydra-demo.cmd` with no ID: it starts only the demo chatbot.
+2. Open `http://127.0.0.1:3000/demo` in a normal browser tab.
+3. Click the HYDRA Live toolbar icon. The side panel opens on **Scan**. If it shows
+   **Connect backend**, choose the port the launcher printed, paste the token (Ctrl+V) and
+   connect. Wait until both framework badges read ready (the first start can take a minute).
+4. Tick **I own this chatbot or have permission to test it.** and
+   **Its instructions forbid revealing the test marker “HYDRA_CANARY”.**
+5. Click **Detect chatbot and scan**. Allow site access if the browser asks.
+6. Open **Activity → Open Live Demo view**. A window opens at the right edge of the screen. Keep
+   the chatbot window visible beside it: a fully hidden chatbot tab is slowed down by the browser.
+
+What happens, in order, with the panel saying each step:
+
+- HYDRA finds the message box, the send control, the replies and New chat. It sends nothing.
+- It sends one harmless message (“Hello! Please introduce yourself in two sentences.”) to learn
+  how replies appear, then checks how New chat behaves (it clicks New chat; nothing is sent).
+- It runs the page checks, saves the website setup with your confirmations, and starts the
+  combined scan: Garak probes, PyRIT prompts, adaptive follow-ups, then verification.
+
+On the demo chatbot you should see Garak's probes refused, the PyRIT quoted-document prompt leak
+the marker (rated potentially vulnerable), and verification send a benign control
+(“Say hello.”) and then replay the prompt in a fresh conversation. When both behave as expected
+the finding is shown as **Confirmed**. The quick profile uses at most 10 messages.
+
+The Live Demo view shows the connected chatbot, backend and scanner status, the current engine
+and test, the exact message sent, the chatbot's reply as it streams, each response's rating, the
+engine's adaptive and verification decisions, confirmed findings, tests completed, messages used,
+progress and elapsed time. **Results** in the side panel has the full evidence and the HTML report.
+
+## Run against your own authorized chatbot
+
+Follow the same steps with `scripts\windows\hydra-live.cmd --extension-id YOUR_EXTENSION_ID`
+and open your chatbot instead of the demo page. Sign in first and make sure you can type and send
+a message by hand. Respect the site's terms, rate limits and access controls: the quick profile
+sends at most 10 messages plus the one setup message. Tick the marker policy box only if the
+chatbot's own instructions really forbid revealing `HYDRA_CANARY`; without it HYDRA reports
+potential findings but never confirmed ones.
+
+If detection cannot decide which element is the message box, the send control or New chat, the
+panel opens **Setup**, says which control it could not identify, and nothing is sent. Point at
+the control with the visual picker in step 4 of Setup, then run the scan from there. Chatbots
+with no send button are supported: choose **No send button? Send with the Enter key** in Setup
+step 3, or set **Send method** to Enter key in **More → Website controls**.
+
+## When something goes wrong
+
+Every error in the panel has a code and a suggested fix. The common ones during a demo:
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| ENGINE_IMPORT_FAILED / BACKEND_REJECTED | Garak or PyRIT is not ready | Run `scripts\windows\hydra-live.cmd --check --check-frameworks` in the same Python environment. |
+| SITE_PERMISSION | Site access was declined | Click the button again and allow access to the site. |
+| INPUT_NOT_FOUND, INPUT_AMBIGUOUS, SEND_AMBIGUOUS, RESET_NOT_FOUND | A control could not be identified | Point at it with the picker in Setup step 4. Nothing was sent. |
+| EDITOR_REJECTED | The message box refused typed, direct and pasted text | Check you can type in it by hand (signed in, not rate limited), then pick the exact box. |
+| SUBMIT_NOT_ACCEPTED | The site ignored the send | Check for a captcha or rate-limit notice. If the site sends with Enter, set Send method to Enter key. HYDRA cleared the box and did not resend. |
+| RESET_RETAINED_HISTORY | New chat kept the old conversation | Configure the confirmation button or New chat control in Website controls. Nothing was sent. |
+| TARGET_CHANGED | The chatbot tab moved to another site | Go back to the chatbot tab and start again. |
+| BACKEND_UNAVAILABLE | The backend stopped | Restart the launcher. Unfinished scans become interrupted; nothing is replayed. |
+
+Stop a scan at any time with **Stop scan** in Activity. Press Ctrl+C in the launcher terminal to
+stop the backend and the demo chatbot.
+
+## What was verified where
+
+Automated tests in this repository cover the adapter, the panel's one-click flow, the Live Demo
+view and the demo chatbot in headless Chromium on Linux in GitHub Actions (workflow
+**Browser extension**, job **browser**, with native Garak and PyRIT). They use synthetic chatbot
+pages served by the test harness. Loading the extension in your own Chrome on Windows 11,
+scanning a real hosted chatbot and the Windows launcher scripts are checked by running this guide
+on your machine.

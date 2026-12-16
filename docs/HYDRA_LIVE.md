@@ -1,5 +1,7 @@
 # HYDRA Live: browser-native assessment
 
+Giving a live demo: [step-by-step launch guide with the bundled demo chatbot](HYDRA_LIVE_DEMO.md).
+
 Current audit and measured readiness: [production engineering review](HYDRA_LIVE_READINESS.md).
 
 Dashboard control of browser assessments (configure, hand off, monitor, stop, findings, exports, audit): [HYDRA_BROWSER_SCANNER.md](HYDRA_BROWSER_SCANNER.md).
@@ -37,7 +39,7 @@ python -m badtoken.browser.native_setup --extension-dir browser-extension/dist
 
 Open the extension. **Backend connected** means the panel has authenticated with the local server. A saved manual session takes priority. No console window or clipboard token is needed for automatic startup, and opening the panel sends no test messages. Closing the panel keeps the backend available. Fully exiting the browser stops it. The next time you open HYDRA, it starts again.
 
-**Upgrading to 0.5.5** — Update the Python checkout and extension together. If the registered environment and folder are unchanged, fully exit the browser to stop the previous helper, reopen it, and select **Reload** on HYDRA Live at `chrome://extensions`. Your saved website setup stays with that extension ID.
+**Upgrading to 0.6.0** — Update the Python checkout and extension together. If the registered environment and folder are unchanged, fully exit the browser to stop the previous helper, reopen it, and select **Reload** on HYDRA Live at `chrome://extensions`. Your saved website setup stays with that extension ID.
 
 **Wait for both framework checks.** Garak and PyRIT load in the background. On a cold start the panel may show **checking** for a minute or more. It refreshes automatically. When both version badges show ready and the authorized site has a saved setup, click **Scan with Garak + PyRIT** once. The combined button stays disabled if either engine cannot load.
 

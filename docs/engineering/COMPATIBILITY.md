@@ -81,7 +81,7 @@ The repository ships three independently versioned things:
 | --- | --- | --- |
 | Python package `badtoken` | `pyproject.toml` `version` and `badtoken/__init__.py` `__version__` (must match; the release builder checks) | 0.2.0 |
 | HYDRA dashboard bundle | `frontend/package.json` `version` | 2.0.0 |
-| HYDRA Live extension | `browser-extension/package.json` and its `manifest.json` (must match; the release builder checks) | 0.5.5 |
+| HYDRA Live extension | `browser-extension/package.json` and its `manifest.json` (must match; the release builder checks) | 0.6.0 |
 
 Recommended policy (not yet adopted by the owner; no version was changed in this work):
 
