@@ -24,6 +24,11 @@ starts with the repository stabilization work.
   replay) and shows the command that installs both. Before, the button stayed unavailable.
 - HYDRA Live: **Open Live Demo view** places the chatbot window and the Live Demo window side by side, so
   Chrome no longer slows the covered chatbot tab; the Live Demo view says when the chatbot tab is hidden.
+- HYDRA Live: in narrow chats, such as chat widgets embedded in a page, setup no longer reports "No assistant
+  reply was observed" when the reply pushes the message box down. A failed setup exchange now lists its
+  layout measurements under **Error details**.
+- HYDRA Live: when Garak or PyRIT is installed but cannot run (for example, blocked by application control),
+  the one-click scan notice says why.
 
 - HYDRA Live 0.6.0: scans no longer fail on chatbots with rich text editors. The adapter types, enters
   or pastes the prompt as each editor needs and checks that the whole prompt arrived; multi-line prompts
