@@ -134,7 +134,20 @@ chrome.tabs.onUpdated.addListener((id,change)=>{
  if(change.url&&new URL(change.url).origin!==new URL(binding.target).origin){void interrupt('Target left the approved origin. [ORIGIN_CHANGED]');return;}
  if(change.status&&recovering!==id){const current=binding;void chrome.tabs.sendMessage(id,{type:'identity'}).then(reply=>{if(binding?.id===current.id&&reply?.page_id!==current.pageId)void interrupt('Target document changed; validate again. [DELIVERY_UNCERTAIN]');}).catch(()=>{if(binding?.id===current.id)void interrupt('Target page refreshed or navigated; create a new assessment. [DELIVERY_UNCERTAIN]');});}
 });
+// Live progress of the request in flight, for HYDRA's own pages (side panel, Live Demo). Display only: it is
+// accepted from the top frame of the bound tab, on the approved origin, for the request this worker is
+// delivering, and is never forwarded to the backend. The captured response remains the only evidence.
+const PHASES=['reset','typing','submitted','streaming','completed','failed'];
+function acceptProgress(message:any,sender:chrome.runtime.MessageSender){
+ if(sender.id!==chrome.runtime.id||!sender.tab||!binding||sender.tab.id!==binding.tab||(sender.frameId??0)!==0)return undefined;
+ if(!inflight||message?.request_id!==inflight||!PHASES.includes(message.phase))return undefined;
+ try{if(new URL(String(sender.url)).origin!==new URL(binding.target).origin)return undefined;}catch{return undefined;}
+ const short=(v:unknown,n:number)=>typeof v==='string'?v.slice(0,n):undefined;
+ return {request_id:inflight,scan_id:binding.id,phase:message.phase as string,at:Date.now(),text:short(message.text,6010)??'',busy:message.busy===true,
+  input_method:short(message.input_method,20),submit:short(message.submit,10),completion:short(message.completion,60),code:short(message.code,60)};
+}
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
+ if(message?.type==='progress'){const live=acceptProgress(message,sender);if(live)void chrome.storage.session.set({live});return;}
  // An extension panel can also be displayed in a tab. Require its exact URL before
  // returning pairing material, regardless of whether Chrome provides sender.tab.
  if(message?.type==='backend-ensure'){

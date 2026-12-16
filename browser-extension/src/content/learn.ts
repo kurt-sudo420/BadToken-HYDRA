@@ -55,7 +55,7 @@ function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hi
 }
 
 export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt:string;timeoutMs:number;
- setInput:(el:HTMLElement,text:string)=>void;cancelled:()=>boolean}):Promise<LearnReport> {
+ setInput:(el:HTMLElement,text:string)=>Promise<string>|void;submit?:'click'|'enter';pressEnter?:(el:HTMLElement)=>void;cancelled:()=>boolean}):Promise<LearnReport> {
  const {doc,input,prompt}=o,started=Date.now(),warnings:string[]=[];
  const urlBefore=doc.location.pathname+doc.location.search;
  const stopBefore=new Set(stopCandidates(doc).filter(visible));
@@ -75,24 +75,29 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  });
  observer.observe(doc.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']});
  try{
-  o.setInput(input,prompt);await sleep(400);
+  const typed=await o.setInput(input,prompt);
+  if(typed==='')fail('EDITOR_REJECTED','The editor did not accept the test message; nothing was sent',{selector:undefined});
+  await sleep(400);
+  const enter=o.submit==='enter'&&!!o.pressEnter;
   // Send buttons often appear only once the editor holds text.
   let sendSelector=o.send,sendElement:Element|undefined,sendEvidenceOverride='';
   const existing=sendSelector?outermost(deepQuery(doc,sendSelector)).filter(visible):[];
   if(existing.length===1)sendElement=existing[0];
+  else if(enter)sendSelector='';
   else{
    const best=bestSend(doc,input)??composerSend(doc,input);
    if(!best)fail('SEND_NOT_FOUND','No send control could be identified after typing; pick it with the visual picker. Nothing was sent',{selector:sendSelector||undefined});
    sendSelector=best.selector;sendElement=outermost(deepQuery(doc,sendSelector)).filter(visible)[0];
    if('evidence' in best)sendEvidenceOverride=best.evidence;
   }
-  if((sendElement as HTMLButtonElement).disabled)fail('SEND_DISABLED','Send control stayed disabled after typing; nothing was sent',{selector:sendSelector});
+  if(sendElement&&!enter&&(sendElement as HTMLButtonElement).disabled)fail('SEND_DISABLED','Send control stayed disabled after typing; nothing was sent',{selector:sendSelector});
   const sendEvidence=existing.length===1?'configured selector':sendEvidenceOverride||'appeared after typing; highest-scoring send control';
   const column=input.getBoundingClientRect(),composer=input.closest('form')??input.parentElement;
   const key=norm(prompt).slice(0,120);
   const firstVisible=new Map<Element,number>();
   for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,0);
-  const sent=Date.now();(sendElement as HTMLElement).click();
+  const sent=Date.now();
+  if(enter)o.pressEnter!(input);else (sendElement as HTMLElement).click();
   const busy=new Map<Element,{first:number;last:number;selector:string}>();let sendHidden=false,grew=false;
   const sizeAtSend=(doc.body.textContent??'').length;
   while(Date.now()-sent<o.timeoutMs){
@@ -104,7 +109,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     const selector=b?.selector??(l?e.tagName.toLowerCase()+'[aria-label="'+l.replace(/"/g,'\\"')+'"]':t?'[data-testid="'+t.replace(/"/g,'\\"')+'"]':stableSelector(e).selector);
     busy.set(e,{first:b?.first??Date.now(),last:Date.now(),selector});
    }
-   if(!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
+   if(sendSelector&&!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
    const busyNow=[...busy.keys()].some(e=>e.isConnected&&visible(e));
    // When each per-message action first became visible; compared later with the reply's last token.
    for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(!firstVisible.has(b)&&AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,Date.now());
@@ -223,7 +228,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const urlAfter=doc.location.pathname+doc.location.search;
   return {diagnostics,prompt,response_text:norm(shown(replyRoot)).slice(0,500),elapsed_ms:Date.now()-started,warnings,
    proposals:{
-    send:{selector:sendSelector,evidence:sendEvidence},
+    send:sendSelector?{selector:sendSelector,evidence:enter?'configured selector (sent with Enter)':sendEvidence}:undefined,
     response:response?{selector:response.selector,matches:response.matches,evidence:'contains the streamed reply ('+describe(response.element)+')'}:undefined,
     user:user?{selector:user.selector,matches:user.matches,evidence:'shows the submitted test message'}:undefined,
     busy:busyProposal,done_selector:done,
