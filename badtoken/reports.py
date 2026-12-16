@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 
@@ -11,7 +12,17 @@ def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(path)
+    # On Windows the replace fails with "Access is denied" while another thread or process has the
+    # target open, e.g. the dashboard reading a run's progress. Readers hold it only briefly, so retry
+    # for up to about a second before reporting the error.
+    for delay in (0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, None):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            if delay is None:
+                raise
+            time.sleep(delay)
 
 
 def parse_garak_eval(item):
