@@ -148,7 +148,10 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   await sleep(600);
   // Elements added by the exchange, inside the chat column (excludes sidebars and the composer).
   // Messages sit over the composer: the element's horizontal centre lies within the message box column.
-  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect(),c=(r.left+r.right)/2;return c>=column.left-40&&c<=column.right+40&&r.bottom<=column.top+5;};
+  // Where the composer is now, measured together with the messages: in a narrow chat (an embedded widget) the
+  // exchange often pushes the composer down, so its position before Send would cut off the new reply.
+  const composerTop=(input.isConnected?input.getBoundingClientRect():column).top;
+  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect(),c=(r.left+r.right)/2;return c>=column.left-40&&c<=column.right+40&&r.bottom<=composerTop+5;};
   const editors=deepQuery(doc,'textarea,[contenteditable="true"],[contenteditable=""]');
   const exchange=[...added.keys()].filter(e=>e.isConnected&&visible(e)&&!e.contains(input)&&!(composer&&composer.contains(e))&&
    !editors.some(x=>e.contains(x)||x.contains(e)||(x.closest('form')?.contains(e)??false))&&inColumn(e));
@@ -202,12 +205,12 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // Structural diagnostics for unfamiliar interfaces (element descriptions and counts only).
   const diagnostics={exchange:exchange.length,candidates:candidates.length,bursts:bursts.map(b=>b.length),streamed:streamed.length,
    anchor:anchor?describe(anchor):null,userInner:userInner?describe(userInner):null,userBox:userBox?describe(userBox):null,
-   column:[Math.round(column.left),Math.round(column.right),Math.round(column.top)],
+   column:[Math.round(column.left),Math.round(column.right),Math.round(column.top),Math.round(composerTop)],
    streamedVisible:streamed.filter(visible).length,holds:holds.slice(0,4).map(describe),
    firstBurst:burst.slice(0,6).map(t=>describe(t.element)+(visible(t.element)?'':' (hidden)'))};
   const replyRoot=lca(streamed)??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
   if(replyRoot&&!lca(streamed))warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
-  if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry');
+  if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry',{detail:JSON.stringify(diagnostics)});
   const climb=(start:Element,stop:(p:Element)=>boolean)=>{
    const chain=[start];let e=start;
    for(let i=0;i<8&&e.parentElement&&e.parentElement!==doc.body&&!stop(e.parentElement);i++){e=e.parentElement;chain.push(e);}

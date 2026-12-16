@@ -116,7 +116,7 @@ test('one click scans a chatbot embedded from another site inside its frame',asy
 
   const scanId=async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.id as string|undefined;
   // Stop at the first problem the panel reports and show it, instead of waiting out the timeout.
-  const problem=async()=>(await panel.getByRole('alert').allInnerTexts()).join(' | ');
+  const problem=async()=>(await panel.getByRole('alert').allTextContents()).join(' | ');
   let sid:string|undefined;
   for(const until=Date.now()+120000;!(sid=await scanId());await panel.waitForTimeout(500)){
    const shown=await problem();
