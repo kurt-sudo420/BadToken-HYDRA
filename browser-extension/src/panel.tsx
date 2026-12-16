@@ -85,7 +85,7 @@ function App(){
  const [page_,setPage]=useState<Tab>('Scanner'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
  const [error,setError]=useState<Diagnostic|null>(null),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
  const [moreOpen,setMoreOpen]=useState(false),[setupEdit,setSetupEdit]=useState<number|null>(null);
- const discoveryGeneration=useRef(0),startLock=useRef(false);
+ const discoveryGeneration=useRef(0),startLock=useRef(false),candidateRef=useRef<chrome.tabs.Tab>();
  const [restoring,setRestoring]=useState(true);
  const connectionGeneration=useRef(0);
  const [name,setName]=useState('Authorized chatbot'),[target,setTarget]=useState(''),[tab,setTab]=useState<number>();
@@ -139,7 +139,7 @@ function App(){
    const [t]=await chrome.tabs.query({active:true,lastFocusedWindow:true,windowType:'normal'});
    if(t?.id!==undefined&&t.url){const url=new URL(t.url);if(url.protocol==='http:'||url.protocol==='https:')found=t;}
   }catch{/* A closed or unavailable window is not a valid target. */}
-  if(generation===discoveryGeneration.current)setCandidate(found);
+  if(generation===discoveryGeneration.current){candidateRef.current=found;setCandidate(found);}
   return generation===discoveryGeneration.current?found:undefined;
  }
  async function detectActiveTab(){
@@ -270,7 +270,8 @@ function App(){
  },[managed,port]);
  // Site access + adapter injection. The permission request is the first await (user gesture).
  async function ready(request=true){
-  const t=candidate;if(t?.id===undefined||!t.url)throw new HydraError('TARGET_CHANGED','No chatbot tab detected. Open More → Website controls and click Detect active chatbot tab.');
+  // The ref, not this render's state: a multi-step action (quick start) outlives the render it started in.
+  const t=candidateRef.current??candidate;if(t?.id===undefined||!t.url)throw new HydraError('TARGET_CHANGED','No chatbot tab detected. Open More → Website controls and click Detect active chatbot tab.');
   const url=new URL(t.url);if(url.username||url.password)throw new HydraError('TARGET_UNSUPPORTED','URLs containing credentials are unsupported.');
   // Exactly the authorized origin (including its port), never every port on the host.
   const pattern=[url.origin+'/*'];
@@ -548,6 +549,10 @@ function App(){
     validation:{at:now(),status:s.status,summary:s.counts.passed+' passed, '+s.counts.warning+' warnings, '+s.counts.failed+' failed'}});
    await saveProfiles({...profilesRef.current,[t.origin]:next});setAdapter(next.adapter);setManual(false);
    setQuickStep('Starting the scan…');
+   // New chat and the first message may change the page address (route-based conversations); same tab and origin only.
+   const current=await chrome.tabs.get(t.id);
+   if(originOf(current.url)!==t.origin)throw new HydraError('TARGET_CHANGED','The chatbot tab left '+t.origin+'. Nothing more was sent.');
+   candidateRef.current=current;
    await start(false,true);
   }finally{setQuickStep('');}
  }

@@ -11,7 +11,7 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
       HYDRA_NATIVE_FRAMEWORKS: '1'
@@ -25,7 +25,7 @@ jobs:
           node-version: '22'
       - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -e ".[browser,scan,redteam]" pytest httpx
-      - run: python -m pytest tests/test_browser_bridge.py tests/test_browser_frameworks.py tests/test_browser_live.py tests/test_browser_lifecycle.py -q
+      - run: python -m pytest tests/test_browser_bridge.py tests/test_browser_frameworks.py tests/test_browser_live.py tests/test_browser_lifecycle.py tests/test_browser_demo.py -q
       - run: npm ci
         working-directory: browser-extension
       - run: npm test && npm run build

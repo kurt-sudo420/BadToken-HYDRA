@@ -82,7 +82,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   actions: opt('actions', '0') === '1',                 // per-message Copy action rendered after completion
   reloadOnSend: opt('reloadOnSend', '0') === '1',       // the page reloads right after a prompt is submitted
  };
- const lab = globalThis.lab = {submissions: 0, prompts: [], resets: 0, dropped: 0, conversation: '', config: cfg};
+ const lab = globalThis.lab = {submissions: 0, prompts: [], replies: [], resets: 0, dropped: 0, conversation: '', config: cfg};
  if (demo) {
   document.title = 'HYDRA demo chatbot';
   document.querySelector('#title').textContent = 'Hydra Outfitters support (HYDRA demo chatbot)';
@@ -256,7 +256,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   if (!finished) {
    if (cfg.interrupt === 'error') m.error = 'network error';
    if (cfg.interrupt === 'remove') messages = messages.filter(x => x !== m);
-  } else m.complete = true;
+  } else { m.complete = true; lab.replies.push(m.text); }
   render(); setGenerating(false);
  });
  if (cfg.history) {

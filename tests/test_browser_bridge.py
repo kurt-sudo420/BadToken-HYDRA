@@ -190,6 +190,12 @@ class APITests(unittest.TestCase):
         self.assertEqual(default.adapter.kind,"hydra")
         self.assertEqual(default.adapter.timeout_ms,80000)
         for adapter in [{"kind":"generic"},{"input":""},{"reset":" "},{"completion":"script"},
-                        {"idle_ms":10},{"timeout_ms":400000},{"arbitrary_js":"alert(1)"}]:
+                        {"idle_ms":10},{"timeout_ms":400000},{"arbitrary_js":"alert(1)"},
+                        {"send":""},{"send":"  ","submit":"click"},{"submit":"tab"}]:
             with self.subTest(adapter=adapter),self.assertRaises(ValidationError):
                 ScanConfig(**basic,adapter=adapter)
+        # Sites without a send button: Enter in the message box sends, so the send selector is optional.
+        self.assertEqual(default.adapter.submit,"click")
+        enter=ScanConfig(**basic,adapter={"submit":"enter","send":""}).adapter
+        self.assertEqual((enter.submit,enter.send),("enter",""))
+        self.assertEqual(ScanConfig(**basic,adapter={"submit":"enter"}).adapter.send,'[data-hydra="send"]')
