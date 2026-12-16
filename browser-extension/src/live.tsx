@@ -105,6 +105,7 @@ function App(){
     <h3>Test message sent to the chatbot</h3><pre className="prompt">{String(pending.prompt)}</pre>
     <h3>Chatbot response {live?<small className="phase">{PHASES[live.phase]??live.phase}{live.input_method?' · entered by '+live.input_method.replace('-',' '):''}{live.submit?' · sent with '+(live.submit==='enter'?'Enter':'the send button'):''}</small>:<small className="phase">{s.activity?.request_id===pending.id&&s.activity?.phase==='delivering'?'Delivering…':'Waiting…'}</small>}</h3>
     <pre className="response">{live?.text||' '}</pre>
+    {live?.hidden&&<p className="notice" role="status">The chatbot’s tab is hidden or covered, and Chrome slows hidden pages down. Keep the chatbot visible next to this window (Open Live Demo view in the side panel places them side by side).</p>}
    </>:lastRecord?<>
     <p className="test-kind"><b>{describeTest(lastRecord.metadata,lastRecord.framework,config.framework).engine}</b> · {describeTest(lastRecord.metadata,lastRecord.framework,config.framework).detail}</p>
     <h3>Test message</h3><pre className="prompt">{lastRecord.prompt}</pre>

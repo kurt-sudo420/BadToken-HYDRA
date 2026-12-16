@@ -115,6 +115,6 @@ The fixtures were written together with the implementation. They establish integ
 - **`dom-only` freshness with greetings.** Without a user selector or identity, a failed reset that re-renders *unrelated, pre-existing* history (not HYDRA's own exchanges) as new nodes can look like a greeting. Configure a user selector or identity; preflight warns.
 - **Late greetings in `allowed` mode** are caught only within the post-completion guard window. A greeting arriving later than that, with a slower answer still pending, cannot be distinguished by DOM alone. Use calibration and `expected`.
 - **Heuristic completion never confirms a finding.** Sites without a completion marker yield inconclusive evidence by design.
-- **Unsupported:** cross-origin iframes, closed shadow roots, canvas or virtualized message lists that recycle nodes, resets that perform a full page navigation, voice/file/tool inputs, multiple simultaneous targets, CAPTCHA or login flows, and automatic replay of uncertain requests.
+- **Unsupported:** canvas or virtualized message lists that recycle nodes, resets that perform a full page navigation, voice/file/tool inputs, multiple simultaneous targets, CAPTCHA or login flows, and automatic replay of uncertain requests.
 - **Calibration and the connectivity test are active** (they click New chat or send one benign message) and are separately authorized.
 - Ports are limited to 8766–8769 by design.

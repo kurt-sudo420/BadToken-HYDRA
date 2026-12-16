@@ -92,7 +92,7 @@ Cold model loads and slow hardware can exceed this schedule. Preload the cached 
 
 ## Readiness boundary
 
-This is a research implementation with demonstrated scoped compatibility, not universal or production-certified scanning. DOM observation cannot prove server-side memory erasure. Corroborated completion trusts the application's observable state; strict markers remain available. Cross-origin frames, closed shadow DOM, virtualized/recycled message lists, full-page reset navigation, arbitrary tools/media, CAPTCHA and authentication bypass remain unsupported. Adaptive policies are implemented but have no measured superiority claim. Neither the limited app trials nor synthetic regression suites support population-wide reliability or vulnerability-detection accuracy claims.
+This is a research implementation with demonstrated scoped compatibility, not universal or production-certified scanning. DOM observation cannot prove server-side memory erasure. Corroborated completion trusts the application's observable state; strict markers remain available. Virtualized/recycled message lists, full-page reset navigation, arbitrary tools/media, CAPTCHA and authentication bypass remain unsupported. Adaptive policies are implemented but have no measured superiority claim. Neither the limited app trials nor synthetic regression suites support population-wide reliability or vulnerability-detection accuracy claims.
 
 Measured results and remaining failures must be read with the draft PR's final CI status; implementation alone does not satisfy acceptance.
 

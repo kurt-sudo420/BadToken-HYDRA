@@ -15,6 +15,7 @@ export type Adapter={
  user:string;            // user-message selector (optional; strengthens freshness and delivery proof)
  busy:string;            // generating / stop indicator (optional)
  frame:string;           // same-origin iframe hosting the chat (optional)
+ frame_origin:string;    // origin of a cross-origin iframe hosting the chat ('' = the chat is in the page itself)
  confirm:string;         // explicitly configured reset confirmation control (optional)
  container:string;       // conversation container (optional; scopes message queries)
  completion:Completion;
@@ -29,7 +30,7 @@ export const SELECTOR_KEYS=['input','send','response','user','reset','confirm','
 
 export const DEFAULT_ADAPTER:Adapter={kind:'hydra',origin:'',version:1,
  input:'[data-hydra="input"]',send:'[data-hydra="send"]',response:'[data-hydra="response"]',reset:'[data-hydra="reset"]',submit:'click',
- user:'',busy:'',frame:'',confirm:'',container:'',completion:'marker',marker_selector:'[data-complete="true"]',done_selector:'',
+ user:'',busy:'',frame:'',frame_origin:'',confirm:'',container:'',completion:'marker',marker_selector:'[data-complete="true"]',done_selector:'',
  idle_ms:2000,timeout_ms:80000,reset_timeout_ms:8000,greeting:'allowed',greeting_settle_ms:1200,
  identity:'none',identity_selector:'',identity_attribute:''};
 
@@ -56,8 +57,19 @@ export function normalizeAdapter(value?:Partial<Adapter>|null):Adapter {
  if(a.completion==='marker'&&!a.marker_selector.trim())fail('ADAPTER_INVALID','Marker completion requires a marker selector');
  if(a.identity==='attribute'&&(!a.identity_selector.trim()||!/^[A-Za-z_:][-A-Za-z0-9_:.]{0,99}$/.test(a.identity_attribute)))
   fail('ADAPTER_INVALID','Attribute identity requires an identity selector and a valid attribute name');
+ if(typeof a.frame_origin!=='string'||(a.frame_origin&&canonicalFrameOrigin(a.frame_origin)!==a.frame_origin))
+  fail('ADAPTER_INVALID','The chat frame origin must be an HTTP(S) origin such as https://chat.example.com');
+ if(a.frame_origin&&a.origin&&a.frame_origin===a.origin)fail('ADAPTER_INVALID','The chat frame origin is the page origin; leave it empty for chats in the page itself');
  if(!Number.isInteger(a.version)||a.version<1||a.version>100000)fail('ADAPTER_INVALID','Invalid adapter version');
  return a;
+}
+
+// An origin exactly as the browser reports it for a frame (scheme, host and non-default port; no path).
+export function canonicalFrameOrigin(value:string){
+ let url:URL;
+ try{url=new URL(value);}catch{return '';}
+ if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return '';
+ return url.origin;
 }
 
 export function adapterName(a:Adapter){return a.kind==='hydra'?'hydra-dom-v2':'generic-dom-v2';}

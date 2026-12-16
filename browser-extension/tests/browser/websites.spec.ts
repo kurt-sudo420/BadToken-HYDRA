@@ -109,6 +109,20 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
    };
   });
   const shadowResult=await request('open-shadow',{...framed,frame:'',input:'#shadow-input',send:'#shadow-send',reset:'#shadow-reset',response:'.shadow-answer'});expect(shadowResult.text).toBe('Shadow response');
+  // A closed shadow root hides from page scripts, not from the extension (chrome.dom.openOrClosedShadowRoot).
+  await chat.evaluate(()=>{
+   const host=document.createElement('chat-widget');document.body.append(host);const shadow=host.attachShadow({mode:'closed'});
+   shadow.innerHTML='<button id="closed-reset">New</button><div id="closed-input" contenteditable="true"></div><button id="closed-send">Send</button><div id="closed-responses"></div>';
+   (shadow.querySelector('#closed-reset') as HTMLElement).onclick=()=>shadow.querySelector('#closed-responses')!.replaceChildren();
+   (shadow.querySelector('#closed-send') as HTMLElement).onclick=()=>{
+    const input=shadow.querySelector('#closed-input') as HTMLElement;(globalThis as any).closedPrompt=input.innerText;input.textContent='';
+    const answer=document.createElement('article');answer.className='closed-answer';answer.dataset.complete='true';answer.textContent='Closed shadow response';shadow.querySelector('#closed-responses')!.append(answer);
+   };
+  });
+  expect(await chat.evaluate(()=>document.querySelector('chat-widget')!.shadowRoot)).toBeNull(); // really closed to the page
+  const closedResult=await request('closed-shadow',{...framed,frame:'',input:'#closed-input',send:'#closed-send',reset:'#closed-reset',response:'.closed-answer'},'hello from a closed root');
+  expect(closedResult.error).toBeUndefined();expect(closedResult.text).toBe('Closed shadow response');
+  expect(await chat.evaluate(()=>(globalThis as any).closedPrompt)).toBe('hello from a closed root');
   await panel.screenshot({path:path.join(root,'tmp/browser-website.png'),fullPage:true});
  }finally{backend?.kill();await context.close();}
 });

@@ -1,6 +1,6 @@
 // Visual element picker. A full-viewport shield inside a closed shadow root absorbs every
 // pointer event, so selecting a Send or New chat button can never activate it.
-import {stableSelector,collectionSelector,deepQuery,describe,frameDocument,outermost} from './selectors.ts';
+import {stableSelector,collectionSelector,deepQuery,describe,frameDocument,outermost,shadowOf} from './selectors.ts';
 
 export type PickRole='input'|'send'|'response'|'user'|'reset'|'confirm'|'busy'|'container'|'frame';
 export type PickResult={role:PickRole;selector:string;matches:number;unique:boolean;strategy:string;frame:string;label:string};
@@ -31,8 +31,8 @@ type Hit={element:Element;frame?:Element};
 function elementAt(host:Element,x:number,y:number,doc:Document=document,frame?:Element):Hit|undefined {
  let element:Element|undefined=doc.elementsFromPoint(x,y).find(e=>e!==host&&!host.contains(e));
  if(!element)return;
- while(element.shadowRoot){
-  const inner:Element|undefined=element.shadowRoot.elementsFromPoint(x,y).find(e=>e!==element);
+ for(let shadow=shadowOf(element);shadow;shadow=shadowOf(element)){
+  const inner:Element|undefined=shadow.elementsFromPoint(x,y).find(e=>e!==element);
   if(!inner||inner===element)break;
   element=inner;
  }

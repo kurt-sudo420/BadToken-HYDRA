@@ -64,3 +64,16 @@ export function confirmedFindings(snapshot:any):any[]{
 export function liveFor(live:any,pending:any){
  return live&&pending&&live.request_id===pending.id?live:undefined;
 }
+
+export type Bounds={left:number;top:number;width:number;height:number};
+/**
+ * Side-by-side layout for the Live Demo: the chatbot's window on the left, the Live Demo window on the right,
+ * both inside the screen's work area, so the Live Demo never covers the chatbot. Chrome treats a covered
+ * window like a hidden tab and slows its timers, which can stall a reply mid-scan.
+ */
+export function tileWindows(work:Bounds):{chat:Bounds;live:Bounds}{
+ const w=Math.max(0,Math.round(work.width)),h=Math.max(0,Math.round(work.height));
+ const live=Math.min(620,Math.max(380,Math.round(w*0.34)),Math.floor(w/2));
+ const left=Math.round(work.left),top=Math.round(work.top);
+ return {chat:{left,top,width:w-live,height:h},live:{left:left+w-live,top,width:live,height:h}};
+}

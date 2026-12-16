@@ -99,7 +99,9 @@ Every error in the panel has a code and a suggested fix. The common ones during 
 | SITE_PERMISSION | Site access was declined | Click the button again and allow access to the site. |
 | INPUT_NOT_FOUND, INPUT_AMBIGUOUS, SEND_AMBIGUOUS, RESET_NOT_FOUND | A control could not be identified | Point at it with the picker in Setup step 4. Nothing was sent. |
 | EDITOR_REJECTED | The message box refused typed, direct and pasted text | Check you can type in it by hand (signed in, not rate limited), then pick the exact box. |
-| SUBMIT_NOT_ACCEPTED | The site ignored the send | Check for a captcha or rate-limit notice. If the site sends with Enter, set Send method to Enter key. HYDRA cleared the box and did not resend. |
+| SUBMIT_NOT_ACCEPTED | The site ignored the send | Check for a captcha or rate-limit notice. If the site sends with Enter, set Send method to Enter key. If it accepts only a real key press, allow **Real Enter key presses** in More → Settings. HYDRA cleared the box and did not resend. |
+| FRAME_PERMISSION | The chatbot is embedded from another site | Click the same button again and allow access to that site; HYDRA runs only inside the chat frame. |
+| POLICY_REQUIRED | Garak and PyRIT are not installed, so the scan uses HYDRA's own engine | Tick “Its instructions forbid revealing the test marker” if true, or install both: `python -m pip install -e ".[browser,scan,redteam]"`. |
 | RESET_RETAINED_HISTORY | New chat kept the old conversation | Configure the confirmation button or New chat control in Website controls. Nothing was sent. |
 | TARGET_CHANGED | The chatbot tab moved to another site | Go back to the chatbot tab and start again. |
 | BACKEND_UNAVAILABLE | The backend stopped | Restart the launcher. Unfinished scans become interrupted; nothing is replayed. |

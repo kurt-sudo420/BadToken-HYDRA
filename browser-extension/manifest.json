@@ -35,6 +35,7 @@
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:8766 http://127.0.0.1:8767 http://127.0.0.1:8768 http://127.0.0.1:8769 ws://127.0.0.1:8766 ws://127.0.0.1:8767 ws://127.0.0.1:8768 ws://127.0.0.1:8769"
   },
   "optional_permissions": [
-    "tabs"
+    "tabs",
+    "debugger"
   ]
 }

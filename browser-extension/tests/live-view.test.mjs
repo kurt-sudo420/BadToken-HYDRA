@@ -38,3 +38,16 @@ test('live progress is shown only for the request in flight',()=>{
  assert.equal(liveFor({request_id:'old',text:'x'},{id:'a'}),undefined);
  assert.equal(liveFor({request_id:'a'},undefined),undefined);
 });
+
+test('the Live Demo window sits beside the chatbot window and never overlaps it',async()=>{
+ const {tileWindows}=await import('../src/lib/live-view.ts');
+ for(const work of [{left:0,top:0,width:1920,height:1040},{left:0,top:0,width:1366,height:728},{left:1920,top:0,width:2560,height:1400},{left:0,top:25,width:1280,height:775},{left:0,top:0,width:700,height:600}]){
+  const {chat,live}=tileWindows(work);
+  assert.equal(chat.left,work.left);assert.equal(chat.top,work.top);assert.equal(live.top,work.top);
+  assert.equal(chat.left+chat.width,live.left,'no gap and no overlap');
+  assert.equal(live.left+live.width,work.left+work.width,'inside the work area');
+  assert.equal(chat.height,work.height);assert.equal(live.height,work.height);
+  assert.ok(live.width<=620&&live.width>=Math.min(380,work.width/2));assert.ok(chat.width>=live.width);
+ }
+ assert.deepEqual(tileWindows({left:0,top:0,width:1920,height:1040}).live,{left:1300,top:0,width:620,height:1040});
+});

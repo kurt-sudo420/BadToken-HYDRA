@@ -12,6 +12,19 @@ starts with the repository stabilization work.
 
 ### Fixed
 
+- HYDRA Live: chatbots embedded from another site (cross-origin iframes) can be scanned. Detection finds
+  the chat frame, HYDRA asks for access to that frame's site as well and runs only inside that frame.
+- HYDRA Live: chatbots inside closed shadow roots are detected, picked and scanned.
+- HYDRA Live: long prompts are pasted in pieces of at most 1,000 characters, so sites that turn a long
+  paste into a file attachment receive the prompt as text.
+- HYDRA Live: when a site ignores a simulated Enter key, HYDRA submits the message box's own form, and
+  then, if the operator allowed **Real Enter key presses** in Settings, sends one real Enter key press.
+  Chrome shows its "started debugging this browser" bar while that key press is sent.
+- HYDRA Live: without Garak and PyRIT, the one-click scan runs HYDRA's own engine (control, attack and fresh
+  replay) and shows the command that installs both. Before, the button stayed unavailable.
+- HYDRA Live: **Open Live Demo view** places the chatbot window and the Live Demo window side by side, so
+  Chrome no longer slows the covered chatbot tab; the Live Demo view says when the chatbot tab is hidden.
+
 - HYDRA Live 0.6.0: scans no longer fail on chatbots with rich text editors. The adapter types, enters
   or pastes the prompt as each editor needs and checks that the whole prompt arrived; multi-line prompts
   rendered as paragraphs are recognized as delivered.

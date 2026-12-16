@@ -102,6 +102,8 @@ class BrowserAdapter(BaseModel):
     user: str = Field("", max_length=1000)
     busy: str = Field("", max_length=1000)
     frame: str = Field("", max_length=1000)
+    # Origin of a cross-origin iframe that hosts the chat; empty when the chat is in the page itself.
+    frame_origin: str = Field("", max_length=2048)
     confirm: str = Field("", max_length=1000)
     container: str = Field("", max_length=1000)
     completion: Literal["marker", "idle", "stable"] = "marker"
@@ -138,6 +140,10 @@ class BrowserAdapter(BaseModel):
             raise ValueError("Generic website adapters require explicit input, send, response, and reset selectors")
         if self.origin:
             self.origin = target_origin(self.origin, origin_only=True)
+        if self.frame_origin:
+            self.frame_origin = target_origin(self.frame_origin, origin_only=True)
+            if self.frame_origin == self.origin:
+                raise ValueError("The chat frame origin is the page origin; leave it empty for chats in the page itself")
         return self
 
     def request_budget_seconds(self):

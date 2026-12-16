@@ -4,8 +4,10 @@
 // the page actually does. Every proposal is validated against the observed exchange.
 import {fail} from '../lib/diagnostics.ts';
 import {norm,messageScope} from '../lib/lifecycle.ts';
-import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,type Proposal} from './selectors.ts';
+import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,allShadowRoots,type Proposal} from './selectors.ts';
 import {bestSend,composerSend} from './discovery.ts';
+import {sameText} from '../lib/editor.ts';
+const editorText=(e:HTMLElement)=>e.tagName==='INPUT'||e.tagName==='TEXTAREA'?(e as HTMLInputElement).value:e.innerText??'';
 
 export type Learned={selector:string;evidence:string;matches?:number};
 export type LearnReport={diagnostics?:Record<string,unknown>;prompt:string;response_text:string;elapsed_ms:number;
@@ -58,7 +60,7 @@ function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hi
 }
 
 export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt:string;timeoutMs:number;
- setInput:(el:HTMLElement,text:string)=>Promise<string>|void;submit?:'click'|'enter';pressEnter?:(el:HTMLElement)=>void;cancelled:()=>boolean}):Promise<LearnReport> {
+ setInput:(el:HTMLElement,text:string)=>Promise<string>|void;submit?:'click'|'enter';pressEnter?:(el:HTMLElement)=>void;enterFallback?:(el:HTMLElement,tried:string[])=>Promise<string>;cancelled:()=>boolean}):Promise<LearnReport> {
  const {doc,input,prompt}=o,started=Date.now(),warnings:string[]=[];
  const urlBefore=doc.location.pathname+doc.location.search;
  const stopBefore=new Set(stopCandidates(doc).filter(visible));
@@ -78,7 +80,14 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    if(target)textTargets.push({element:target,at:Date.now()});
   }
  });
- observer.observe(doc.body,{subtree:true,childList:true,characterData:true,characterDataOldValue:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']});
+ const watchOptions:MutationObserverInit={subtree:true,childList:true,characterData:true,characterDataOldValue:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']};
+ observer.observe(doc.body,watchOptions);
+ // Chat UIs built from web components render inside shadow roots (open or closed), which a document
+ // observer does not see into: watch each root, including roots attached while the reply streams.
+ const watched=new Set<ShadowRoot>();
+ const watchShadows=(fresh:boolean)=>{for(const r of allShadowRoots(doc,fresh))if(!watched.has(r)){watched.add(r);observer.observe(r,watchOptions);}};
+ watchShadows(true);
+ const pageText=()=>(doc.body.textContent??'').length+[...watched].reduce((n,r)=>n+(r.host.isConnected?(r.textContent??'').length:0),0);
  try{
   const typed=await o.setInput(input,prompt);
   if(typed==='')fail('EDITOR_REJECTED','The editor did not accept the test message; nothing was sent',{selector:undefined});
@@ -104,9 +113,16 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const sent=Date.now();
   if(enter)o.pressEnter!(input);else (sendElement as HTMLElement).click();
   const busy=new Map<Element,{first:number;last:number;selector:string}>();let sendHidden=false,grew=false;
-  const sizeAtSend=(doc.body.textContent??'').length;
+  const sizeAtSend=pageText();
+  const tried:string[]=[];let lastAttempt=sent,taken=false;
   while(Date.now()-sent<o.timeoutMs){
    if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
+   // A site that ignored the simulated Enter still holds the test message and shows nothing new:
+   // try its form, then a real Enter key press (see enterFallback in the adapter), each once.
+   if(enter&&!taken&&o.enterFallback&&Date.now()-lastAttempt>1200){
+    if(!sameText(editorText(input),prompt)||busy.size||pageText()>sizeAtSend+key.length+20)taken=true;
+    else if(await o.enterFallback(input,tried))lastAttempt=Date.now();
+   }
    for(const e of stopCandidates(doc))if(visible(e)&&!stopBefore.has(e)){
     const b=busy.get(e);
     // Name it while it exists: many apps remove (not hide) the stop control when generation ends.
@@ -121,7 +137,8 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    const quiet=Date.now()-lastMutation;
    // Slow local models can take many seconds before the first token: never conclude on silence
    // alone until a generating indicator or reply growth has actually been seen.
-   if(!grew&&(doc.body.textContent??'').length>sizeAtSend+key.length+20)grew=true;
+   watchShadows(false);
+   if(!grew&&pageText()>sizeAtSend+key.length+20)grew=true;
    if(busy.size&&!busyNow&&quiet>1500)break;
    if(!busy.size&&grew&&quiet>4000)break;
    await sleep(100);
