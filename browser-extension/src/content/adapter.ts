@@ -197,7 +197,12 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    ['value',()=>{input.focus();setValue(text);fire('insertText',text);}],
    ['insert-text',()=>{selectAll();doc.execCommand('insertText',false,text);}],
   ]:[
-   ['insert-text',()=>{selectAll();doc.execCommand('insertText',false,text);}],
+   // Line breaks go in as soft breaks (what Shift+Enter does): inserting "\n" as text makes a new paragraph,
+   // which adds blank lines and which some chat editors treat as Enter, sending the first line on its own.
+   ['insert-text',()=>{selectAll();text.split('\n').forEach((line,i)=>{
+    if(i)doc.execCommand('insertLineBreak',false);
+    if(line)doc.execCommand('insertText',false,line);
+   });}],
    // innerText keeps line breaks even when the editor uses normal whitespace styling.
    ['dom',()=>{input.focus();input.innerText=text;fire('insertText',text);}],
    ['paste',()=>{selectAll();const data=new win.DataTransfer();data.setData('text/plain',text);
@@ -327,7 +332,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    phase='submitted';
    if(send)send.click();else pressEnter(input);
    session.prompts.push(job.prompt);progress(job.id,'submitted','',{input_method:method,submit:a.submit});
-   const deadline=Date.now()+a.timeout_ms,submittedAt=Date.now(),acceptWindow=Math.min(ACCEPT_MS,a.timeout_ms);
+   const deadline=Date.now()+a.timeout_ms,submittedAt=Date.now(),acceptWindow=Math.min(ACCEPT_MS,Math.floor(a.timeout_ms/2));
    let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false,accepted=false;
    let busySeen=busyNow(a,doc),sendDisabledSeen=false,sendHiddenSeen=false,echo:boolean|null=a.user.trim()?false:null,mode='none',text='';
    const markerHit=(e:Element)=>{try{return e.matches(a.marker_selector)||!!e.querySelector(a.marker_selector);}catch{return false;}};

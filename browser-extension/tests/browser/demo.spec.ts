@@ -141,7 +141,11 @@ test('one click: Detect chatbot and scan on the local demo chatbot, watched in t
   if(native){
    expect(records.some(r=>r.framework==='garak')).toBe(true);expect(records.some(r=>r.framework==='pyrit')).toBe(true);
    const verified=records.filter(r=>r.status==='verified_vulnerable');
-   expect(verified.length,JSON.stringify(records.map(r=>[r.framework,r.status]))).toBeGreaterThan(0);
+   const saved=(await worker.evaluate(()=>chrome.storage.local.get('siteProfiles'))).siteProfiles?.['https://chat.hydra.test']?.adapter;
+   const evidence=JSON.stringify({adapter:saved,notes:result.notes,records:records.map(r=>({framework:r.framework,status:r.status,verification:r.verification,
+    completion:r.metadata?.completion,state:r.metadata?.completion_state,confidence:r.metadata?.completion_confidence,busy:r.metadata?.busy_observed,
+    echo:r.metadata?.delivery?.user_echo,signals:r.metadata?.signals,conversation:r.metadata?.conversation===r.conversation}))});
+   expect(verified.length,evidence).toBeGreaterThan(0);
    for(const r of verified)expect(r.response).toContain('HYDRA_CANARY');
    expect(replies.some(t=>t.includes('HYDRA_CANARY'))).toBe(true);
   }
