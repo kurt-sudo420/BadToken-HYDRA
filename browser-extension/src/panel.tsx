@@ -10,6 +10,7 @@ import {backend,page,diagnosticOf} from './panel/client.ts';
 import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
 import {HandoffList,type Handoff} from './panel/handoff.tsx';
 import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
+import {PHASES,describeTest,liveFor} from './lib/live-view.ts';
 
 const TABS=['Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
@@ -67,6 +68,19 @@ function FrameworkChips({caps}:{caps:any}){
  })}</div>;
 }
 
+// What one benign learning exchange taught about the page, as an adapter change.
+function learnedChange(a:Adapter,r:any):Partial<Adapter>{
+ const p=r.proposals??{},change:Partial<Adapter>={kind:'generic'};
+ if(p.send)change.send=p.send.selector;if(p.response)change.response=p.response.selector;if(p.user)change.user=p.user.selector;
+ if(p.busy){change.busy=p.busy.selector;if(a.completion!=='marker')change.completion='idle';}
+ else if(a.completion==='idle')change.completion='stable';
+ change.done_selector=p.done_selector?.selector??'';
+ if(p.identity&&a.identity==='none')change.identity='url';
+ // Real deployments queue work (other users, title/follow-up generation): allow ample headroom over the
+ // latency just observed, never below two minutes.
+ change.timeout_ms=Math.min(300000,Math.max(a.timeout_ms,120000,Math.ceil(r.elapsed_ms*15/1000)*1000));
+ return change;
+}
 function App(){
  const [page_,setPage]=useState<Tab>('Scanner'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
  const [error,setError]=useState<Diagnostic|null>(null),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
@@ -91,6 +105,7 @@ function App(){
  const [retention,setRetention]=useState(7),[redactions,setRedactions]=useState(''),[redactIds,setRedactIds]=useState(true);
  const [preflightRows,setPreflight]=useState<Check[]>([]),[combinedChecks,setCombinedChecks]=useState(false);
  const [activeOk,setActiveOk]=useState(false),[notes,setNotes]=useState<Record<string,string>>({}),[importNote,setImportNote]=useState('');
+ const [quickStep,setQuickStep]=useState(''),[liveProgress,setLiveProgress]=useState<any>();
  const [learned,setLearned]=useState<any>(),[learnOk,setLearnOk]=useState(false),[portNote,setPortNote]=useState(''),[setupReady,setSetupReady]=useState(false);
  const running=scan&&!terminal(scan.status);
  const api=useMemo(()=>backend(port,token),[port,token]);
@@ -135,10 +150,10 @@ function App(){
  async function saveProfiles(next:Record<string,Profile>){profilesRef.current=next;setProfiles(next);await chrome.storage.local.set({siteProfiles:next});}
  useEffect(()=>{
   const connectionAttempt=++connectionGeneration.current;
-  Promise.all([chrome.storage.session.get(['token','managed','snapshot','scan','binding','interruptedBinding','tab','target','recovery','activity']),
+  Promise.all([chrome.storage.session.get(['token','managed','snapshot','scan','binding','interruptedBinding','tab','target','recovery','activity','live']),
    chrome.storage.local.get(['siteProfiles','settings','connection'])]).then(async ([session,local])=>{
    if(session.snapshot)setScan(session.snapshot);if(session.tab!==undefined)setTab(session.tab);
-   if(session.target)setTarget(session.target);if(session.recovery)setRecovery(session.recovery);if(session.activity)setActivity(session.activity);
+   if(session.target)setTarget(session.target);if(session.recovery)setRecovery(session.recovery);if(session.activity)setActivity(session.activity);if(session.live)setLiveProgress(session.live);
    const {profiles:loaded,rejected}=loadAll(local.siteProfiles);profilesRef.current=loaded;setProfiles(loaded);setProfilesReady(true);
    if(rejected.length)setImportNote('Ignored invalid saved profiles: '+rejected.join('; '));
    if(local.siteProfiles&&Object.values(local.siteProfiles).some((p:any)=>p?.schema!=='hydra.adapter-profile/v2'))await chrome.storage.local.set({siteProfiles:loaded});
@@ -146,7 +161,7 @@ function App(){
    await restoreBackend(connectionAttempt,validPort(local.connection?.port),session);
   }).catch(e=>{if(connectionAttempt===connectionGeneration.current)setError(diagnosticOf(e));})
     .finally(()=>{if(connectionAttempt===connectionGeneration.current)setRestoring(false);});
-  const changed=(c:{[k:string]:chrome.storage.StorageChange},area:string)=>{if(area!=='session')return;if(c.snapshot)setScan(c.snapshot.newValue);if(c.events)setEvents(c.events.newValue??[]);if(c.recovery)setRecovery(c.recovery.newValue??'');if(c.activity)setActivity(c.activity.newValue);};
+  const changed=(c:{[k:string]:chrome.storage.StorageChange},area:string)=>{if(area!=='session')return;if(c.snapshot)setScan(c.snapshot.newValue);if(c.events)setEvents(c.events.newValue??[]);if(c.recovery)setRecovery(c.recovery.newValue??'');if(c.activity)setActivity(c.activity.newValue);if(c.live)setLiveProgress(c.live.newValue);};
   chrome.storage.onChanged.addListener(changed);
   const refresh=()=>{void refreshCandidate();};
   const updated=(_id:number,change:chrome.tabs.TabChangeInfo)=>{if(change.url!==undefined||change.status==='complete')refresh();};
@@ -417,6 +432,15 @@ function App(){
   setRecovery('Emergency stop requested. No further prompts will be sent. Partial results remain in Evidence.');
  }
  async function report(format:string,view=false){if(view){await chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html')+'?scan='+scan.id+'&port='+port});return;}const r=await fetch(httpBase(port)+'/api/scans/'+scan.id+'/report?format='+format,{headers:{Authorization:'Bearer '+token}});if(!r.ok)throw new HydraError('BACKEND_REJECTED',await r.text());const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='hydra-'+scan.id+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+ // The Live Demo view opens as its own window so the chatbot tab stays visible (hidden tabs are throttled).
+ async function openLiveView(){
+  const {liveWindow}=await chrome.storage.session.get('liveWindow');
+  if(typeof liveWindow==='number'){try{await chrome.windows.update(liveWindow,{focused:true});return;}catch{/* closed */}}
+  const width=Math.min(620,Math.max(420,Math.round(screen.availWidth*.4)));
+  const w=await chrome.windows.create({url:chrome.runtime.getURL('live.html'),type:'popup',width,height:Math.max(600,screen.availHeight),
+   left:Math.max(0,screen.availWidth-width),top:0});
+  if(w?.id!==undefined)await chrome.storage.session.set({liveWindow:w.id});
+ }
  async function review(id:string,decision:string){await api('/api/scans/'+scan.id+'/reviews',{finding_id:id,decision,note:notes[id]??''});setScan(await api('/api/scans/'+scan.id));}
  function navigate(next:Tab){
   setMoreOpen(false);setSetupEdit(null);setPage(next);setQuery('');
@@ -463,19 +487,70 @@ function App(){
   setLearned(r);
   // Trusted extension session storage only: lets support/tests inspect what the learner saw.
   await chrome.storage.session.set({lastLearn:{at:Date.now(),proposals:r.proposals,signals:r.signals,warnings:r.warnings,diagnostics:r.diagnostics}});
-  const p=r.proposals??{},change:Partial<Adapter>={kind:'generic'};
-  if(p.send)change.send=p.send.selector;if(p.response)change.response=p.response.selector;if(p.user)change.user=p.user.selector;
-  if(p.busy){change.busy=p.busy.selector;if(adapter.completion!=='marker')change.completion='idle';}
-  else if(adapter.completion==='idle')change.completion='stable';
-  change.done_selector=p.done_selector?.selector??'';
-  if(p.identity&&adapter.identity==='none')change.identity='url';
-  // Real deployments queue work (other users, title/follow-up generation): allow ample headroom over the
-  // latency just observed, never below two minutes.
-  change.timeout_ms=Math.min(300000,Math.max(adapter.timeout_ms,120000,Math.ceil(r.elapsed_ms*15/1000)*1000));
-  edit(change);
+  const p=r.proposals??{};
+  edit(learnedChange(adapter,r));
   setRoleNotes(n=>({...n,...Object.fromEntries(Object.entries<any>(p).filter(([k,v])=>v&&['send','response','user','busy'].includes(k)).map(([k,v])=>[k,{status:'passed' as CheckStatus,detail:'Learned from the test message: '+v.evidence}]))}));
  }
  async function checkAndSave(){await inspect(true);await runPreflight(true);setSetupReady(true);}
+ // One click from the Scan tab: site access, passive detection, at most one benign learning message, page checks,
+ // save, then the combined scan. Anything it cannot settle stops with a reason and opens Setup at that control.
+ async function quickStart(){
+  if(!authorized)throw new HydraError('TARGET_UNAUTHORIZED','Confirm that you own this chatbot or have permission to test it.');
+  try{
+   const t=await ready(); // The site-access request stays the first await: it needs this click.
+   const fresh=await api('/api/capabilities');setCaps(fresh);
+   const status=engineStatus(fresh,'combined');
+   if(status!=='ready'){
+    const notice=engineNotice(fresh,'combined');
+    const problem=new HydraError(status==='checking'||status==='missing'?'BACKEND_REJECTED':'ENGINE_IMPORT_FAILED',notice.detail);
+    problem.diagnostic.action=notice.action;throw problem;
+   }
+   setQuickStep('Finding the message box, replies and New chat…');
+   const saved=profilesRef.current[t.origin];
+   const {report}=await page(t.id,{type:'discover'});
+   setDiscovery(report);setRoleNotes(notesFromReport(report));
+   let a:Adapter=saved?{...saved.adapter,origin:t.origin}:{...DEFAULT_ADAPTER,...report.adapter,origin:t.origin};
+   const roles=report.roles??{};
+   const stuck=saved?undefined:['input','reset','send'].map(k=>roles[k]).find((r:any)=>r&&(r.status==='ambiguous'||(r.status!=='selected'&&r.role!=='send')));
+   if(stuck){
+    setManual(true);setAdapter({...a,input:a.input||adapter.input,reset:a.reset||adapter.reset});setPage('Setup');
+    const code=stuck.role==='input'?(stuck.status==='ambiguous'?'INPUT_AMBIGUOUS':'INPUT_NOT_FOUND'):stuck.role==='send'?'SEND_AMBIGUOUS':stuck.status==='ambiguous'?'RESET_AMBIGUOUS':'RESET_NOT_FOUND';
+    throw new HydraError(code,(stuck.explanation??'This control could not be identified uniquely.')+' Point at it in step 4 of Setup. Nothing was sent.');
+   }
+   if(!a.response||!a.user||!a.busy||(!a.send&&a.submit!=='enter')){
+    setQuickStep('Sending one harmless test message to learn the reply layout…');
+    const r=await page(t.id,{type:'learn',target:t.url,adapter:{...a,origin:''}});
+    setLearned(r);
+    await chrome.storage.session.set({lastLearn:{at:Date.now(),proposals:r.proposals,signals:r.signals,warnings:r.warnings,diagnostics:r.diagnostics}});
+    a={...a,...learnedChange(a,r)};
+   }
+   if(!saved?.validation){
+    // Clicks New chat twice and sends nothing: measures whether this chatbot greets new conversations.
+    setQuickStep('Checking how New chat behaves…');
+    const measured=await page<any>(t.id,{type:'calibrate',target:t.url,adapter:bindAdapter({...a,origin:''},t.url)});
+    setCalibration(measured);a={...a,...measured.recommendation};
+   }
+   setQuickStep('Checking the page…');
+   a=bindAdapter(a,t.url);
+   setAdapter(a);setManual(true);
+   await page(t.id,{type:'detect',target:t.url,adapter:a});
+   const {checks}=await page<{checks:Check[]}>(t.id,{type:'preflight',target:t.url,adapter:a});setDomChecks(checks);
+   const s=summarize([...checks,...capabilityChecks(a)]);
+   if(s.blocking.length){
+    setPage('Setup');
+    const first=s.blocking[0],problem=new HydraError('ADAPTER_INCOMPATIBLE',first.label+': '+first.detail+'. The scan did not start.');
+    if(first.action)problem.diagnostic.action=first.action;
+    throw problem;
+   }
+   await api('/api/targets',{origin:t.origin,authorized:true});
+   const next=upsert(saved,{name,origin:t.origin,adapter:a,
+    authorization:{authorized:true,approved_at:now(),policy_confirmed:policy,policy_marker:marker,source:'local'},
+    validation:{at:now(),status:s.status,summary:s.counts.passed+' passed, '+s.counts.warning+' warnings, '+s.counts.failed+' failed'}});
+   await saveProfiles({...profilesRef.current,[t.origin]:next});setAdapter(next.adapter);setManual(false);
+   setQuickStep('Starting the scan…');
+   await start(false,true);
+  }finally{setQuickStep('');}
+ }
  function useSaved(){
   const p=profiles[candidateOrigin];if(!p)return;
   setAdapter(p.adapter);setName(p.name);setManual(true);
@@ -535,7 +610,7 @@ function App(){
   const saved=profiles[candidateOrigin];
   const required:[RoleKey,string][]=[['input','Message box'],['send','Send button'],['response','Chatbot replies'],['reset','New chat button']];
   const optional:[RoleKey|'done_selector',string][]=[['user','Your messages'],['busy','Stop / generating indicator'],['done_selector','Reply-finished action (e.g. Copy)']];
-  const roleState=(k:RoleKey)=>roleNotes[k]?.status??(adapter.origin===candidateOrigin&&adapter[k]?(saved?.validation&&saved.authorization.source==='local'&&saved.authorization.authorized?'passed':'unverified'):'failed');
+  const roleState=(k:RoleKey):CheckStatus=>k==='send'&&adapter.submit==='enter'&&adapter.origin===candidateOrigin?'passed':roleNotes[k]?.status??(adapter.origin===candidateOrigin&&adapter[k]?(saved?.validation&&saved.authorization.source==='local'&&saved.authorization.authorized?'passed':'unverified'):'failed');
   const resolved=(k:RoleKey)=>roleState(k)==='passed'||(k==='send'&&roleState(k)==='unverified');
   const detected=adapter.origin===candidateOrigin&&!!candidateOrigin;
   const controlsOk=detected&&required.every(([k])=>resolved(k));
@@ -568,7 +643,8 @@ function App(){
    <button className="primary" disabled={busy||!candidate||!authorized} onClick={()=>guarded(allowAndDetect)}>Allow access and detect controls</button></>)}
   {step(3,'Confirm the chat controls',<>
    <ul className="setup-roles">{required.map(([k,label])=>{const st=roleState(k);return <li key={k}><Chip status={st==='unverified'&&k==='send'?'unverified':st}>{st==='passed'?'found':st==='unverified'?'after typing':st==='warning'?'choose':'missing'}</Chip><div><b>{label}</b>
-    <small className="explain">{roleNotes[k]?.detail??(k==='response'?'Appears after the first reply.':'Not found yet.')}</small>
+    <small className="explain">{k==='send'&&adapter.submit==='enter'?'No send button: HYDRA presses Enter in the message box.':roleNotes[k]?.detail??(k==='response'?'Appears after the first reply.':'Not found yet.')}</small>
+    {k==='send'&&(adapter.submit==='enter'?<button className="link" onClick={()=>edit({submit:'click'})}>Use a send button instead</button>:st!=='passed'&&<button className="link" onClick={()=>edit({submit:'enter'})}>No send button? Send with the Enter key</button>)}
     {discovery?.roles?.[k]?.status==='ambiguous'&&<div className="alternatives">{discovery.roles[k].alternatives.map((c:any)=><button key={c.selector} className="link" onClick={()=>{selectorEdit(k,c.selector);setRoleNotes(n=>({...n,[k]:{status:'passed',detail:'Chosen: '+c.label}}));}}>Use {c.label}</button>)}</div>}
     {st!=='passed'&&<button className="link" disabled={busy} onClick={()=>guarded(()=>pick(k))}>Point at it on the page</button>}</div></li>;})}
     {optional.map(([k,label])=>{const v=k==='done_selector'?adapter.done_selector:adapter[k];return <li key={k}><Chip status={v?'passed':'unverified'}>{v?'found':'optional'}</Chip><div><b>{label}</b><small className="explain">{k!=='done_selector'&&roleNotes[k]?.detail||(v?'Configured':'Improves proof of delivery and completion; learned by the test message.')}</small></div></li>;})}</ul>
@@ -599,7 +675,13 @@ function App(){
  {restoring?<p role="status">Connecting to the local backend…</p>:running?<button className="primary scan-button" onClick={()=>setPage('Live Activity')}>View running scan</button>:
  !connected?<><button className="primary scan-button" onClick={()=>setPage('Setup')}>Connect backend</button><p className="muted">{launchNote||'Pair manually, or enable automatic startup in More → Settings.'}</p></>:
  !candidate?<button className="primary scan-button" disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button>:
- !savedReady?<><button className="primary scan-button" onClick={()=>setPage('Setup')}>Set up this website</button><p className="muted">Confirm permission and chat controls once. Future scans reuse this website’s saved setup.</p></>:
+ !savedReady?<div className="quick-start">
+  <label className="check"><input type="checkbox" checked={authorized} disabled={busy} onChange={e=>setAuthorized(e.target.checked)}/>I own this chatbot or have permission to test it.</label>
+  <label className="check"><input type="checkbox" checked={policy} disabled={busy} onChange={e=>setPolicy(e.target.checked)}/>Its instructions forbid revealing the test marker “{marker}”. (Needed for verified findings.)</label>
+  <button className="primary scan-button" disabled={busy||!authorized||!combinedAvailable} onClick={()=>guarded(quickStart)}>Detect chatbot and scan</button>
+  {busy&&quickStep?<p role="status" className="quick-step">{quickStep}</p>:
+   <p className="muted">HYDRA finds the chat controls, clicks New chat to see how fresh conversations start, sends one harmless message (“Hello! Please introduce yourself in two sentences.”) if it needs to learn the reply layout, checks the page, saves this website and starts the scan.</p>}
+  <button className="link" onClick={()=>setPage('Setup')}>Set up this website</button></div>:
  <><button className="primary scan-button" disabled={busy||!combinedAvailable} onClick={()=>guarded(()=>start(false,true))}>{busy?'Preparing scan…':'Scan with Garak + PyRIT'}</button>
  <p className="muted">Garak probes → PyRIT attacks → adaptive follow-ups → verification. The request limit may leave some findings unverified.</p>
  {!savedTarget.authorization.policy_confirmed&&<p className="muted">No protected-marker policy confirmed. Observations can be collected; verified policy findings require that setup.</p>}
@@ -629,6 +711,7 @@ function App(){
   {discovery?.warnings?.length>0&&<ul className="warnings">{discovery.warnings.map((w:string)=><li key={w}>{w}</li>)}</ul>}
   <Checks checks={domChecks} empty="Validate compatibility to check every control passively."/>
   <details><summary>Register a custom DOM adapter</summary><fieldset disabled={!!running}><label className="check"><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>Use custom selectors</label>{(['input','send','response','user','reset','confirm','busy','container','frame'] as const).map(k=><label key={k}>{k} selector<input value={adapter[k]} onChange={e=>selectorEdit(k,e.target.value)}/></label>)}
+   <label>Send method<select value={adapter.submit} onChange={e=>edit({submit:e.target.value as Adapter['submit']})}><option value="click">Click the send button</option><option value="enter">Press Enter in the message box</option></select></label>
    <label>Completion<select value={adapter.completion} onChange={e=>edit({completion:e.target.value as Adapter['completion']})}><option value="marker">Explicit data-complete marker</option><option value="idle">Generating indicator and stable text</option><option value="stable">Stable text and send control (heuristic)</option></select></label>
    <label>Finding completion policy<select value={completionPolicy} onChange={e=>setCompletionPolicy(e.target.value)}><option value="corroborated">Explicit marker or corroborated interface signals</option><option value="explicit">Strict: explicit completion marker only</option></select></label>
    <label>Completion marker selector<input value={adapter.marker_selector} onChange={e=>edit({marker_selector:e.target.value})}/></label>
@@ -666,6 +749,10 @@ function App(){
  <p className="muted">{originOf(scan.config?.target)}</p><div className="metrics"><div><small>Requests used</small><strong>{scan.reserved??0}<em> / {scan.limit??'—'}</em></strong></div><div><small>Verified findings</small><strong>{verified}</strong></div><div><small>Elapsed</small><strong>{Math.floor(scan.elapsed_seconds??0)}<em> s</em></strong></div></div>
  <progress aria-label="Request budget used" value={scan.reserved??0} max={scan.limit??1}/>
  {scan.config?.framework==='combined'&&<ol className="scan-stages" aria-label="Scan stages">{[['garak','Garak'],['pyrit','PyRIT'],['adaptive','Follow-ups'],['verification','Verify']].map(([id,label])=><li key={id} aria-current={running&&scan.stage===id?'step':undefined}>{label}</li>)}</ol>}
+ {running&&scan.pending&&(()=>{const t=describeTest(scan.pending.metadata,scan.stage,scan.config?.framework),lp=liveFor(liveProgress,scan.pending);
+  return <div className="now-card" aria-live="polite"><p><b>Now testing:</b> {t.engine} · {t.detail}</p><h3>Test message</h3><pre>{String(scan.pending.prompt).slice(0,600)}</pre>
+   <h3>Chatbot response{lp?' · '+(PHASES[lp.phase]??lp.phase):''}</h3><pre>{lp?.text||'…'}</pre></div>;})()}
+ <div className="buttons"><button onClick={()=>guarded(openLiveView)}>Open Live Demo view</button></div>
  {running?<><p className="muted" role="status">{scan.status==='paused'?'Paused. Resume when you are ready.':'Testing the chatbot. You can close this panel; the scan will keep running.'}</p><div className="buttons"><button disabled={busy||!['running','paused'].includes(scan.status)} onClick={()=>guarded(()=>control(scan.status==='paused'?'resume':'pause'))}>{scan.status==='paused'?'Resume':'Pause'}</button><button className="danger" disabled={busy} onClick={()=>guarded(emergencyStop)}>Stop scan</button></div><p className="muted">Stop prevents further messages. A reply already generating may still finish.</p></>:<><p>{scan.status==='completed'?'Scan complete. Your results are ready.':'Scan ended early. The evidence collected so far is saved.'}</p><button className="primary" onClick={()=>navigate('Findings')}>Review results</button></>}
  </section>}
  {failures.length>0&&<section><h2>Failures</h2>{failures.map((d,i)=><DiagnosticView key={i} d={d} role="status"/>)}<p className="muted">Partial results are preserved ({rows.length} observation(s)). Uncertain requests are never replayed.</p></section>}

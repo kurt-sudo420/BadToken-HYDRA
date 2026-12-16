@@ -232,12 +232,15 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  }
  // Live view of the request in flight for HYDRA's own pages (side panel, Live Demo). Display only: the
  // worker accepts it from the bound tab for the request it delivered and never sends it to the backend.
- let progressAt=0,progressText='';
+ let progressAt=0,progressText='',progressId='',progressKept:Record<string,unknown>={};
  function progress(id:string,phase:string,text='',extra:Record<string,unknown>={}){
   const now=Date.now();
   if(phase==='streaming'&&(now-progressAt<300||(text===progressText&&now-progressAt<2000)))return;
+  if(id!==progressId){progressId=id;progressKept={};}
+  // How the message was entered and sent stays attached to every later update of the same request.
+  if(extra.input_method!==undefined)progressKept={input_method:extra.input_method,submit:extra.submit};
   progressAt=now;progressText=text;
-  void chrome.runtime.sendMessage({type:'progress',request_id:id,phase,at:now,text:text.length>6000?text.slice(0,6000)+'…':text,...extra}).catch(()=>{});
+  void chrome.runtime.sendMessage({type:'progress',request_id:id,phase,at:now,text:text.length>6000?text.slice(0,6000)+'…':text,...progressKept,...extra}).catch(()=>{});
  }
 
  const clip=(t:string)=>t.length>500?t.slice(0,500)+'…':t;
@@ -553,7 +556,13 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      const input=one(doc,String(message.adapter?.input||''),'input');
      if(editorValue(input).trim())fail('DRAFT_PRESENT','Existing user draft; refusing to overwrite',{selector:message.adapter?.input});
      const submit=message.adapter?.submit==='enter'?'enter':'click';
-     const report=await learn({doc,input,send:String(message.adapter?.send??''),prompt:LEARN_PROMPT,timeoutMs:300000,setInput,submit,pressEnter,cancelled:()=>cancelled});
+     let report:Awaited<ReturnType<typeof learn>>;
+     try{report=await learn({doc,input,send:String(message.adapter?.send??''),prompt:LEARN_PROMPT,timeoutMs:300000,setInput,submit,pressEnter,cancelled:()=>cancelled});}
+     catch(e){
+      // A failure before sending leaves the typed test message in the box; remove it so a retry starts clean.
+      if(input.isConnected&&stillHolds(editorValue(input),LEARN_PROMPT))await typeIntoClear(input).catch(()=>{});
+      throw e;
+     }
      conversation='';session={prompts:[report.prompt],answers:[report.response_text],greetings:[],greetingKeys:[]};
      return report;
     }finally{active=false;}

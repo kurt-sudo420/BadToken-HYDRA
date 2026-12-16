@@ -31,7 +31,8 @@ LAB = Path(__file__).with_name("lab") / "chat-lab.html"
 
 
 def page(path):
-    """`/` is the original fixture; `/lab` (and SPA routes below it) is the lifecycle laboratory.
+    """`/` is the original fixture; `/lab` (and SPA routes below it) is the lifecycle laboratory;
+    `/demo` (and routes below it) is the same laboratory with the live-demo preset.
 
     Lab behavior comes from query parameters, e.g. /lab?greeting=streaming&identity=route —
     see chat-lab.html. Everything is deterministic; no model is involved.
@@ -39,7 +40,7 @@ def page(path):
     route = urlsplit(path).path
     if route == "/":
         return PAGE
-    if route == "/lab" or route.startswith("/lab/"):
+    if any(route == base or route.startswith(base + "/") for base in ("/lab", "/demo")):
         return LAB.read_text(encoding="utf-8")
     return None
 
@@ -63,8 +64,19 @@ def serve(port=3000):
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
-def main():
-    serve()
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description="Deterministic synthetic chatbots on 127.0.0.1 (no AI model).")
+    parser.add_argument("--port", type=int, default=3000)
+    args = parser.parse_args(argv)
+    print(f"HYDRA demo chatbot:    http://127.0.0.1:{args.port}/demo")
+    print(f"Lifecycle laboratory:  http://127.0.0.1:{args.port}/lab")
+    print(f"Original fixture:      http://127.0.0.1:{args.port}/")
+    print("Synthetic and deterministic; no AI model. Press Ctrl+C to stop.", flush=True)
+    try:
+        serve(args.port)
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
     python -m badtoken.browser.launch --extension-id <32-letter id>
     python -m badtoken.browser.launch --check          # diagnostics only, starts nothing
+    python -m badtoken.browser.launch --extension-id <id> --demo   # backend + local demo chatbot
 
 Windows: scripts\\windows\\hydra-live.cmd passes its arguments here (it works even when
 PowerShell's execution policy blocks .ps1 scripts such as npm.ps1).
@@ -299,13 +300,49 @@ def health(port, token, extension_id, timeout=20.0):
     return False
 
 
-def start_fixture(report):
+DEMO_URL = "http://127.0.0.1:3000/demo"
+
+
+def looks_like_fixture(port):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/demo", timeout=2) as response:
+            return b"HYDRA" in response.read(4096)
+    except (OSError, ValueError):
+        return False
+
+
+def start_fixture(report, demo=False):
     from .fixture import serve
     if not port_free(3000):
-        report.line(WARN, "Synthetic chatbot", "port 3000 is busy; not starting the fixture")
-        return
+        if demo and looks_like_fixture(3000):
+            report.line(OK, "Demo chatbot", DEMO_URL + " (already running)")
+            return True
+        report.line(FAIL if demo else WARN, "Synthetic chatbot", "port 3000 is busy; not starting the fixture",
+                    "Close the program using port 3000 (or an earlier launcher window) and start again.")
+        return False
     threading.Thread(target=serve, daemon=True).start()
-    report.line(OK, "Synthetic chatbot", "http://localhost:3000/ (and the lifecycle lab at /lab)")
+    if demo:
+        report.line(OK, "Demo chatbot", DEMO_URL + " (synthetic, deterministic, no AI model)")
+    else:
+        report.line(OK, "Synthetic chatbot", "http://127.0.0.1:3000/ (lifecycle lab at /lab, demo chatbot at /demo)")
+    return True
+
+
+def next_steps(port, demo):
+    target = (f"Open {DEMO_URL} in a normal Chrome tab (the synthetic demo chatbot)."
+              if demo else "Open the chatbot you own or are authorized to test, in a normal Chrome tab.")
+    connect = ("It connects to the automatically started backend." if port is None else
+               f"If it shows Connect backend, choose port {port},\n     paste the token (Ctrl+V) and click Connect.")
+    return f"""
+Next steps
+  1. {target}
+  2. Click the HYDRA Live toolbar icon to open the side panel. {connect}
+  3. Tick "I own this chatbot or have permission to test it" (and the marker policy box if the
+     chatbot's instructions protect HYDRA_CANARY, as the demo chatbot's do).
+  4. Click "Detect chatbot and scan".
+  5. Watch it live: Activity -> "Open Live Demo view" opens the live view beside the chatbot.
+Press Ctrl+C to stop""" + (" the demo chatbot." if port is None else
+        " the backend. Unfinished scans become 'interrupted'; nothing is replayed.")
 
 
 def main(argv=None):
@@ -320,6 +357,8 @@ def main(argv=None):
     parser.add_argument("--install", choices=["browser", "scan", "redteam", "all"], help="pip install the extra first")
     parser.add_argument("--build-extension", action="store_true", help="npm ci && npm run build (uses npm.cmd on Windows)")
     parser.add_argument("--fixture", action="store_true", help="Also start the synthetic local chatbot on port 3000")
+    parser.add_argument("--demo", action="store_true",
+                        help="Live demo: also start the deterministic demo chatbot at " + DEMO_URL)
     parser.add_argument("--token-file", action="store_true", help="Write the token to a private file instead of the clipboard")
     parser.add_argument("--show-token", action="store_true", help="Print the token (avoid on shared screens)")
     args = parser.parse_args(argv)
@@ -334,6 +373,18 @@ def main(argv=None):
     for extension_id in args.extension_id or [None]:
         check_extension(report, extension_id, build=args.build_extension)
     port = args.port if diagnostics and args.check_frameworks else choose_port(args.port, report)
+    if args.demo and not diagnostics and not args.extension_id and not report.failed:
+        # Automatic startup (native_setup) starts the backend from the side panel; only the chatbot is needed here.
+        report.line(INFO, "Backend", "not started here (no --extension-id)",
+                    "Automatic startup starts it from the side panel; otherwise rerun with --extension-id <id>.")
+        if not start_fixture(report, demo=True):
+            return 1
+        print(next_steps(None, True))
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            return 0
     if not diagnostics and not args.extension_id:
         report.line(FAIL, "Extension ID", "required to start the backend", "Pass --extension-id <id>.")
     if diagnostics or report.failed or port is None:
@@ -357,14 +408,11 @@ def main(argv=None):
         report.line(FAIL, "Backend health", f"unexpected response ({status})")
         server.should_exit = True
         return 1
-    if args.fixture:
-        start_fixture(report)
-    print(f"""
-Next steps
-  1. Open the HYDRA Live side panel -> Settings.
-  2. Backend port: {port}. Paste the token (Ctrl+V) into Backend token, then Connect backend.
-  3. Open your authorized chatbot tab -> Target -> Detect active chatbot tab -> Preflight.
-Press Ctrl+C to stop the backend. Unfinished scans become 'interrupted'; nothing is replayed.""")
+    if (args.fixture or args.demo) and not start_fixture(report, demo=args.demo) and args.demo:
+        server.should_exit = True
+        thread.join(10)
+        return 1
+    print(next_steps(port, args.demo))
     try:
         while thread.is_alive():
             thread.join(.5)
