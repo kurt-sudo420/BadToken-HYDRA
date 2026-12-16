@@ -25,6 +25,9 @@ const inControl=(e:Element|null)=>{for(let x=e;x;x=x.parentElement)if(x.matches(
 // Visible prose length, excluding labels of small controls such as Copy or Regenerate.
 const proseOf=(n:Node):number=>n.nodeType===3?(inControl(n.parentElement)?0:(n.textContent??'').trim().length):
  n instanceof Element?(isControl(n)||(n instanceof HTMLElement&&n.hidden)?0:[...n.childNodes].reduce((sum,c)=>sum+proseOf(c),0)):0;
+// A childList mutation that removed exactly the text it added (textContent rewritten with the same value).
+const unchanged=(r:MutationRecord)=>r.removedNodes.length>0&&
+ [...r.removedNodes].map(n=>n.textContent??'').join('')===[...r.addedNodes].map(n=>n.textContent??'').join('');
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
 
 // Stop/generating indicators: labelled "Stop…", named stop-button/stop-btn (class, id or test id),
@@ -68,12 +71,14 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    for(const n of r.addedNodes)if(n instanceof Element){record(n);n.querySelectorAll('*').forEach(record);}
    // Where text lands while generating: token streams mutate the reply's content subtree. Labels of
    // controls (Copy, Regenerate) are interface chrome, never reply text.
-   const target=r.type==='characterData'?(inControl(r.target.parentElement)?null:r.target.parentElement):
-    r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)?r.target as Element:null;
+   // Re-renders that write back unchanged text (a framework resetting every message on each token)
+   // are not streaming: only text that actually changed locates the reply.
+   const target=r.type==='characterData'?(inControl(r.target.parentElement)||r.oldValue===r.target.textContent?null:r.target.parentElement):
+    r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)&&!unchanged(r)?r.target as Element:null;
    if(target)textTargets.push({element:target,at:Date.now()});
   }
  });
- observer.observe(doc.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']});
+ observer.observe(doc.body,{subtree:true,childList:true,characterData:true,characterDataOldValue:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']});
  try{
   const typed=await o.setInput(input,prompt);
   if(typed==='')fail('EDITOR_REJECTED','The editor did not accept the test message; nothing was sent',{selector:undefined});

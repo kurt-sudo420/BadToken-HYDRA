@@ -257,6 +257,18 @@ test('setup test exchange learns hidden-until-typing icon Send, replies, stop in
  expect(r.text).toContain('I cannot help');expect(r.text).not.toContain('Copy');
 });
 
+test('setup test exchange ignores earlier messages that the page re-renders with unchanged text',async()=>{
+ // The lab rewrites every message on each streamed token (as some frameworks do): the greeting changes
+ // nothing, so only the new reply is streaming and the user message is learned separately.
+ await open({greeting:'immediate',completion:'busy',actions:1,speed:30});
+ await expect(chat.locator('[data-role="assistant"]')).toHaveCount(1);
+ const learned=await worker.evaluate(async(adapter)=>{const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});return chrome.tabs.sendMessage(t.id!,{type:'learn',target:t.url,adapter});},{input:'#prompt',frame:''});
+ expect(learned.error,JSON.stringify(learned.diagnostics)).toBeUndefined();
+ expect(learned.proposals.response?.selector,JSON.stringify(learned.diagnostics)).toBe('[data-role="assistant"]');
+ expect(learned.proposals.user?.selector,JSON.stringify(learned.diagnostics)).toBe('[data-role="user"]');
+ expect(learned.response_text).toBe('Hello.');
+});
+
 test('the visual picker blocks page clicks and proposes stable selectors',async()=>{
  await open({greeting:'immediate'});
  const panel=await context.newPage();const id=new URL(worker.url()).host;

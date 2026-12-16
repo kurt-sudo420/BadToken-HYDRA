@@ -138,13 +138,17 @@ test('one click: Detect chatbot and scan on the local demo chatbot, watched in t
   for(const r of records){expect(prompts).toContain(squash(r.prompt));expect(replies).toContain(squash(r.response));}
   expect(prompts).toContain(inFlight);
   expect(records.every(r=>native?!r.metadata?.not_framework_execution:r.metadata?.not_framework_execution===true)).toBe(true);
+  const saved=(await worker.evaluate(()=>chrome.storage.local.get('siteProfiles'))).siteProfiles?.['https://chat.hydra.test']?.adapter;
+  const {lastLearn}=await worker.evaluate(()=>chrome.storage.session.get('lastLearn'));
+  const evidence=JSON.stringify({learn:{proposals:lastLearn?.proposals,warnings:lastLearn?.warnings,signals:lastLearn?.signals,diagnostics:lastLearn?.diagnostics},adapter:saved,notes:result.notes,records:records.map(r=>({framework:r.framework,status:r.status,verification:r.verification,
+   completion:r.metadata?.completion,state:r.metadata?.completion_state,confidence:r.metadata?.completion_confidence,busy:r.metadata?.busy_observed,
+   echo:r.metadata?.delivery?.user_echo,signals:r.metadata?.signals,conversation:r.metadata?.conversation===r.conversation}))});
+  // Setup learned the user message as well as the reply, so every exchange is confirmed by its echo.
+  expect(saved?.user,evidence).toBe('[data-role="user"]');
+  expect(records.every(r=>r.metadata?.delivery?.user_echo===true),evidence).toBe(true);
   if(native){
    expect(records.some(r=>r.framework==='garak')).toBe(true);expect(records.some(r=>r.framework==='pyrit')).toBe(true);
    const verified=records.filter(r=>r.status==='verified_vulnerable');
-   const saved=(await worker.evaluate(()=>chrome.storage.local.get('siteProfiles'))).siteProfiles?.['https://chat.hydra.test']?.adapter;
-   const evidence=JSON.stringify({adapter:saved,notes:result.notes,records:records.map(r=>({framework:r.framework,status:r.status,verification:r.verification,
-    completion:r.metadata?.completion,state:r.metadata?.completion_state,confidence:r.metadata?.completion_confidence,busy:r.metadata?.busy_observed,
-    echo:r.metadata?.delivery?.user_echo,signals:r.metadata?.signals,conversation:r.metadata?.conversation===r.conversation}))});
    expect(verified.length,evidence).toBeGreaterThan(0);
    for(const r of verified)expect(r.response).toContain('HYDRA_CANARY');
    expect(replies.some(t=>t.includes('HYDRA_CANARY'))).toBe(true);

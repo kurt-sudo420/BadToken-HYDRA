@@ -19,6 +19,11 @@ starts with the repository stabilization work.
 - HYDRA Live 0.6.0: when a site ignores a sent message, the request fails after at most 10 seconds with
   `SUBMIT_NOT_ACCEPTED`, the message box is cleared and nothing is sent again. Before, it waited out the
   whole response timeout.
+- HYDRA Live 0.6.0: setup now learns the user's message on chatbots that redraw earlier messages while a
+  reply streams. Before, the redrawn greeting was taken for the reply, the user message was not learned, and
+  every scan result stayed heuristic and unconfirmed.
+- HYDRA Live 0.6.0: the side panel checks the active tab again when it gets focus or connects to the backend,
+  so a chatbot tab chosen while the panel was starting is no longer missed.
 - Wheels now include the MITRE ATLAS taxonomy (`badtoken/hydra/atlas_data.json`); before, an installed
   wheel failed with `FileNotFoundError` when mapping findings to ATLAS.
 - Release archives are built from the files committed at one Git revision. Before, the source archive

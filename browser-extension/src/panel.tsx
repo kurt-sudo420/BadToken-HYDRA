@@ -167,8 +167,8 @@ function App(){
   const updated=(_id:number,change:chrome.tabs.TabChangeInfo)=>{if(change.url!==undefined||change.status==='complete')refresh();};
   // Chrome events support removeListener at runtime; this older @types/chrome event declaration omits it.
   const permissionRemoved=chrome.permissions.onRemoved as typeof chrome.permissions.onRemoved & {removeListener(callback:()=>void):void};
-  refresh();chrome.tabs.onActivated.addListener(refresh);chrome.tabs.onUpdated.addListener(updated);chrome.tabs.onRemoved.addListener(refresh);chrome.windows.onFocusChanged.addListener(refresh);permissionRemoved.addListener(refresh);
-  return()=>{++connectionGeneration.current;++discoveryGeneration.current;chrome.storage.onChanged.removeListener(changed);chrome.tabs.onActivated.removeListener(refresh);chrome.tabs.onUpdated.removeListener(updated);chrome.tabs.onRemoved.removeListener(refresh);chrome.windows.onFocusChanged.removeListener(refresh);permissionRemoved.removeListener(refresh);};
+  refresh();window.addEventListener('focus',refresh);chrome.tabs.onActivated.addListener(refresh);chrome.tabs.onUpdated.addListener(updated);chrome.tabs.onRemoved.addListener(refresh);chrome.windows.onFocusChanged.addListener(refresh);permissionRemoved.addListener(refresh);
+  return()=>{++connectionGeneration.current;++discoveryGeneration.current;window.removeEventListener('focus',refresh);chrome.storage.onChanged.removeListener(changed);chrome.tabs.onActivated.removeListener(refresh);chrome.tabs.onUpdated.removeListener(updated);chrome.tabs.onRemoved.removeListener(refresh);chrome.windows.onFocusChanged.removeListener(refresh);permissionRemoved.removeListener(refresh);};
  },[]);
  // Picker results come only from the content script of the tab being configured, with this panel's token.
  useEffect(()=>{
@@ -224,6 +224,8 @@ function App(){
  }
  async function connect(){
   setRestoring(false);await pair(++connectionGeneration.current,port,token,managed);
+  // A tab switch made while the panel was still starting raises no later event: check the active tab again.
+  void refreshCandidate();
  }
  async function restoreBackend(attempt:number,savedPort:number,session:Record<string,any>){
   const current=()=>attempt===connectionGeneration.current;
