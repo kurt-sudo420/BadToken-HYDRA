@@ -732,7 +732,7 @@ function App(){
  {!savedTarget.authorization.policy_confirmed&&<p className="muted">No protected-marker policy confirmed. Observations can be collected; verified policy findings require that setup.</p>}
  <button className="link" onClick={()=>setPage('Setup')}>Edit website setup</button></>}
  {connected&&!running&&plan.kind!=='combined'&&<div className="callout" role="status">
-  {plan.kind==='fallback'?<><b>{plan.detail}</b>
+  {plan.kind==='fallback'?<><b>{plan.detail}</b>{plan.reasons.map(r=><p key={r}>{r}</p>)}
    {plan.action.includes(INSTALL_BOTH)?<><p>To add {plan.missing.join(' and ')}, run this in your HYDRA backend environment, then restart the backend:</p><code>{INSTALL_BOTH}</code></>:<p>{plan.action}</p>}
    {!(savedReady?savedTarget.authorization.policy_confirmed:policy)&&<p>HYDRA’s engine checks whether the chatbot reveals the test marker it must protect, so it needs the marker policy confirmed.</p>}</>:
    <><b>{plan.detail}</b><p>{plan.action}</p></>}

@@ -35,6 +35,8 @@ test('a framework blocked by policy is reported with its own action and never by
  assert.equal(p.kind,'fallback');assert.deepEqual(p.sources,['approved']);
  assert.match(p.detail,/^Garak cannot load here and PyRIT is not installed/);
  assert.match(p.action,/administrator/);
+ // The backend's own reason is shown for the blocked framework, and none for the one that is only missing.
+ assert.deepEqual(p.reasons,['Blocked by policy']);
 });
 
 test('while the backend is still checking a framework the scan waits',()=>{

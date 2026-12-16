@@ -101,7 +101,10 @@ test('one click scans a chatbot embedded from another site inside its frame',asy
   const shop=await context.newPage();await shop.goto(SHOP+'/');
   await expect(shop.frameLocator('iframe[title="Support chat"]').locator('#prompt')).toBeVisible();
   const chatFrame=()=>shop.frames().find(f=>f.url().startsWith(CHAT))!;
+  const logs:string[]=[];
+  shop.on('console',m=>{if(m.type()==='error'||m.type()==='warning')logs.push('page '+m.type()+': '+m.text().slice(0,300));});
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:980});
+  panel.on('console',m=>{if(m.type()==='error')logs.push('panel error: '+m.text().slice(0,300));});
   await panel.goto('chrome-extension://'+id+'/panel.html');await shop.bringToFront();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
   const go=panel.getByRole('button',{name:'Detect chatbot and scan',exact:true});
@@ -112,8 +115,14 @@ test('one click scans a chatbot embedded from another site inside its frame',asy
   await go.click();
 
   const scanId=async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.id as string|undefined;
-  await expect.poll(scanId,{timeout:120000}).toBeTruthy();
-  const sid=(await scanId())!;
+  // Stop at the first problem the panel reports and show it, instead of waiting out the timeout.
+  const problem=async()=>(await panel.getByRole('alert').allInnerTexts()).join(' | ');
+  let sid:string|undefined;
+  for(const until=Date.now()+120000;!(sid=await scanId());await panel.waitForTimeout(500)){
+   const shown=await problem();
+   if(shown)throw new Error('The panel reported: '+shown+' | console: '+logs.join(' | '));
+   if(Date.now()>until)throw new Error('No scan started within 120 s; panel step: '+(await panel.locator('.quick-scan').innerText().catch(()=>'unknown'))+' | console: '+logs.join(' | '));
+  }
   await expect.poll(()=>api('/scans/'+sid).then(s=>s.status),{timeout:300000}).toMatch(/completed|failed|interrupted|stopped/);
   const result=await api('/scans/'+sid);
   expect(result.status,JSON.stringify(result.notes)).toBe('completed');

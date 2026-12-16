@@ -34,7 +34,7 @@ export const INSTALL_BOTH='python -m pip install -e ".[browser,scan,redteam]"';
 export type ScanPlan=
  {kind:'combined'}|
  {kind:'checking';detail:string;action?:string}|
- {kind:'fallback';sources:string[];missing:string[];detail:string;action:string};
+ {kind:'fallback';sources:string[];missing:string[];detail:string;action:string;reasons:string[]};
 export function scanPlan(caps:any):ScanPlan{
  const status=engineStatus(caps,'combined');
  if(status==='ready')return {kind:'combined'};
@@ -48,6 +48,8 @@ export function scanPlan(caps:any):ScanPlan{
  const extra=ready.length?' plus prompts from '+ready.map(name).join(' and '):'';
  const action=states.every(s=>s==='missing')?'To add '+missing.join(' and ')+', run '+INSTALL_BOTH+' in the HYDRA backend environment and restart the backend.':
   [...new Set(absent.map(f=>engineNotice(caps,f).action).filter(Boolean))].join(' ');
- return {kind:'fallback',sources:['approved',...ready],missing,
+ // Why an installed framework cannot be used, in the backend's own words (e.g. the policy that blocked it).
+ const reasons=[...new Set(absent.filter((f,i)=>states[i]!=='missing').map(f=>engineNotice(caps,f).detail).filter(Boolean))];
+ return {kind:'fallback',sources:['approved',...ready],missing,reasons,
   detail:what+', so this scan uses HYDRA’s own engine'+extra+': each attack runs with a harmless control and a fresh replay.',action};
 }
