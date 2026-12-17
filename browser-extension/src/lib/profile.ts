@@ -23,6 +23,7 @@ export function bindAdapter(adapter:Partial<Adapter>,targetUrl:string):Adapter {
  const origin=canonicalOrigin(targetUrl);
  const a=normalizeAdapter(adapter);
  if(a.origin&&a.origin!==origin)fail('ADAPTER_INCOMPATIBLE','Adapter profile belongs to '+a.origin+', not '+origin);
+ if(a.frame_origin===origin)fail('ADAPTER_INVALID','The chat frame origin is the page origin; leave it empty for chats in the page itself');
  return {...a,origin};
 }
 

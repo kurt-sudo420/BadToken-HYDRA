@@ -94,12 +94,16 @@ class BrowserAdapter(BaseModel):
     origin: str = Field("", max_length=2048)
     version: int = Field(1, ge=1, le=100000)
     input: str = Field('[data-hydra="input"]', min_length=1, max_length=1000)
-    send: str = Field('[data-hydra="send"]', min_length=1, max_length=1000)
+    # Empty only when the site sends with the Enter key (submit="enter").
+    send: str = Field('[data-hydra="send"]', max_length=1000)
     response: str = Field('[data-hydra="response"]', min_length=1, max_length=1000)
     reset: str = Field('[data-hydra="reset"]', min_length=1, max_length=1000)
+    submit: Literal["click", "enter"] = "click"
     user: str = Field("", max_length=1000)
     busy: str = Field("", max_length=1000)
     frame: str = Field("", max_length=1000)
+    # Origin of a cross-origin iframe that hosts the chat; empty when the chat is in the page itself.
+    frame_origin: str = Field("", max_length=2048)
     confirm: str = Field("", max_length=1000)
     container: str = Field("", max_length=1000)
     completion: Literal["marker", "idle", "stable"] = "marker"
@@ -115,7 +119,7 @@ class BrowserAdapter(BaseModel):
     identity_selector: str = Field("", max_length=1000)
     identity_attribute: str = Field("", max_length=100, pattern=r"^([A-Za-z_:][-A-Za-z0-9_:.]{0,99})?$")
 
-    @field_validator("input", "send", "response", "reset")
+    @field_validator("input", "response", "reset")
     @classmethod
     def nonblank_selector(cls, value):
         if not value.strip():
@@ -124,6 +128,8 @@ class BrowserAdapter(BaseModel):
 
     @model_validator(mode="after")
     def explicit_generic_controls(self):
+        if self.submit == "click" and not self.send.strip():
+            raise ValueError("A send selector is required unless the site sends with the Enter key")
         if self.completion == "idle" and not self.busy.strip():
             raise ValueError("Idle completion requires a generating or stop indicator selector")
         if self.completion == "marker" and not self.marker_selector.strip():
@@ -134,6 +140,10 @@ class BrowserAdapter(BaseModel):
             raise ValueError("Generic website adapters require explicit input, send, response, and reset selectors")
         if self.origin:
             self.origin = target_origin(self.origin, origin_only=True)
+        if self.frame_origin:
+            self.frame_origin = target_origin(self.frame_origin, origin_only=True)
+            if self.frame_origin == self.origin:
+                raise ValueError("The chat frame origin is the page origin; leave it empty for chats in the page itself")
         return self
 
     def request_budget_seconds(self):

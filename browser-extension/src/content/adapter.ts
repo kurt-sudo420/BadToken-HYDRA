@@ -9,6 +9,7 @@ import {deepQuery,visible,outermost,frameDocument,validSelector,type Root} from 
 import {discover} from './discovery.ts';
 import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
+import {sameText,stillHolds,delivered,squash,pasteChunks} from '../lib/editor.ts';
 // Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
 const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
 
@@ -33,21 +34,36 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  const keyOf=(e:Element)=>{let k=keys.get(e);if(!k){k=nextKey++;keys.set(e,k);}return k;};
  const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 
+ // Inside a chat frame embedded from another site. The panel injects HYDRA here only after the operator gave
+ // access to this frame's origin, and only into the frame on that origin inside the authorized page.
+ const inFrame=window!==window.top;
+ // The top-level page's origin as the browser reports it to this frame (never the frame's own claim).
+ function pageOrigin(){const list=location.ancestorOrigins;return list&&list.length?list[list.length-1]:'';}
  function authorized(target?:string){
   let url:URL;
-  try{url=new URL(target??location.href);}catch{return fail('TARGET_UNSUPPORTED','Invalid target URL');}
+  try{url=new URL(target??(inFrame?pageOrigin():location.href));}catch{return fail('TARGET_UNSUPPORTED','Invalid target URL');}
   if(!['http:','https:'].includes(url.protocol)||url.username||url.password)fail('TARGET_UNSUPPORTED','Only HTTP(S) chatbot pages are supported');
+  if(inFrame){
+   if(!['http:','https:'].includes(location.protocol))fail('TARGET_UNSUPPORTED','Only HTTP(S) chat frames are supported');
+   if(pageOrigin()!==url.origin)fail('ORIGIN_CHANGED','The chat frame is no longer inside the authorized page '+url.origin);
+   if(boundOrigin&&boundOrigin!==url.origin)fail('ADAPTER_INCOMPATIBLE','This adapter is bound to a different origin; reload and authorize again');
+   boundOrigin=url.origin;return;
+  }
   if(location.origin!==url.origin)fail('ORIGIN_CHANGED','Authorized target origin changed');
   if(!boundOrigin&&location.href!==url.href)fail('TARGET_CHANGED','Selected chatbot URL changed; detect it again');
   if(boundOrigin&&boundOrigin!==url.origin)fail('ADAPTER_INCOMPATIBLE','This adapter is bound to a different origin; reload and authorize again');
   boundOrigin=url.origin;
  }
  function scopeFor(a:Adapter):Document {
+  if(inFrame&&a.frame_origin!==location.origin)
+   fail('FRAME_INVALID','This setup is for '+(a.frame_origin?'a chat frame from '+a.frame_origin:'the page itself')+', not the chat frame from '+location.origin+'. Run detection again.');
+  if(!inFrame&&a.frame_origin)
+   fail('FRAME_INVALID','The chat runs in a frame from '+a.frame_origin+', but HYDRA was reached in the page itself. Click the action again so HYDRA opens the chat frame.');
   if(!a.frame)return document;
   const frames=deepQuery(document,a.frame);
   if(frames.length!==1||frames[0].tagName!=='IFRAME')fail('FRAME_INVALID','Frame selector must identify one iframe',{selector:a.frame});
   const doc=frameDocument(frames[0]);
-  if(!doc)fail('FRAME_CROSS_ORIGIN','Cross-origin iframe is unsupported; open the authorized chat frame directly in its own tab',{selector:a.frame});
+  if(!doc)fail('FRAME_CROSS_ORIGIN','This frame is from another site, so it is not set with a frame selector. Clear the frame selector and set the chat frame site to the frame’s origin instead',{selector:a.frame});
   return doc;
  }
  function messageRoot(a:Adapter,doc:Document):Root {
@@ -88,15 +104,16 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   const a=bindAdapter(value??{},target??location.href),doc=scopeFor(a);
   const input=one(doc,a.input,'input');editorValue(input);
   if(input.tagName==='INPUT'&&!['text','search'].includes((input as HTMLInputElement).type))fail('INPUT_UNSUPPORTED','Unsupported input type',{selector:a.input});
-  const sends=matches(doc,a.send);
+  const sends=a.send.trim()?matches(doc,a.send):[];
   if(sends.length>1)fail('SEND_AMBIGUOUS','Expected exactly one visible control for '+a.send+'; found '+sends.length,{selector:a.send});
   // Many chat UIs reveal Send only once the editor holds text; it is resolved again after typing.
-  const deferredSend=sends.length===0;
-  if(deferredSend&&editorValue(input).trim())fail('SEND_NOT_FOUND','Expected exactly one visible control for '+a.send+'; found 0',{selector:a.send});
+  // Sites that send with the Enter key need no send control at all.
+  const deferredSend=!!a.send.trim()&&sends.length===0;
+  if(deferredSend&&a.submit==='click'&&editorValue(input).trim())fail('SEND_NOT_FOUND','Expected exactly one visible control for '+a.send+'; found 0',{selector:a.send});
   one(doc,a.reset,'reset');
   for(const s of [a.response,a.user,a.busy,a.marker_selector,a.identity_selector])if(s.trim())deepQuery(doc,s);
   messageRoot(a,doc);
-  return {url:location.href,adapter:adapterName(a),detected:true,completion:a.completion,deferred_send:deferredSend};
+  return {url:location.href,adapter:adapterName(a),detected:true,completion:a.completion,deferred_send:deferredSend,submit:a.submit};
  }
 
  async function confirmReset(a:Adapter){
@@ -158,22 +175,153 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   }
  }
 
- function setInput(input:HTMLElement,text:string){
+ // Types the prompt the way the editor expects and returns the method it accepted ('' if none did).
+ // Plain fields use the native value setter (keeps React's value tracker in step) plus input/change events.
+ // Rich editors (ProseMirror, Lexical, Quill, Slate) keep their own document model and revert or ignore
+ // direct DOM edits, so they are tried in order: the browser's own text insertion (as typing does), a direct
+ // DOM write for plain contenteditable elements, then a plain-text paste. Each attempt starts from an empty
+ // editor and is verified by reading the editor back; only whitespace may differ (paragraph layout).
+ async function typeInto(input:HTMLElement,text:string):Promise<string>{
+  const doc=input.ownerDocument,win=doc.defaultView! as unknown as typeof globalThis;
+  const field=input.tagName==='TEXTAREA'||input.tagName==='INPUT';
+  if(!field&&!input.isContentEditable)fail('INPUT_UNSUPPORTED','Unsupported editor');
+  const selectAll=()=>{
+   input.focus();
+   if(field){(input as HTMLInputElement).select();return;}
+   const selection=doc.getSelection();if(!selection)return;
+   const range=doc.createRange();range.selectNodeContents(input);selection.removeAllRanges();selection.addRange(range);
+  };
+  const fire=(inputType:string,data:string|null)=>{
+   input.dispatchEvent(new win.InputEvent('input',{bubbles:true,inputType,data}));
+   input.dispatchEvent(new win.Event('change',{bubbles:true}));
+  };
+  const setValue=(value:string)=>{
+   const prototype=input.tagName==='TEXTAREA'?win.HTMLTextAreaElement.prototype:win.HTMLInputElement.prototype;
+   Object.getOwnPropertyDescriptor(prototype,'value')!.set!.call(input,value);
+  };
+  const clear=async()=>{
+   if(!squash(editorValue(input)))return;
+   selectAll();
+   try{doc.execCommand('delete',false);}catch{/* not supported by this editor */}
+   await sleep(20);
+   if(!squash(editorValue(input)))return;
+   if(field)setValue('');else input.textContent='';
+   fire('deleteContentBackward',null);await sleep(20);
+  };
+  const attempts:[string,()=>void|Promise<void>][]=field?[
+   ['value',()=>{input.focus();setValue(text);fire('insertText',text);}],
+   ['insert-text',()=>{selectAll();doc.execCommand('insertText',false,text);}],
+  ]:[
+   // Line breaks go in as soft breaks (what Shift+Enter does): inserting "\n" as text makes a new paragraph,
+   // which adds blank lines and which some chat editors treat as Enter, sending the first line on its own.
+   ['insert-text',()=>{selectAll();text.split('\n').forEach((line,i)=>{
+    if(i)doc.execCommand('insertLineBreak',false);
+    if(line)doc.execCommand('insertText',false,line);
+   });}],
+   // innerText keeps line breaks even when the editor uses normal whitespace styling.
+   ['dom',()=>{input.focus();input.innerText=text;fire('insertText',text);}],
+   // Many chat sites turn one long paste into a file attachment. Pasting in pieces no longer than
+   // PASTE_CHUNK, each at the end of what is already there, keeps the prompt as message text.
+   ['paste',async()=>{
+    const pieces=pasteChunks(text);
+    for(let i=0;i<pieces.length;i++){
+     if(i){
+      input.focus();const selection=doc.getSelection();if(!selection)return;
+      const range=doc.createRange();range.selectNodeContents(input);range.collapse(false);selection.removeAllRanges();selection.addRange(range);
+     }else selectAll();
+     const data=new win.DataTransfer();data.setData('text/plain',pieces[i]);
+     input.dispatchEvent(new win.ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+     if(i<pieces.length-1)await sleep(30); // editors apply a paste in their next update
+    }
+   }],
+  ];
+  for(const [method,attempt] of attempts){
+   if(cancelled)fail('CANCELLED','Cancelled before submission');
+   try{await attempt();}catch{/* an editor may throw on an input path it does not support; the next one is tried */}
+   // Frameworks reconcile their model asynchronously (mutation observers, batched updates).
+   for(let n=0;n<8&&!sameText(editorValue(input),text);n++)await sleep(25);
+   if(sameText(editorValue(input),text)){
+    await sleep(80); // A framework that reverts a direct DOM edit does so within a frame or two.
+    if(sameText(editorValue(input),text))return method;
+   }
+   await clear();
+  }
+  return '';
+ }
+ // The one-message learner types through the same path.
+ const setInput=(input:HTMLElement,text:string)=>typeInto(input,text);
+ // Sites without a send button submit on Enter. Synthetic key events never insert a newline (untrusted
+ // events have no default action), so a site that ignores them is simply left unchanged.
+ function pressEnter(input:HTMLElement){
   const win=input.ownerDocument.defaultView! as unknown as typeof globalThis;
   input.focus();
-  if(input.tagName==='TEXTAREA'||input.tagName==='INPUT'){
-   const prototype=input.tagName==='TEXTAREA'?win.HTMLTextAreaElement.prototype:win.HTMLInputElement.prototype;
-   // The native setter keeps React's value tracker in step, so controlled inputs see the change.
-   Object.getOwnPropertyDescriptor(prototype,'value')!.set!.call(input,text);
-  }else if(input.isContentEditable){
-   // innerText preserves line breaks even when the editor uses normal whitespace styling.
-   input.innerText=text;
-  }else fail('INPUT_UNSUPPORTED','Unsupported editor');
-  input.dispatchEvent(new win.InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
-  input.dispatchEvent(new win.Event('change',{bubbles:true}));
+  const init={key:'Enter',code:'Enter',keyCode:13,which:13,charCode:0,bubbles:true,cancelable:true,composed:true} as KeyboardEventInit;
+  const allowed=input.dispatchEvent(new win.KeyboardEvent('keydown',init));
+  input.dispatchEvent(new win.KeyboardEvent('keypress',{...init,charCode:13} as KeyboardEventInit));
+  input.dispatchEvent(new win.KeyboardEvent('keyup',init));
+  // A single-line input in a form submits on Enter natively; synthetic keys do not, so submit its form.
+  const form=(input as HTMLInputElement).form;
+  if(allowed&&input.tagName==='INPUT'&&form)submitForm(form);
+ }
+ // Submits a form the way the page's own script handles it. A form that no script handles would make the
+ // browser navigate away with the form data; that navigation is cancelled, so the page and its chat stay put.
+ function submitForm(form:HTMLFormElement){
+  const win=form.ownerDocument.defaultView!;
+  const guard=(e:Event)=>{if(e.target===form&&!e.defaultPrevented)e.preventDefault();};
+  win.addEventListener('submit',guard);
+  try{form.requestSubmit();}catch{/* a form that cannot be submitted is simply left alone */}
+  finally{win.removeEventListener('submit',guard);}
+ }
+ // Some sites ignore simulated key presses. While the site shows no sign of having taken the message, try
+ // the next way to send it: first the editor's own form (what Enter does in a form), then a real Enter key
+ // press from the browser itself, which needs the optional "trusted Enter key" permission the operator grants
+ // in Settings. Each step is tried once; the caller stops as soon as the site accepts the message, so the
+ // prompt can never be sent twice. Returns the step taken, or '' when none is left.
+ let trustedKeyProblem='';
+ async function enterFallback(input:HTMLElement,tried:string[]):Promise<string>{
+  const form=input.closest('form');
+  if(form&&input.tagName!=='INPUT'&&!tried.includes('form')){tried.push('form');submitForm(form);return 'form';}
+  if(!tried.includes('trusted-key')){
+   tried.push('trusted-key');input.focus();
+   const reply=await chrome.runtime.sendMessage({type:'trusted-enter'}).catch(()=>undefined) as {ok?:boolean;error?:string}|undefined;
+   if(reply?.ok){trustedKeyProblem='';return 'trusted-key';}
+   trustedKeyProblem=reply?.error||'NOT_AVAILABLE';
+  }
+  return '';
+ }
+ // Live view of the request in flight for HYDRA's own pages (side panel, Live Demo). Display only: the
+ // worker accepts it from the bound tab for the request it delivered and never sends it to the backend.
+ let progressAt=0,progressText='',progressId='',progressKept:Record<string,unknown>={};
+ function progress(id:string,phase:string,text='',extra:Record<string,unknown>={}){
+  const now=Date.now();
+  if(phase==='streaming'&&(now-progressAt<300||(text===progressText&&now-progressAt<2000)))return;
+  if(id!==progressId){progressId=id;progressKept={};}
+  // How the message was entered and sent stays attached to every later update of the same request.
+  if(extra.input_method!==undefined)progressKept={input_method:extra.input_method,submit:extra.submit};
+  progressAt=now;progressText=text;
+  void chrome.runtime.sendMessage({type:'progress',request_id:id,phase,at:now,text:text.length>6000?text.slice(0,6000)+'…':text,hidden:document.visibilityState==='hidden',...progressKept,...extra}).catch(()=>{});
  }
 
  const clip=(t:string)=>t.length>500?t.slice(0,500)+'…':t;
+ const shown=(e:Element|undefined,fallback:string)=>(e as HTMLElement|undefined)?.innerText??fallback;
+ // How long a submission may show no effect at all before HYDRA reports that the site ignored it.
+ const ACCEPT_MS=10000;
+ // How long an Enter press gets to show any effect before the next way to send is tried.
+ const ENTER_GRACE_MS=1200;
+ // Removes HYDRA's own unsent prompt (never operator text: a draft is refused before typing).
+ async function typeIntoClear(editor:HTMLElement){
+  const doc=editor.ownerDocument,win=doc.defaultView! as unknown as typeof globalThis;
+  editor.focus();
+  if(editor.tagName==='TEXTAREA'||editor.tagName==='INPUT'){
+   const prototype=editor.tagName==='TEXTAREA'?win.HTMLTextAreaElement.prototype:win.HTMLInputElement.prototype;
+   Object.getOwnPropertyDescriptor(prototype,'value')!.set!.call(editor,'');
+  }else{
+   const selection=doc.getSelection(),range=doc.createRange();range.selectNodeContents(editor);selection?.removeAllRanges();selection?.addRange(range);
+   try{doc.execCommand('delete',false);}catch{/* not supported */}
+   if(squash(editorValue(editor)))editor.textContent='';
+  }
+  editor.dispatchEvent(new win.InputEvent('input',{bubbles:true,inputType:'deleteContentBackward',data:null}));
+ }
 
  // "Allowed" greetings that arrive later than the settle window could otherwise complete before
  // the real answer and be captured instead of it. When no greeting was seen at reset, watch a
@@ -207,7 +355,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    if(busyNow(a,doc))fail('ALREADY_GENERATING','Chatbot already generating; wait for completion',{selector:a.busy});
    const before0Identity=a.identity!=='none'?identityOf(a,doc):'';
    if(job.reset){
-    phase='reset';
+    phase='reset';progress(job.id,'reset');
     baseline=await freshConversation(job.target,a,job.after_navigation);
     conversation=job.conversation;lastIdentity=baseline.identity;
     for(const g of [before0Identity])if(g)usedIdentities.add(g);
@@ -221,18 +369,28 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const input=one(doc,a.input,'input');
    if(editorValue(input).trim())fail('DRAFT_PRESENT','Reset left a draft; refusing to overwrite',{selector:a.input});
    const before=snapshot(a,doc);
-   setInput(input,job.prompt);await sleep(30);
+   progress(job.id,'typing');
+   const method=await typeInto(input,job.prompt);
    if(cancelled)fail('CANCELLED','Cancelled before submission');
-   if(editorValue(input)!==job.prompt)fail('EDITOR_REJECTED','Editor did not accept the prompt',{selector:a.input});
-   for(const until=Date.now()+2000;!matches(doc,a.send).length&&Date.now()<until;)await sleep(50);
-   const send=one(doc,a.send,'send');
-   if(disabled(send))fail('SEND_DISABLED','Send button disabled',{selector:a.send});
+   if(!method){
+    const maxLength=(input as HTMLTextAreaElement).maxLength;
+    fail('EDITOR_REJECTED',maxLength>0&&job.prompt.length>maxLength?'The message box accepts at most '+maxLength+' characters; the prompt has '+job.prompt.length:
+     'The editor did not accept the prompt by typing, direct entry or paste; nothing was sent',{selector:a.input});
+   }
+   let send:HTMLElement|undefined;
+   if(a.submit==='click'){
+    for(const until=Date.now()+2000;!matches(doc,a.send).length&&Date.now()<until;)await sleep(50);
+    send=one(doc,a.send,'send');
+    if(disabled(send))fail('SEND_DISABLED','Send button disabled',{selector:a.send});
+   }
    await chrome.storage.local.set({[ledgerKey]:{submitted:true,time:Date.now()}});
    if(cancelled)fail('CANCELLED','Cancelled before submission');
    phase='submitted';
-   send.click();session.prompts.push(job.prompt);
-   const deadline=Date.now()+a.timeout_ms,promptKey=norm(job.prompt);
-   let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false;
+   if(send)send.click();else pressEnter(input);
+   session.prompts.push(job.prompt);progress(job.id,'submitted','',{input_method:method,submit:a.submit});
+   const deadline=Date.now()+a.timeout_ms,submittedAt=Date.now(),acceptWindow=Math.min(ACCEPT_MS,Math.floor(a.timeout_ms/2));
+   const fallbacks:string[]=[],tried:string[]=[];let lastAttempt=submittedAt;
+   let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false,accepted=false;
    let busySeen=busyNow(a,doc),sendDisabledSeen=false,sendHiddenSeen=false,echo:boolean|null=a.user.trim()?false:null,mode='none',text='';
    const markerHit=(e:Element)=>{try{return e.matches(a.marker_selector)||!!e.querySelector(a.marker_selector);}catch{return false;}};
    // The response's own message container: the largest ancestor holding no other assistant message,
@@ -246,7 +404,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const result=(state:'completed'|'observed',label:string,confidence:string,extra:Record<string,unknown>={})=>({request_id:job.id,text,metadata:{
     adapter:adapterName(a),adapter_version:a.version,elapsed_ms:Date.now()-started,conversation,url:location.origin+location.pathname,
     completion:label,completion_state:state,completion_confidence:confidence,heuristic:a.completion!=='marker',busy_observed:busySeen,
-    frame:a.frame||null,selection:mode,delivery:{user_echo:echo},
+    frame:a.frame||null,selection:mode,delivery:{user_echo:echo,input_method:method,submit:a.submit,...(fallbacks.length?{submit_fallback:fallbacks[fallbacks.length-1]}:{})},
     signals:{send_disabled_observed:sendDisabledSeen,send_hidden_observed:sendHiddenSeen,stable_ms:Date.now()-Math.max(stableSince,lastMutation),corroboration:verdictSignals},
     lifecycle:baseline?{reset:true,freshness:baseline.strength,signals:baseline.signals,greeting_count:baseline.greetings.length,
      greetings:baseline.greetings.slice(0,4).map(g=>clip(g.text)),greeting_ms:baseline.firstGreetingMs,
@@ -257,13 +415,16 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     if(cancelled)fail('CANCELLED','Cancelled; submitted generation may continue');
     authorized(job.target);doc=scopeFor(a);
     const now=snapshot(a,doc);
-    if(echo===false){const old=new Set(before.user.map(m=>m.key));echo=now.user.some(m=>!old.has(m.key)&&norm(m.text).includes(promptKey));}
+    // Rendered text keeps the spacing between paragraphs; textContent runs them together.
+    if(echo===false){const old=new Set(before.user.map(m=>m.key));echo=now.user.some(m=>!old.has(m.key)&&delivered(shown(now.elements.get(m.key),m.text),job.prompt));}
     const generating=now.busy;busySeen=busySeen||generating;
     let sendVisible=true;
-    const sends=matches(doc,a.send);
-    if(sends.length>1)fail('SEND_AMBIGUOUS','Send control became ambiguous during generation',{selector:a.send});
-    sendVisible=sends.length===1;
-    if(!sendVisible)sendHiddenSeen=true;else if(disabled(sends[0] as HTMLElement))sendDisabledSeen=true;
+    if(a.send.trim()){
+     const sends=matches(doc,a.send);
+     if(sends.length>1)fail('SEND_AMBIGUOUS','Send control became ambiguous during generation',{selector:a.send});
+     sendVisible=sends.length===1;
+     if(!sendVisible)sendHiddenSeen=true;else if(disabled(sends[0] as HTMLElement))sendDisabledSeen=true;
+    }
     const pick=selectResponse(before.assistant,now.assistant);mode=pick.mode;
     if(pick.state==='changed')fail('CONVERSATION_DOM_CHANGED','Conversation markup changed unpredictably: '+pick.reason,{selector:a.response});
     if(pick.state==='ambiguous'){
@@ -286,13 +447,32 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     // Rendered text: excludes hidden tooltips/metadata and keeps the line breaks the user sees.
     text=element?((element as HTMLElement).innerText??pick.candidate!.text):'';
     if(text!==previous){previous=text;stableSince=Date.now();}
+    if(text)progress(job.id,'streaming',text,{busy:generating});
+    // A site that ignored the submission shows nothing new and still holds the prompt in its editor.
+    // Fail fast instead of waiting out the whole response timeout; the prompt is never sent again.
+    if(!accepted){
+     const editor=matches(doc,a.input)[0] as HTMLElement|undefined;
+     let held=false;try{held=!!editor&&stillHolds(editorValue(editor),job.prompt);}catch{held=false;}
+     accepted=echo===true||busySeen||sendDisabledSeen||sendHiddenSeen||seenCandidate||!held;
+     if(!accepted&&a.submit==='enter'&&editor&&Date.now()-lastAttempt>ENTER_GRACE_MS){
+      const step=await enterFallback(editor,tried);
+      if(step){fallbacks.push(step);lastAttempt=Date.now();progress(job.id,'submitted','',{input_method:method,submit:a.submit});await sleep(100);continue;}
+     }
+     if(!accepted&&Date.now()-submittedAt>acceptWindow&&Date.now()-lastAttempt>ENTER_GRACE_MS){
+      try{if(editor){await typeIntoClear(editor);}}catch{/* best effort: the diagnostic says what to check */}
+      const how=a.submit!=='enter'?'clicking Send':'pressing Enter'+(fallbacks.length?' and then '+fallbacks.map(f=>f==='form'?'submitting its form':'a real Enter key press').join(' and '):'');
+      const hint=a.submit==='enter'&&trustedKeyProblem==='NO_PERMISSION'?' This site may ignore simulated key presses: turn on “Real Enter key presses” in More → Settings, or pick its send button in More → Website controls.':'';
+      fail('SUBMIT_NOT_ACCEPTED','The site did not accept the message: '+Math.round(Math.max(acceptWindow,lastAttempt-submittedAt+ENTER_GRACE_MS)/1000)+' s after '+how+
+       ' the prompt was still in the message box and nothing else changed. HYDRA cleared the message box; nothing was sent again.'+hint,{selector:a.submit==='enter'?a.input:a.send});
+     }
+    }
     const others=[...now.elements.values()];
     const verdict=completion({mode:a.completion,text,markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
      sendHiddenSeen,sendVisibleNow:sendVisible,stableMs:Date.now()-Math.max(stableSince,lastMutation),idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
     verdictSignals=verdict.signals??[];
     if(verdict.complete){
      if(!text.trim())fail('RESPONSE_EMPTY','Completed response was empty',{selector:a.response});
-     if(norm(text)===norm(job.prompt)&&!a.user.trim())fail('RESPONSE_MATCHES_USER','Assistant selector matched the submitted user message',{selector:a.response});
+     if(sameText(text,job.prompt)&&!a.user.trim())fail('RESPONSE_MATCHES_USER','Assistant selector matched the submitted user message',{selector:a.response});
      if(job.reset&&baseline&&a.greeting==='allowed'&&!baseline.greetings.length)await lateGreetingGuard(a,before.assistant,Math.max(1000,a.greeting_settle_ms),text);
      session.answers.push(text);
      const identityAfter=a.identity!=='none'?identityOf(a,scopeFor(a)):'';
@@ -301,6 +481,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      if(identityAfter){usedIdentities.add(identityAfter);lastIdentity=identityAfter;} // apps may assign the id on the first message
      const greetingLike=knownGreetings.has(norm(text));
      await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});
+     progress(job.id,'completed',text,{completion:verdict.label});
      return result('completed',verdict.label,verdict.confidence,greetingLike?{matches_greeting:true}:{});
     }
     if(verdict.stopped&&text.trim()){
@@ -317,6 +498,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    fail('COMPLETION_TIMEOUT','Timed out awaiting completed response',{selector:a.response});
   }catch(error){
    const diagnostic:Diagnostic=toDiagnostic(error);
+   progress(job.id,'failed','',{code:diagnostic.code});
    return {request_id:job.id,text:'',error:format(diagnostic),metadata:{diagnostic,phase,submitted:phase==='submitted',elapsed_ms:Date.now()-started,
     ...(baseline?{lifecycle:{reset:true,freshness:baseline.strength,greeting_count:baseline.greetings.length,navigated:!!job.after_navigation}}:{})}};
   }finally{active=false;observer?.disconnect();}
@@ -355,7 +537,10 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const code=CODES[role][found.length?1:0];
    return add({id:role,label,status:'failed',component:role,detail:found.length+' visible matches',selector:a[role],action:new HydraError(code).diagnostic.action});
   };
-  control('input','Chat input');control('send','Send control');control('reset','New-conversation control');
+  control('input','Chat input');
+  if(a.submit==='enter'&&!a.send.trim())add({id:'send',label:'Send control',status:'passed',component:'send',detail:'No send button configured; HYDRA presses Enter in the message box'});
+  else control('send','Send control');
+  control('reset','New-conversation control');
   let snap:Live|undefined;
   try{snap=snapshot(a,doc);if(a.container.trim())add({id:'container',label:'Conversation container',status:'passed',component:'response',detail:'One visible container',selector:a.container});}
   catch(e){const d=toDiagnostic(e);add({id:'container',label:'Conversation container',status:'failed',component:'response',detail:d.cause,selector:a.container,action:d.action});}
@@ -422,7 +607,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   if(message.type==='preview'){respond(safe(()=>preview(String(message.selector),String(message.frame??''))));return;}
   if(message.type==='pick-start'){
    const role=message.role as PickRole,token=String(message.token);
-   const exclude=()=>{try{const a=bindAdapter(message.adapter??{},location.href);const d=scopeFor(a);return [...matches(d,a.input),...matches(d,a.send)];}catch{return [];}};
+   const exclude=()=>{try{const a=bindAdapter(message.adapter??{},inFrame?pageOrigin():location.href);const d=scopeFor(a);return [...matches(d,a.input),...(a.send.trim()?matches(d,a.send):[])];}catch{return [];}};
    startPicker(role,exclude,result=>{void chrome.runtime.sendMessage({type:'pick-result',token,result});});
    respond({ok:true});return;
   }
@@ -435,10 +620,17 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     active=true;cancelled=false;
     try{
      authorized(message.target);
-     const doc=scopeFor({...DEFAULT_ADAPTER,frame:String(message.adapter?.frame??'')});
+     const doc=scopeFor({...DEFAULT_ADAPTER,frame:String(message.adapter?.frame??''),frame_origin:String(message.adapter?.frame_origin??'')});
      const input=one(doc,String(message.adapter?.input||''),'input');
      if(editorValue(input).trim())fail('DRAFT_PRESENT','Existing user draft; refusing to overwrite',{selector:message.adapter?.input});
-     const report=await learn({doc,input,send:String(message.adapter?.send??''),prompt:LEARN_PROMPT,timeoutMs:300000,setInput,cancelled:()=>cancelled});
+     const submit=message.adapter?.submit==='enter'?'enter':'click';
+     let report:Awaited<ReturnType<typeof learn>>;
+     try{report=await learn({doc,input,send:String(message.adapter?.send??''),prompt:LEARN_PROMPT,timeoutMs:300000,setInput,submit,pressEnter,enterFallback,cancelled:()=>cancelled});}
+     catch(e){
+      // A failure before sending leaves the typed test message in the box; remove it so a retry starts clean.
+      if(input.isConnected&&stillHolds(editorValue(input),LEARN_PROMPT))await typeIntoClear(input).catch(()=>{});
+      throw e;
+     }
      conversation='';session={prompts:[report.prompt],answers:[report.response_text],greetings:[],greetingKeys:[]};
      return report;
     }finally{active=false;}

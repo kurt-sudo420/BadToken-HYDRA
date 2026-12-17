@@ -1,5 +1,7 @@
 # HYDRA Live: browser-native assessment
 
+Giving a live demo: [step-by-step launch guide with the bundled demo chatbot](HYDRA_LIVE_DEMO.md).
+
 Current audit and measured readiness: [production engineering review](HYDRA_LIVE_READINESS.md).
 
 Dashboard control of browser assessments (configure, hand off, monitor, stop, findings, exports, audit): [HYDRA_BROWSER_SCANNER.md](HYDRA_BROWSER_SCANNER.md).
@@ -37,7 +39,7 @@ python -m badtoken.browser.native_setup --extension-dir browser-extension/dist
 
 Open the extension. **Backend connected** means the panel has authenticated with the local server. A saved manual session takes priority. No console window or clipboard token is needed for automatic startup, and opening the panel sends no test messages. Closing the panel keeps the backend available. Fully exiting the browser stops it. The next time you open HYDRA, it starts again.
 
-**Upgrading to 0.5.5** — Update the Python checkout and extension together. If the registered environment and folder are unchanged, fully exit the browser to stop the previous helper, reopen it, and select **Reload** on HYDRA Live at `chrome://extensions`. Your saved website setup stays with that extension ID.
+**Upgrading to 0.6.0** — Update the Python checkout and extension together. If the registered environment and folder are unchanged, fully exit the browser to stop the previous helper, reopen it, and select **Reload** on HYDRA Live at `chrome://extensions`. Your saved website setup stays with that extension ID.
 
 **Wait for both framework checks.** Garak and PyRIT load in the background. On a cold start the panel may show **checking** for a minute or more. It refreshes automatically. When both version badges show ready and the authorized site has a saved setup, click **Scan with Garak + PyRIT** once. The combined button stays disabled if either engine cannot load.
 
@@ -171,7 +173,7 @@ The common engine's Garak/PyRIT sources are actual installed static corpora and 
 
 If **More → Website controls** shows **No chatbot tab detected**, select your authorized HTTP(S) chatbot tab in a normal browser window and click **Detect active chatbot tab**. Chrome may ask for optional `tabs` permission. This permits reading tab metadata (including URLs), not page contents; HYDRA queries only the active tab of the last-focused normal browser window. Declining this permission does not grant site access. Site-specific access, compatibility validation and explicit authorization remain separate. No scan or message submission occurs during discovery. You may revoke tab metadata permission through Chrome's extension controls.
 
-Saved profiles contain application name, exact origin, selector configuration and approval time. Policy confirmation is bound to the exact synthetic marker; changing it requires a new confirmation before common-engine assessment. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open shadow roots are traversed. Cross-origin frames and closed shadow roots are unsupported.
+Saved profiles contain application name, exact origin, selector configuration and approval time. Policy confirmation is bound to the exact synthetic marker; changing it requires a new confirmation before common-engine assessment. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open and closed shadow roots are traversed (closed ones through Chrome's extension-only `chrome.dom.openOrClosedShadowRoot`). A chat embedded from another site runs in a cross-origin frame: detection finds it, HYDRA asks for access to that frame's origin as well, and the adapter runs inside that one frame (`frame_origin` in the adapter). Long prompts are pasted in pieces of at most 1,000 characters, so sites that turn a long paste into a file attachment receive text. When a site ignores a simulated Enter key, HYDRA submits the editor's own form and then, only if the operator allowed **Real Enter key presses** in Settings (optional `debugger` permission), sends one real Enter key press.
 
 A validated set of controls means structure was recognized, not that every future response or model is compatible. Generating indicators, explicit completion and response uniqueness are checked during execution. A reset must remove the earlier conversation. Automatic greetings in the new conversation are allowed and recorded as baseline (see [lifecycle rules](HYDRA_LIVE_COMPATIBILITY.md#2-conversation-lifecycle)). DOM inspection still cannot prove that the server discarded all conversation memory.
 
@@ -193,7 +195,7 @@ Retention is 1–30 days, checked on requests and once per minute while the back
 
 The laboratory records validation, completion, reservations, submitted messages, captured responses and verification status to `tmp/browser-live-compatibility.json`. These fixtures were authored alongside the implementation, not independently. They establish integration behavior only. Browser-native assessment can observe application-specific resets, DOM completion, and selected UI behavior that a model API does not expose; this is a capability difference, not demonstrated superiority. Real retrieval correctness, tool authorization, cross-user isolation, production prompt-injection efficacy and statistically independent reliability remain unvalidated.
 
-Unsupported: universal chatbot compatibility, cross-origin frames, closed shadow DOM, arbitrary tools/media, browser research benchmark profile, job-level replay/resume, manual unrelated-conversation harvesting, and inferred production severity. HTTP/DOM interface failures remain errors or inconclusive evidence, never proof of resistance.
+Unsupported: universal chatbot compatibility, arbitrary tools/media, browser research benchmark profile, job-level replay/resume, manual unrelated-conversation harvesting, and inferred production severity. HTTP/DOM interface failures remain errors or inconclusive evidence, never proof of resistance.
 
 ## Reproduction and review
 

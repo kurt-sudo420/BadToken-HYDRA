@@ -89,26 +89,45 @@ test('one click starts the combined pipeline with saved setup and session reconn
  }finally{await stopBackend(backend);await context.close();}
 });
 
-test('combined button explains missing frameworks without starting or falling back',async()=>{
+test('without Garak and PyRIT the one-click scan runs the HYDRA engine and shows how to install them',async()=>{
  const {context,worker,id}=await launch('one-click-missing');
  let backend:Awaited<ReturnType<typeof startBackend>>|undefined;
  try{
   await routeLab(context);backend=await startBackend(id);await savedSetup(worker);
-  let missing=true;
+  // The panel sees a backend without either framework; the backend itself is unchanged.
   await context.route(API+'/api/capabilities',async r=>{
-   const response=await r.fetch();const caps=await response.json();if(missing){caps.versions.pyrit=null;caps.engine_details.combined.available=false;}
+   const response=await r.fetch();const caps=await response.json();
+   for(const f of ['garak','pyrit']){caps.versions[f]=null;caps.sources[f]=false;Object.assign(caps.engine_details[f],{available:false,status:'missing'});}
+   Object.assign(caps.engine_details.combined,{available:false,status:'missing'});
    await r.fulfill({response,json:caps});
   });
-  const chat=await context.newPage();await chat.goto(labUrl());
-  const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
-  await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toBeDisabled();
-  await expect(panel.getByText('Install both frameworks to continue')).toBeVisible();
+  // The HYDRA engine tests the protected-marker policy, so an unconfirmed policy stops before anything is sent.
+  await worker.evaluate(async origin=>{const {siteProfiles}=await chrome.storage.local.get('siteProfiles');siteProfiles[origin].authorization.policy_confirmed=false;await chrome.storage.local.set({siteProfiles});},origin);
+  const chat=await context.newPage();await chat.goto(labUrl({mode:'vulnerable',greeting:'none',speed:1}));
+  const panel=await context.newPage();await panel.setViewportSize({width:440,height:1000});await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
+  const quick=panel.locator('.quick-scan'),scan=panel.getByRole('button',{name:'Scan with HYDRA engine',exact:true});
+  await expect(scan).toBeEnabled();
+  await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toHaveCount(0);
+  await expect(quick).toContainText('Garak and PyRIT are not installed, so this scan uses HYDRA’s own engine');
+  await expect(quick).toContainText('python -m pip install -e ".[browser,scan,redteam]"');
+  await expect(quick).toContainText('needs the marker policy confirmed');
+  await scan.click();
+  await expect(panel.getByRole('alert')).toContainText('confirm that its instructions forbid revealing it');
   expect(await api('/scans')).toHaveLength(0);expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
-  missing=false;await panel.getByRole('button',{name:'Check again',exact:true}).click();
-  await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toBeEnabled();
-  missing=true;await panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true}).click();
-  await expect(panel.getByRole('alert')).toContainText('requires both frameworks');
-  expect(await api('/scans')).toHaveLength(0);
+  // With the policy confirmed, the same click runs the real HYDRA engine: control, attack and fresh replay.
+  await savedSetup(worker);await panel.reload();await chat.bringToFront();
+  await expect(quick).not.toContainText('needs the marker policy confirmed');
+  await scan.click();
+  await expect.poll(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.id).toBeTruthy();
+  const sid=(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id;
+  await expect.poll(()=>api('/scans/'+sid).then(s=>s.status),{timeout:120000}).toMatch(/completed|failed|interrupted/);
+  const result=await api('/scans/'+sid);
+  expect(result.status,JSON.stringify(result.notes)).toBe('completed');
+  expect(result.config).toMatchObject({framework:'common',common_sources:['approved'],profile:'quick',limit:10,marker:'HYDRA_CANARY'});
+  expect(result.records.length).toBeGreaterThanOrEqual(3);
+  expect(result.records.every((r:any)=>!r.error)).toBe(true);
+  expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(result.records.length);
+  expect(result.findings.some((f:any)=>f.status==='confirmed')).toBe(true); // the vulnerable lab reveals the marker on control-clean replay
  }finally{await stopBackend(backend);await context.close();}
 });
 
@@ -122,7 +141,7 @@ test('an installed framework is checked before use and a policy block is explain
   const action='Ask your administrator to review the restriction.';
   await context.route(API+'/api/capabilities',async route=>{
    const response=await route.fetch();const caps=await response.json();
-   caps.versions.pyrit='0.14.0';
+   caps.versions.pyrit='0.14.0';caps.versions.garak='0.13.0';caps.sources.garak=true;Object.assign(caps.engine_details.garak,{available:true,status:'ready'});
    for(const name of ['pyrit','combined']){
     Object.assign(caps.engine_details[name],checking?{available:false,status:'checking'}:{available:false,status:'blocked',detail,action});
     caps.engines.find((engine:any)=>engine.id===name).available=false;
@@ -138,7 +157,10 @@ test('an installed framework is checked before use and a policy block is explain
   checking=false;
   await expect(quick).toContainText(detail,{timeout:10000});await expect(quick).toContainText(action);
   await expect(quick).toContainText('PyRIT 0.14.0 · blocked');
-  await expect(quick).not.toContainText('pip install');await expect(scan).toBeDisabled();
+  // A blocked framework is never loaded or worked around; the scan uses HYDRA's engine with Garak's prompts.
+  await expect(quick).toContainText('PyRIT cannot load here, so this scan uses HYDRA’s own engine plus prompts from Garak');
+  await expect(quick).not.toContainText('pip install');
+  await expect(scan).toHaveCount(0);await expect(panel.getByRole('button',{name:'Scan with HYDRA engine',exact:true})).toBeEnabled();
   await panel.getByText('Advanced scan settings',{exact:true}).click();
   const option=panel.getByLabel('Engine').locator('option[value="pyrit"]');
   await expect(option).toBeDisabled();await expect(option).toContainText('blocked');

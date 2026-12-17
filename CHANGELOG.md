@@ -12,6 +12,36 @@ starts with the repository stabilization work.
 
 ### Fixed
 
+- HYDRA Live: chatbots embedded from another site (cross-origin iframes) can be scanned. Detection finds
+  the chat frame, HYDRA asks for access to that frame's site as well and runs only inside that frame.
+- HYDRA Live: chatbots inside closed shadow roots are detected, picked and scanned.
+- HYDRA Live: long prompts are pasted in pieces of at most 1,000 characters, so sites that turn a long
+  paste into a file attachment receive the prompt as text.
+- HYDRA Live: when a site ignores a simulated Enter key, HYDRA submits the message box's own form, and
+  then, if the operator allowed **Real Enter key presses** in Settings, sends one real Enter key press.
+  Chrome shows its "started debugging this browser" bar while that key press is sent.
+- HYDRA Live: without Garak and PyRIT, the one-click scan runs HYDRA's own engine (control, attack and fresh
+  replay) and shows the command that installs both. Before, the button stayed unavailable.
+- HYDRA Live: **Open Live Demo view** places the chatbot window and the Live Demo window side by side, so
+  Chrome no longer slows the covered chatbot tab; the Live Demo view says when the chatbot tab is hidden.
+- HYDRA Live: in narrow chats, such as chat widgets embedded in a page, setup no longer reports "No assistant
+  reply was observed" when the reply pushes the message box down. A failed setup exchange now lists its
+  layout measurements under **Error details**.
+- HYDRA Live: when Garak or PyRIT is installed but cannot run (for example, blocked by application control),
+  the one-click scan notice says why.
+
+- HYDRA Live 0.6.0: scans no longer fail on chatbots with rich text editors. The adapter types, enters
+  or pastes the prompt as each editor needs and checks that the whole prompt arrived; multi-line prompts
+  rendered as paragraphs are recognized as delivered.
+- HYDRA Live 0.6.0: chatbots without a send button can be scanned (Send method: Enter key).
+- HYDRA Live 0.6.0: when a site ignores a sent message, the request fails after at most 10 seconds with
+  `SUBMIT_NOT_ACCEPTED`, the message box is cleared and nothing is sent again. Before, it waited out the
+  whole response timeout.
+- HYDRA Live 0.6.0: setup now learns the user's message on chatbots that redraw earlier messages while a
+  reply streams. Before, the redrawn greeting was taken for the reply, the user message was not learned, and
+  every scan result stayed heuristic and unconfirmed.
+- HYDRA Live 0.6.0: the side panel checks the active tab again when it gets focus or connects to the backend,
+  so a chatbot tab chosen while the panel was starting is no longer missed.
 - Wheels now include the MITRE ATLAS taxonomy (`badtoken/hydra/atlas_data.json`); before, an installed
   wheel failed with `FileNotFoundError` when mapping findings to ATLAS.
 - Release archives are built from the files committed at one Git revision. Before, the source archive
@@ -25,6 +55,16 @@ starts with the repository stabilization work.
 
 ### Added
 
+- HYDRA Live 0.6.0: **Detect chatbot and scan**, a one-click start on a site without saved setup. After
+  the operator confirms authorization it detects the controls, learns the reply layout with one harmless
+  message, checks the page and starts the Garak + PyRIT scan. When detection is unsure it opens Setup and
+  sends nothing.
+- HYDRA Live 0.6.0: a Live Demo window that shows the running scan beside the chatbot (current test,
+  message sent, streaming reply, ratings, engine decisions, confirmed findings, progress and time), read
+  only from the running scan.
+- A deterministic demo chatbot at `/demo` on the local fixture, started with
+  `python -m badtoken.browser.launch --demo` or `scripts\windows\hydra-demo.cmd`, and a launch guide in
+  [docs/HYDRA_LIVE_DEMO.md](docs/HYDRA_LIVE_DEMO.md).
 - `test` and `dev` extras (`pip install -e ".[test]"`, `".[dev]"`).
 - `scripts/run_tests.py`, which reports every test outcome and groups skips by cause.
 - `scripts/check_generated_assets.py`, `scripts/check_doc_links.py` and a manifest-driven

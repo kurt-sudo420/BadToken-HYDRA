@@ -35,10 +35,17 @@ export function backend(port:number,token:string){
  };
 }
 
+// A chat embedded from another site is driven inside its frame: messages for that tab go to that frame only.
+export type FrameRoute={frameId:number;origin:string};
+const routes=new Map<number,FrameRoute>();
+export function setFrameRoute(tab:number,route?:FrameRoute){if(route)routes.set(tab,route);else routes.delete(tab);}
+export function frameRoute(tab:number){return routes.get(tab);}
+
 // Message the content adapter; structured adapter errors are rethrown with their diagnostic.
 export async function page<T=any>(tab:number,message:Record<string,unknown>):Promise<T> {
  let reply:any;
- try{reply=await chrome.tabs.sendMessage(tab,message);}
+ const route=routes.get(tab);
+ try{reply=await (route?chrome.tabs.sendMessage(tab,message,{frameId:route.frameId}):chrome.tabs.sendMessage(tab,message));}
  catch{throw new HydraError('TARGET_CHANGED','The chatbot page is not reachable; reload it or detect the tab again');}
  if(reply&&typeof reply==='object'&&reply.error){
   throw new PanelError(reply.diagnostic??classify(String(reply.error)));

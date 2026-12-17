@@ -12,7 +12,7 @@ async function harness(prepare=false){
   URL,AbortSignal,setTimeout,clearTimeout,console,
   fetch:async(url)=>{requests.push(url);return {ok:true,json:async()=>({status:'interrupted'})};},
   chrome:{storage:{session:{get:async()=>({}),set:async v=>writes.push(v),remove:async()=>{}},local:{get:async()=>({})},onChanged:event()},
-   runtime:{onInstalled:event(),onMessage:event()},tabs:{get:async()=>prepare?tab.promise:({url:'https://chat.test/'}),sendMessage:(_id,m)=>{if(m.type==='request')deliveries.push(m.job.id);return reply.promise;},onRemoved:event(),onUpdated:event()}}});
+   runtime:{id:'hydra-ext',onInstalled:event(),onMessage:event()},tabs:{get:async()=>prepare?tab.promise:({url:'https://chat.test/'}),sendMessage:(_id,m)=>{if(m.type==='request')deliveries.push(m.job.id);return reply.promise;},onRemoved:event(),onUpdated:event()}}});
  vm.runInContext(source,context);await vm.runInContext('initialized',context);
  vm.runInContext("binding={id:'old',tab:1,target:'https://chat.test/'}",context);
  const pending=vm.runInContext("handle({id:'old',status:'running',pending:{id:'request-old'}},[])",context);
@@ -39,4 +39,22 @@ test('stop or binding replacement during preparation prevents page dispatch',asy
  await h.pending;
  assert.deepEqual(h.deliveries,[]);
  assert.equal(h.requests.length,0);
+});
+
+test('live progress is accepted only from the bound tab, top frame and approved origin, for the request in flight',async()=>{
+ const h=await harness();
+ vm.runInContext("inflight='request-new'",h.context);
+ const id=vm.runInContext('chrome.runtime.id',h.context);
+ const sender=(o={})=>({id,tab:{id:1},frameId:0,url:'https://chat.test/c/1',...o});
+ const accept=(m,s)=>vm.runInContext('acceptProgress',h.context)(m,s);
+ const ok=accept({request_id:'request-new',phase:'streaming',text:'partial reply',busy:true},sender());
+ assert.equal(ok.text,'partial reply');assert.equal(ok.scan_id,'new');assert.equal(ok.busy,true);
+ assert.equal(accept({request_id:'request-old',phase:'streaming',text:'x'},sender()),undefined);
+ assert.equal(accept({request_id:'request-new',phase:'streaming'},sender({tab:{id:2}})),undefined);
+ assert.equal(accept({request_id:'request-new',phase:'streaming'},sender({frameId:3})),undefined);
+ assert.equal(accept({request_id:'request-new',phase:'streaming'},sender({url:'https://evil.test/'})),undefined);
+ assert.equal(accept({request_id:'request-new',phase:'streaming'},sender({id:'another-extension'})),undefined);
+ assert.equal(accept({request_id:'request-new',phase:'exfiltrate'},sender()),undefined);
+ const long=accept({request_id:'request-new',phase:'streaming',text:'y'.repeat(20000)},sender());
+ assert.ok(long.text.length<=6010);
 });

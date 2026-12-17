@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HYDRA Live",
-  "version": "0.5.5",
+  "version": "0.6.0",
   "minimum_chrome_version": "116",
   "description": "Browser-native assessments of explicitly authorized chatbot applications with shared HYDRA verification.",
   "permissions": [
@@ -35,6 +35,7 @@
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:8766 http://127.0.0.1:8767 http://127.0.0.1:8768 http://127.0.0.1:8769 ws://127.0.0.1:8766 ws://127.0.0.1:8767 ws://127.0.0.1:8768 ws://127.0.0.1:8769"
   },
   "optional_permissions": [
-    "tabs"
+    "tabs",
+    "debugger"
   ]
 }

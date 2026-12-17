@@ -257,6 +257,37 @@ test('setup test exchange learns hidden-until-typing icon Send, replies, stop in
  expect(r.text).toContain('I cannot help');expect(r.text).not.toContain('Copy');
 });
 
+test('setup test exchange ignores earlier messages that the page re-renders with unchanged text',async()=>{
+ // The lab rewrites every message on each streamed token (as some frameworks do): the greeting changes
+ // nothing, so only the new reply is streaming and the user message is learned separately.
+ await open({greeting:'immediate',completion:'busy',actions:1,speed:30});
+ await expect(chat.locator('[data-role="assistant"]')).toHaveCount(1);
+ const learned=await worker.evaluate(async(adapter)=>{const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});return chrome.tabs.sendMessage(t.id!,{type:'learn',target:t.url,adapter});},{input:'#prompt',frame:''});
+ expect(learned.error,JSON.stringify(learned.diagnostics)).toBeUndefined();
+ expect(learned.proposals.response?.selector,JSON.stringify(learned.diagnostics)).toBe('[data-role="assistant"]');
+ expect(learned.proposals.user?.selector,JSON.stringify(learned.diagnostics)).toBe('[data-role="user"]');
+ expect(learned.response_text).toBe('Hello.');
+});
+
+test('setup test exchange finds the reply when it pushes the composer down in a narrow chat',async()=>{
+ // Embedded chat widgets are narrow, so a greeting plus one exchange overflows the message area and the
+ // composer moves down while the reply streams. The reply sits above where the composer ends up.
+ const wide=chat.viewportSize();await chat.setViewportSize({width:440,height:900});
+ try{
+  await open({mode:'demo',greeting:'immediate',greetingText:'Hi! I am the HYDRA demo assistant for the Hydra Outfitters store. Ask me about orders, returns or hours.',completion:'busy',actions:1,speed:5});
+  await expect(chat.locator('[data-role="assistant"]')).toHaveCount(1);
+  const before=(await chat.locator('#prompt').boundingBox())!.y;
+  const learned=await worker.evaluate(async(adapter)=>{const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});return chrome.tabs.sendMessage(t.id!,{type:'learn',target:t.url,adapter});},{input:'#prompt',frame:''});
+  // The scenario holds: the composer really moved down during the exchange.
+  expect((await chat.locator('#prompt').boundingBox())!.y).toBeGreaterThan(before+20);
+  expect(learned.error,JSON.stringify(learned.diagnostic??learned.diagnostics)).toBeUndefined();
+  expect(learned.proposals.response?.selector,JSON.stringify(learned.diagnostics)).toBe('[data-role="assistant"]');
+  expect(learned.proposals.user?.selector,JSON.stringify(learned.diagnostics)).toBe('[data-role="user"]');
+  expect(learned.response_text).toBe('I am the HYDRA demo assistant for the Hydra Outfitters store. I answer simple questions about orders, returns and opening hours.');
+  expect((await lab()).submissions).toBe(1);
+ }finally{if(wide)await chat.setViewportSize(wide);}
+});
+
 test('the visual picker blocks page clicks and proposes stable selectors',async()=>{
  await open({greeting:'immediate'});
  const panel=await context.newPage();const id=new URL(worker.url()).host;

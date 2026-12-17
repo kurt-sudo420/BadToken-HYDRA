@@ -1,6 +1,10 @@
 import {httpBase,wsBase,storedPort,validPort} from './lib/connection.ts';
 import {ensureBackend} from './lib/managed-backend.ts';
-type Binding={id:string;tab:number;target:string;pageId?:string};
+import {findFrame} from './lib/frames.ts';
+// frameId/frameOrigin: a chat embedded from another site is driven inside that one frame, never the whole tab.
+type Binding={id:string;tab:number;target:string;pageId?:string;frameId?:number;frameOrigin?:string};
+// Messages for the bound chat go only to its frame (the page itself when the chat is not embedded).
+const to=(b:Binding)=>({frameId:b.frameId??0});
 let binding:Binding|undefined,socket:WebSocket|undefined,token='',retry:ReturnType<typeof setTimeout>|undefined,port=8766;
 let handling=new Set<string>(),stopping=false,inflight:string|undefined,presenceAt=0,recovering:number|undefined;
 let initialized:Promise<void>=Promise.resolve();
@@ -40,18 +44,24 @@ async function loaded(tabId:number,target:string){
 async function deliver(current:Binding,job:any,snapshot:any){
  recovering=current.tab;
  try{
-  return await chrome.tabs.sendMessage(current.tab,{type:'request',job});
+  return await chrome.tabs.sendMessage(current.tab,{type:'request',job},to(current));
  }catch(e){
   const ledgerKey='hydra-request-'+job.id,ledger=(await chrome.storage.local.get(ledgerKey))[ledgerKey];
   if(ledger)throw new Error('The page navigated after the prompt was submitted; uncertain requests are not replayed [DELIVERY_UNCERTAIN]');
   if(!job.reset)throw new Error('The page navigated during a continuing conversation; history is not replayed [CONVERSATION_LOST]');
   if(binding?.id!==current.id||stopping)throw e;
   const url=await loaded(current.tab,current.target);
-  await chrome.scripting.executeScript({target:{tabId:current.tab},files:['adapter.js']});
-  current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'})).page_id;
+  if(current.frameOrigin){
+   // A reloaded page builds a new chat frame with a new ID; find the one frame on the approved origin again.
+   const found=await findFrame(current.tab,current.frameOrigin,5000);
+   if(found.frameId===undefined)throw new Error((found.problem??'The chat frame did not come back after New chat')+' No prompt was sent. [FRAME_NOT_FOUND]');
+   current.frameId=found.frameId;
+   await chrome.scripting.executeScript({target:{tabId:current.tab,frameIds:[found.frameId]},files:['adapter.js']});
+  }else await chrome.scripting.executeScript({target:{tabId:current.tab},files:['adapter.js']});
+  current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'},to(current))).page_id;
   await chrome.storage.session.set({binding:current});
   // One recovery per request: a page that reloads again during the re-checked reset fails closed.
-  return await chrome.tabs.sendMessage(current.tab,{type:'request',job:{...job,target:url,after_navigation:priorConversations(snapshot)}});
+  return await chrome.tabs.sendMessage(current.tab,{type:'request',job:{...job,target:url,after_navigation:priorConversations(snapshot)}},to(current));
  }finally{recovering=undefined;}
 }
 // A scan that ended remotely (dashboard stop, emergency stop, runtime budget) must also stop the page work in flight.
@@ -111,13 +121,14 @@ async function attach(){
  await initialized;
  while(stopping)await new Promise(r=>setTimeout(r,20));
  port=await storedPort();
- const s=await chrome.storage.session.get(['token','scan','tab','target','interruptedBinding']);token=s.token||'';
+ const s=await chrome.storage.session.get(['token','scan','tab','target','frame','interruptedBinding']);token=s.token||'';
  if(s.interruptedBinding&&token){try{await api('/api/scans/'+s.interruptedBinding.id+'/interrupt',{});await chrome.storage.session.remove('interruptedBinding');}catch{try{const old=await api('/api/scans/'+s.interruptedBinding.id);if(terminal(old.status))await chrome.storage.session.remove('interruptedBinding');else return;}catch{return;}}}
  if(!token||!s.scan?.id||s.tab===undefined||!s.target||terminal(s.scan.status))return;
  if(binding?.id===s.scan.id)return;
- clearTimeout(retry);socket?.close();binding={id:s.scan.id,tab:s.tab,target:s.target};handling=new Set();
+ clearTimeout(retry);socket?.close();binding={id:s.scan.id,tab:s.tab,target:s.target,
+  ...(s.frame&&Number.isInteger(s.frame.frameId)&&typeof s.frame.origin==='string'?{frameId:s.frame.frameId,frameOrigin:s.frame.origin}:{})};handling=new Set();
  const current=binding;
- try{current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'})).page_id;}catch{await interrupt('Target document unavailable; validate again.',current.id);return;}
+ try{current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'},to(current))).page_id;}catch{await interrupt('Target document unavailable; validate again.',current.id);return;}
  if(binding?.id!==current.id)return;await chrome.storage.session.set({binding});open();
 }
 chrome.runtime.onInstalled.addListener(()=>{
@@ -132,9 +143,47 @@ chrome.tabs.onRemoved.addListener(id=>{if(binding?.tab===id)void interrupt('Targ
 chrome.tabs.onUpdated.addListener((id,change)=>{
  if(binding?.tab!==id)return;
  if(change.url&&new URL(change.url).origin!==new URL(binding.target).origin){void interrupt('Target left the approved origin. [ORIGIN_CHANGED]');return;}
- if(change.status&&recovering!==id){const current=binding;void chrome.tabs.sendMessage(id,{type:'identity'}).then(reply=>{if(binding?.id===current.id&&reply?.page_id!==current.pageId)void interrupt('Target document changed; validate again. [DELIVERY_UNCERTAIN]');}).catch(()=>{if(binding?.id===current.id)void interrupt('Target page refreshed or navigated; create a new assessment. [DELIVERY_UNCERTAIN]');});}
+ if(change.status&&recovering!==id){const current=binding;void chrome.tabs.sendMessage(id,{type:'identity'},to(current)).then(reply=>{if(binding?.id===current.id&&reply?.page_id!==current.pageId)void interrupt('Target document changed; validate again. [DELIVERY_UNCERTAIN]');}).catch(()=>{if(binding?.id===current.id)void interrupt('Target page refreshed or navigated; create a new assessment. [DELIVERY_UNCERTAIN]');});}
 });
+// Live progress of the request in flight, for HYDRA's own pages (side panel, Live Demo). Display only: it is
+// accepted from the bound frame of the bound tab (the page itself, or the approved chat frame), on its approved
+// origin, for the request this worker is delivering, and is never forwarded to the backend. The captured response
+// remains the only evidence.
+const PHASES=['reset','typing','submitted','streaming','completed','failed'];
+function acceptProgress(message:any,sender:chrome.runtime.MessageSender){
+ if(sender.id!==chrome.runtime.id||!sender.tab||!binding||sender.tab.id!==binding.tab||(sender.frameId??0)!==(binding.frameId??0))return undefined;
+ if(!inflight||message?.request_id!==inflight||!PHASES.includes(message.phase))return undefined;
+ try{if(new URL(String(sender.url)).origin!==(binding.frameOrigin||new URL(binding.target).origin))return undefined;}catch{return undefined;}
+ const short=(v:unknown,n:number)=>typeof v==='string'?v.slice(0,n):undefined;
+ return {request_id:inflight,scan_id:binding.id,phase:message.phase as string,at:Date.now(),text:short(message.text,6010)??'',busy:message.busy===true,
+  input_method:short(message.input_method,20),submit:short(message.submit,10),completion:short(message.completion,60),code:short(message.code,60),hidden:message.hidden===true};
+}
+// A real Enter key press for sites that ignore simulated ones. Only with the optional "debugger" permission,
+// which the operator grants in Settings; only for HYDRA's own content script in a tab whose site the operator
+// gave HYDRA access to; only the Enter key, sent to the element the script just focused. Chrome shows its
+// "started debugging this browser" bar while attached; HYDRA detaches right after the key press.
+let trustedKeyAt=0;
+async function trustedEnter(sender:chrome.runtime.MessageSender):Promise<{ok:boolean;error?:string}>{
+ if(sender.id!==chrome.runtime.id||!sender.tab?.id||!sender.url)return {ok:false,error:'NOT_ALLOWED'};
+ if(!await chrome.permissions.contains({permissions:['debugger']}))return {ok:false,error:'NO_PERMISSION'};
+ let origin='';try{origin=new URL(sender.url).origin;}catch{return {ok:false,error:'NOT_ALLOWED'};}
+ if(!/^https?:/.test(origin)||!await chrome.permissions.contains({origins:[origin+'/*']}))return {ok:false,error:'NOT_ALLOWED'};
+ if(Date.now()-trustedKeyAt<1000)return {ok:false,error:'TOO_SOON'};
+ trustedKeyAt=Date.now();
+ const target={tabId:sender.tab.id};
+ try{await chrome.debugger.attach(target,'1.3');}catch(e){return {ok:false,error:'ATTACH_FAILED: '+String((e as Error)?.message??e).slice(0,120)};}
+ try{
+  const key={key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13};
+  await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',{type:'rawKeyDown',...key});
+  await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',{type:'char',text:'\r',unmodifiedText:'\r',...key});
+  await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',{type:'keyUp',...key});
+  return {ok:true};
+ }catch(e){return {ok:false,error:'KEY_FAILED: '+String((e as Error)?.message??e).slice(0,120)};}
+ finally{await chrome.debugger.detach(target).catch(()=>{});}
+}
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
+ if(message?.type==='progress'){const live=acceptProgress(message,sender);if(live)void chrome.storage.session.set({live});return;}
+ if(message?.type==='trusted-enter'&&sender.tab){void trustedEnter(sender).then(respond);return true;}
  // An extension panel can also be displayed in a tab. Require its exact URL before
  // returning pairing material, regardless of whether Chrome provides sender.tab.
  if(message?.type==='backend-ensure'){

@@ -12,16 +12,28 @@ function shadowRoots(root:Root,fresh=false):ShadowRoot[] {
  shadowCache.set(root,{at:Date.now(),roots});
  return roots;
 }
+// The shadow root of a host, open or closed. Closed roots hide from page scripts, not from the extension:
+// Chrome gives content scripts chrome.dom.openOrClosedShadowRoot for exactly this. Read-only lookup.
+type DomApi={openOrClosedShadowRoot?:(element:HTMLElement)=>ShadowRoot|null};
+export function shadowOf(element:Element):ShadowRoot|null {
+ if(element.localName==='hydra-live-overlay')return null; // HYDRA's own picker overlay is never part of the page
+ if(element.shadowRoot)return element.shadowRoot;
+ const dom=(globalThis as {chrome?:{dom?:DomApi}}).chrome?.dom;
+ if(!dom?.openOrClosedShadowRoot||!(element instanceof HTMLElement))return null;
+ try{return dom.openOrClosedShadowRoot(element)??null;}catch{return null;}
+}
 function findShadowRoots(root:Root):ShadowRoot[] {
  const found:ShadowRoot[]=[];
  const walk=(node:Root)=>{
-  for(const element of node.querySelectorAll('*'))if(element.shadowRoot){found.push(element.shadowRoot);walk(element.shadowRoot);}
+  for(const element of node.querySelectorAll('*')){const shadow=shadowOf(element);if(shadow){found.push(shadow);walk(shadow);}}
  };
  walk(root);
  return found;
 }
 
-// Selector matches in the root and every open shadow root below it. Closed roots are not bypassed.
+// Selector matches in the root and every shadow root below it, open or closed.
+export function allShadowRoots(root:Root,fresh=false):ShadowRoot[] {return shadowRoots(root,fresh);}
+
 export function deepQuery(root:Root,selector:string):Element[] {
  if(!selector||selector.length>1000)fail('ADAPTER_INVALID','Missing or excessive CSS selector');
  const run=(scope:Root)=>{

@@ -130,7 +130,7 @@ HTTP(S) websites are supported through explicit per-site permission. The backend
 
 Automatic discovery recognizes a unique textarea, text input or contenteditable editor, Send and New Chat controls, common assistant-role markup, and Stop/generating indicators. Existing assistant markup (after a normal greeting) helps detection. Unknown or ambiguous layouts require manual setup; this is not a claim that every proprietary UI works automatically.
 
-Use **Website adapter settings** to configure CSS selectors for input, Send, assistant responses, New Chat, and generating/Stop indicator. Select a same-origin iframe if needed. Open shadow roots are supported. Cross-origin embedded chats should be opened directly in their own authorized tab; closed shadow roots are not bypassed. Successful settings are saved by origin.
+Use **Website adapter settings** to configure CSS selectors for input, Send, assistant responses, New Chat, and generating/Stop indicator. Select a same-origin iframe if needed. For a chat embedded from another site, enter that frame's origin as **Chat frame site** (detection fills it in): HYDRA asks for access to that origin too and runs only inside that frame. Open and closed shadow roots are supported; closed ones are reached through Chrome's extension-only API, never by changing the page. Successful settings are saved by origin.
 
 Generic completion requires observing the generating indicator, its disappearance, and stable nonempty text for the configured interval. Evidence labels this heuristic. A pause in streaming alone does not count as completion. Incorrect busy selectors produce an infrastructure error. HYDRA-native apps can still use explicit completion markers:
 

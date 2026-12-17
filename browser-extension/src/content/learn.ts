@@ -4,8 +4,10 @@
 // the page actually does. Every proposal is validated against the observed exchange.
 import {fail} from '../lib/diagnostics.ts';
 import {norm,messageScope} from '../lib/lifecycle.ts';
-import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,type Proposal} from './selectors.ts';
+import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,allShadowRoots,type Proposal} from './selectors.ts';
 import {bestSend,composerSend} from './discovery.ts';
+import {sameText} from '../lib/editor.ts';
+const editorText=(e:HTMLElement)=>e.tagName==='INPUT'||e.tagName==='TEXTAREA'?(e as HTMLInputElement).value:e.innerText??'';
 
 export type Learned={selector:string;evidence:string;matches?:number};
 export type LearnReport={diagnostics?:Record<string,unknown>;prompt:string;response_text:string;elapsed_ms:number;
@@ -25,6 +27,9 @@ const inControl=(e:Element|null)=>{for(let x=e;x;x=x.parentElement)if(x.matches(
 // Visible prose length, excluding labels of small controls such as Copy or Regenerate.
 const proseOf=(n:Node):number=>n.nodeType===3?(inControl(n.parentElement)?0:(n.textContent??'').trim().length):
  n instanceof Element?(isControl(n)||(n instanceof HTMLElement&&n.hidden)?0:[...n.childNodes].reduce((sum,c)=>sum+proseOf(c),0)):0;
+// A childList mutation that removed exactly the text it added (textContent rewritten with the same value).
+const unchanged=(r:MutationRecord)=>r.removedNodes.length>0&&
+ [...r.removedNodes].map(n=>n.textContent??'').join('')===[...r.addedNodes].map(n=>n.textContent??'').join('');
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
 
 // Stop/generating indicators: labelled "Stop…", named stop-button/stop-btn (class, id or test id),
@@ -55,7 +60,7 @@ function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hi
 }
 
 export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt:string;timeoutMs:number;
- setInput:(el:HTMLElement,text:string)=>void;cancelled:()=>boolean}):Promise<LearnReport> {
+ setInput:(el:HTMLElement,text:string)=>Promise<string>|void;submit?:'click'|'enter';pressEnter?:(el:HTMLElement)=>void;enterFallback?:(el:HTMLElement,tried:string[])=>Promise<string>;cancelled:()=>boolean}):Promise<LearnReport> {
  const {doc,input,prompt}=o,started=Date.now(),warnings:string[]=[];
  const urlBefore=doc.location.pathname+doc.location.search;
  const stopBefore=new Set(stopCandidates(doc).filter(visible));
@@ -68,35 +73,56 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    for(const n of r.addedNodes)if(n instanceof Element){record(n);n.querySelectorAll('*').forEach(record);}
    // Where text lands while generating: token streams mutate the reply's content subtree. Labels of
    // controls (Copy, Regenerate) are interface chrome, never reply text.
-   const target=r.type==='characterData'?(inControl(r.target.parentElement)?null:r.target.parentElement):
-    r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)?r.target as Element:null;
+   // Re-renders that write back unchanged text (a framework resetting every message on each token)
+   // are not streaming: only text that actually changed locates the reply.
+   const target=r.type==='characterData'?(inControl(r.target.parentElement)||r.oldValue===r.target.textContent?null:r.target.parentElement):
+    r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)&&!unchanged(r)?r.target as Element:null;
    if(target)textTargets.push({element:target,at:Date.now()});
   }
  });
- observer.observe(doc.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']});
+ const watchOptions:MutationObserverInit={subtree:true,childList:true,characterData:true,characterDataOldValue:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']};
+ observer.observe(doc.body,watchOptions);
+ // Chat UIs built from web components render inside shadow roots (open or closed), which a document
+ // observer does not see into: watch each root, including roots attached while the reply streams.
+ const watched=new Set<ShadowRoot>();
+ const watchShadows=(fresh:boolean)=>{for(const r of allShadowRoots(doc,fresh))if(!watched.has(r)){watched.add(r);observer.observe(r,watchOptions);}};
+ watchShadows(true);
+ const pageText=()=>(doc.body.textContent??'').length+[...watched].reduce((n,r)=>n+(r.host.isConnected?(r.textContent??'').length:0),0);
  try{
-  o.setInput(input,prompt);await sleep(400);
+  const typed=await o.setInput(input,prompt);
+  if(typed==='')fail('EDITOR_REJECTED','The editor did not accept the test message; nothing was sent',{selector:undefined});
+  await sleep(400);
+  const enter=o.submit==='enter'&&!!o.pressEnter;
   // Send buttons often appear only once the editor holds text.
   let sendSelector=o.send,sendElement:Element|undefined,sendEvidenceOverride='';
   const existing=sendSelector?outermost(deepQuery(doc,sendSelector)).filter(visible):[];
   if(existing.length===1)sendElement=existing[0];
+  else if(enter)sendSelector='';
   else{
    const best=bestSend(doc,input)??composerSend(doc,input);
    if(!best)fail('SEND_NOT_FOUND','No send control could be identified after typing; pick it with the visual picker. Nothing was sent',{selector:sendSelector||undefined});
    sendSelector=best.selector;sendElement=outermost(deepQuery(doc,sendSelector)).filter(visible)[0];
    if('evidence' in best)sendEvidenceOverride=best.evidence;
   }
-  if((sendElement as HTMLButtonElement).disabled)fail('SEND_DISABLED','Send control stayed disabled after typing; nothing was sent',{selector:sendSelector});
+  if(sendElement&&!enter&&(sendElement as HTMLButtonElement).disabled)fail('SEND_DISABLED','Send control stayed disabled after typing; nothing was sent',{selector:sendSelector});
   const sendEvidence=existing.length===1?'configured selector':sendEvidenceOverride||'appeared after typing; highest-scoring send control';
   const column=input.getBoundingClientRect(),composer=input.closest('form')??input.parentElement;
   const key=norm(prompt).slice(0,120);
   const firstVisible=new Map<Element,number>();
   for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,0);
-  const sent=Date.now();(sendElement as HTMLElement).click();
+  const sent=Date.now();
+  if(enter)o.pressEnter!(input);else (sendElement as HTMLElement).click();
   const busy=new Map<Element,{first:number;last:number;selector:string}>();let sendHidden=false,grew=false;
-  const sizeAtSend=(doc.body.textContent??'').length;
+  const sizeAtSend=pageText();
+  const tried:string[]=[];let lastAttempt=sent,taken=false;
   while(Date.now()-sent<o.timeoutMs){
    if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
+   // A site that ignored the simulated Enter still holds the test message and shows nothing new:
+   // try its form, then a real Enter key press (see enterFallback in the adapter), each once.
+   if(enter&&!taken&&o.enterFallback&&Date.now()-lastAttempt>1200){
+    if(!sameText(editorText(input),prompt)||busy.size||pageText()>sizeAtSend+key.length+20)taken=true;
+    else if(await o.enterFallback(input,tried))lastAttempt=Date.now();
+   }
    for(const e of stopCandidates(doc))if(visible(e)&&!stopBefore.has(e)){
     const b=busy.get(e);
     // Name it while it exists: many apps remove (not hide) the stop control when generation ends.
@@ -104,14 +130,15 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     const selector=b?.selector??(l?e.tagName.toLowerCase()+'[aria-label="'+l.replace(/"/g,'\\"')+'"]':t?'[data-testid="'+t.replace(/"/g,'\\"')+'"]':stableSelector(e).selector);
     busy.set(e,{first:b?.first??Date.now(),last:Date.now(),selector});
    }
-   if(!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
+   if(sendSelector&&!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
    const busyNow=[...busy.keys()].some(e=>e.isConnected&&visible(e));
    // When each per-message action first became visible; compared later with the reply's last token.
    for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(!firstVisible.has(b)&&AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,Date.now());
    const quiet=Date.now()-lastMutation;
    // Slow local models can take many seconds before the first token: never conclude on silence
    // alone until a generating indicator or reply growth has actually been seen.
-   if(!grew&&(doc.body.textContent??'').length>sizeAtSend+key.length+20)grew=true;
+   watchShadows(false);
+   if(!grew&&pageText()>sizeAtSend+key.length+20)grew=true;
    if(busy.size&&!busyNow&&quiet>1500)break;
    if(!busy.size&&grew&&quiet>4000)break;
    await sleep(100);
@@ -121,7 +148,10 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   await sleep(600);
   // Elements added by the exchange, inside the chat column (excludes sidebars and the composer).
   // Messages sit over the composer: the element's horizontal centre lies within the message box column.
-  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect(),c=(r.left+r.right)/2;return c>=column.left-40&&c<=column.right+40&&r.bottom<=column.top+5;};
+  // Where the composer is now, measured together with the messages: in a narrow chat (an embedded widget) the
+  // exchange often pushes the composer down, so its position before Send would cut off the new reply.
+  const composerTop=(input.isConnected?input.getBoundingClientRect():column).top;
+  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect(),c=(r.left+r.right)/2;return c>=column.left-40&&c<=column.right+40&&r.bottom<=composerTop+5;};
   const editors=deepQuery(doc,'textarea,[contenteditable="true"],[contenteditable=""]');
   const exchange=[...added.keys()].filter(e=>e.isConnected&&visible(e)&&!e.contains(input)&&!(composer&&composer.contains(e))&&
    !editors.some(x=>e.contains(x)||x.contains(e)||(x.closest('form')?.contains(e)??false))&&inColumn(e));
@@ -175,12 +205,12 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // Structural diagnostics for unfamiliar interfaces (element descriptions and counts only).
   const diagnostics={exchange:exchange.length,candidates:candidates.length,bursts:bursts.map(b=>b.length),streamed:streamed.length,
    anchor:anchor?describe(anchor):null,userInner:userInner?describe(userInner):null,userBox:userBox?describe(userBox):null,
-   column:[Math.round(column.left),Math.round(column.right),Math.round(column.top)],
+   column:[Math.round(column.left),Math.round(column.right),Math.round(column.top),Math.round(composerTop)],
    streamedVisible:streamed.filter(visible).length,holds:holds.slice(0,4).map(describe),
    firstBurst:burst.slice(0,6).map(t=>describe(t.element)+(visible(t.element)?'':' (hidden)'))};
   const replyRoot=lca(streamed)??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
   if(replyRoot&&!lca(streamed))warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
-  if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry');
+  if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry',{detail:JSON.stringify(diagnostics)});
   const climb=(start:Element,stop:(p:Element)=>boolean)=>{
    const chain=[start];let e=start;
    for(let i=0;i<8&&e.parentElement&&e.parentElement!==doc.body&&!stop(e.parentElement);i++){e=e.parentElement;chain.push(e);}
@@ -223,7 +253,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const urlAfter=doc.location.pathname+doc.location.search;
   return {diagnostics,prompt,response_text:norm(shown(replyRoot)).slice(0,500),elapsed_ms:Date.now()-started,warnings,
    proposals:{
-    send:{selector:sendSelector,evidence:sendEvidence},
+    send:sendSelector?{selector:sendSelector,evidence:enter?'configured selector (sent with Enter)':sendEvidence}:undefined,
     response:response?{selector:response.selector,matches:response.matches,evidence:'contains the streamed reply ('+describe(response.element)+')'}:undefined,
     user:user?{selector:user.selector,matches:user.matches,evidence:'shows the submitted test message'}:undefined,
     busy:busyProposal,done_selector:done,

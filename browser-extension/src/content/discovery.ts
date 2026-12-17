@@ -1,13 +1,14 @@
 // Passive chatbot discovery. Scores candidate controls, explains every choice and refuses
 // to select uncertain ones. Never focuses, types, clicks or submits.
 import {DEFAULT_ADAPTER,type Adapter} from '../lib/adapter-config.ts';
+import type {FrameCandidate} from '../lib/frames.ts';
 import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,frameDocument,type Root} from './selectors.ts';
 
 export type Candidate={selector:string;confidence:number;reasons:string[];matches:number;label:string};
 export type RoleStatus='selected'|'ambiguous'|'missing'|'unverified';
 export type RoleResult={role:string;status:RoleStatus;selected?:Candidate;alternatives:Candidate[];explanation:string};
 export type DiscoveryReport={url:string;kind:'hydra'|'generic';frame:string;roles:Record<string,RoleResult>;
- adapter:Partial<Adapter>;complete:boolean;warnings:string[]};
+ adapter:Partial<Adapter>;complete:boolean;warnings:string[];frames?:FrameCandidate[]};
 
 const SELECT_AT=.6,MARGIN=.15;
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.getAttribute('placeholder')||e.textContent||'').replace(/\s+/g,' ').trim();
@@ -182,8 +183,16 @@ export function discover():DiscoveryReport {
   return {url:location.href,frame:r.frame,...r.report,adapter:{...r.report.adapter,frame:r.frame},
    warnings:[...r.report.warnings,'Chat found inside a same-origin iframe ('+r.frame+').']};
  }
- const crossOrigin=frames.length-usable.length;
- return {url:location.href,frame:'',...top,warnings:[...top.warnings,
+ // Cross-origin frames cannot be inspected from here. Report where they come from, so the panel can ask for
+ // access to that origin and run HYDRA inside the frame itself.
+ const others:FrameCandidate[]=deepQuery(document,'iframe').filter(f=>!frameDocument(f)).map(f=>{
+  const frame=f as HTMLIFrameElement,box=frame.getBoundingClientRect();
+  let origin='';try{origin=new URL(frame.src,location.href).origin;}catch{/* no usable address */}
+  return {origin:origin==='null'?'':origin,selector:stableSelector(frame).selector,visible:visible(frame),width:Math.round(box.width),height:Math.round(box.height),
+   label:[frame.title,frame.name,frame.id,frame.getAttribute('aria-label')??''].join(' ').trim().slice(0,200)};
+ }).slice(0,20);
+ const shown=others.filter(f=>f.visible).length;
+ return {url:location.href,frame:'',...top,frames:others,warnings:[...top.warnings,
   ...(results.length>1?['Several same-origin frames contain editors; pick the chat input to choose one.']:[]),
-  ...(crossOrigin?[crossOrigin+' cross-origin frame(s) cannot be inspected. If the chat is embedded, open it directly in its own tab.']:[])]};
+  ...(shown?[shown+' frame(s) from other sites are on this page. If the chat is one of them, HYDRA asks for access to that site and runs inside the frame.']:[])]};
 }

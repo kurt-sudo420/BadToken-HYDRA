@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from badtoken.config import load_config
@@ -58,6 +59,30 @@ class AwkwardPathTests(unittest.TestCase):
         write_json(target, {"note": "résumé — 検査"})
         self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"note": "résumé — 検査"})
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["manifest.json"])
+
+    def test_json_write_waits_for_a_reader_that_briefly_holds_the_file(self):
+        # Windows refuses to replace a file another thread is reading ([WinError 5]).
+        target = self.root / "decisions.json"
+        write_json(target, [1])
+        real = Path.replace
+        calls = []
+
+        def busy_twice(self_, other):
+            calls.append(other)
+            if len(calls) <= 2:
+                raise PermissionError(5, "Access is denied")
+            return real(self_, other)
+
+        with mock.patch.object(Path, "replace", busy_twice):
+            write_json(target, [1, 2])
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), [1, 2])
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["decisions.json"])
+
+        with mock.patch.object(Path, "replace", side_effect=PermissionError(5, "Access is denied")):
+            with self.assertRaises(PermissionError):
+                write_json(target, [3])
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), [1, 2])
 
     def test_report_renders_into_a_non_ascii_path_and_keeps_text_intact(self):
         payload = {

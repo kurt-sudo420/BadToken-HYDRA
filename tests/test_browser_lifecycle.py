@@ -237,6 +237,15 @@ class LifecycleAPITests(unittest.TestCase):
                 ScanConfig(**base, adapter={**generic, **bad})
         with self.assertRaisesRegex(ValidationError, "ADAPTER_INCOMPATIBLE"):
             ScanConfig(**base, adapter={**generic, "origin": "https://other.example.test"})
+        # A chat embedded from another site names that frame's exact origin, never the page's own.
+        framed = ScanConfig(**base, adapter={**generic, "frame_origin": "https://Widget.example.net:443"})
+        self.assertEqual(framed.adapter.frame_origin, "https://widget.example.net")
+        for bad in ["https://widget.example.net/chat", "widget.example.net", "ftp://widget.example.net"]:
+            with self.subTest(frame_origin=bad), self.assertRaises(ValidationError):
+                ScanConfig(**base, adapter={**generic, "frame_origin": bad})
+        with self.assertRaisesRegex(ValidationError, "page origin"):
+            ScanConfig(**base, adapter={**generic, "origin": "https://chat.example.test",
+                                        "frame_origin": "https://chat.example.test"})
 
     def test_scan_timeout_covers_adapter_lifecycle(self):
         self.client.post("/api/targets", headers=self.h, json={"origin": "https://chat.example.test", "authorized": True})

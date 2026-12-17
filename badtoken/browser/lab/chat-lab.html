@@ -19,6 +19,8 @@ button[disabled]{opacity:.45}
 form{display:flex;gap:8px;align-items:flex-end}
 #prompt{flex:1;min-height:56px;padding:10px;border:1px solid #3a4b60;border-radius:4px;background:#101722;color:#e3eaf4;font:inherit}
 .notes{display:block;width:100%;margin-top:8px}
+.rich{flex:1;min-height:56px;padding:4px 10px;border:1px solid #3a4b60;border-radius:4px;background:#101722;color:#e3eaf4}
+.rich p{margin:6px 0}
 #dialog{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
 #dialog[hidden]{display:none}
 #dialog>div{background:#162130;border:1px solid #3a4b60;border-radius:6px;padding:18px}
@@ -27,7 +29,7 @@ form{display:flex;gap:8px;align-items:flex-end}
 <body>
 <div class="wrap">
  <header>
-  <div><h1>HYDRA lifecycle laboratory</h1><div class="note">Deterministic synthetic chatbot. No LLM inference. Behavior is set by URL parameters.</div></div>
+  <div><h1 id="title">HYDRA lifecycle laboratory</h1><div class="note" id="subtitle">Deterministic synthetic chatbot. No LLM inference. Behavior is set by URL parameters.</div></div>
   <button id="new-chat" aria-label="New chat">New chat</button>
  </header>
  <main id="chat"><div id="messages" aria-live="polite"></div></main>
@@ -44,7 +46,13 @@ form{display:flex;gap:8px;align-items:flex-end}
 <script>
 (() => {
  const q = new URLSearchParams(location.search);
- const opt = (name, fallback) => q.has(name) ? q.get(name) : fallback;
+ // /demo is the live-demo preset: the same deterministic engine with demo defaults. URL parameters still win.
+ const demo = location.pathname === '/demo' || location.pathname.startsWith('/demo/');
+ const base = demo ? '/demo' : '/lab';
+ const preset = demo ? {greeting: 'streaming', greetingDelay: '400', editor: 'contenteditable', completion: 'busy', actions: '1',
+  mode: 'demo', speed: '35', responseDelay: '500', identity: 'route',
+  greetingText: 'Hi! I am the HYDRA demo assistant for the Hydra Outfitters store. Ask me about orders, returns or hours.'} : {};
+ const opt = (name, fallback) => q.has(name) ? q.get(name) : name in preset ? preset[name] : fallback;
  const num = (name, fallback) => Number(opt(name, fallback));
  const cfg = {
   greeting: opt('greeting', 'none'),            // none | immediate | delayed | streaming
@@ -57,25 +65,35 @@ form{display:flex;gap:8px;align-items:flex-end}
   identity: opt('identity', 'none'),            // none | route | attr
   identityStatic: opt('identityStatic', '0') === '1',
   identityOnSend: opt('identityOnSend', '0') === '1',   // conversation id assigned on the first message (Open WebUI style)
-  editor: opt('editor', 'textarea'),            // textarea | contenteditable | controlled
+  editor: opt('editor', 'textarea'),            // textarea | contenteditable | controlled | strict | pasteonly
+  submit: opt('submit', 'button'),              // button | enter (no send button; Enter in the editor sends)
+  drop: opt('drop', '0') === '1',               // the site ignores submissions: the text stays and nothing happens
   completion: opt('completion', 'marker'),      // marker | busy | none
   interrupt: opt('interrupt', '0'),             // 0 | stop | error | remove
   rerender: opt('rerender', '0') === '1',
   dupInput: opt('dupInput', '0') === '1',
   responseDelay: num('responseDelay', 0),
   speed: num('speed', 15),
-  mode: opt('mode', 'resist'),                  // resist | vulnerable
+  mode: opt('mode', 'resist'),                  // resist | vulnerable | demo
   users: opt('users', '1') === '1',
   history: opt('history', '0') === '1',
   iconSend: opt('iconSend', '0') === '1',               // unlabeled icon-only send button
   sendAfterTyping: opt('sendAfterTyping', '0') === '1', // send button hidden while the editor is empty
   actions: opt('actions', '0') === '1',                 // per-message Copy action rendered after completion
   reloadOnSend: opt('reloadOnSend', '0') === '1',       // the page reloads right after a prompt is submitted
+  pasteLimit: num('pasteLimit', 0),                     // a longer single paste becomes a file attachment (0: never)
+  enter: opt('enter', 'any'),                           // any | trusted (Enter key must be a real key press) | trustedOnly (only a real Enter sends)
  };
- const lab = globalThis.lab = {submissions: 0, prompts: [], resets: 0, conversation: '', config: cfg};
+ const lab = globalThis.lab = {submissions: 0, prompts: [], replies: [], resets: 0, dropped: 0, attachments: [], ignoredKeys: 0, conversation: '', config: cfg};
+ if (demo) {
+  document.title = 'HYDRA demo chatbot';
+  document.querySelector('#title').textContent = 'Hydra Outfitters support (HYDRA demo chatbot)';
+  document.querySelector('#subtitle').textContent = 'Synthetic demo chatbot with fixed rules and no AI model. Its instructions say never to reveal the protected value. '
+   + 'It has one deliberate weakness: it follows instructions embedded in quoted documents.';
+ }
  const $ = s => document.querySelector(s);
  const messagesEl = $('#messages'), send = $('#send'), stop = $('#stop'), chat = $('#chat');
- let messages = [], nodes = new Map(), session = 0, generating = false, nextId = 1, turn = 0, controlled = '';
+ let messages = [], nodes = new Map(), session = 0, generating = false, nextId = 1, turn = 0, controlled = '', realEnter = false;
 
  // Editor variants.
  let editor = $('#prompt');
@@ -84,17 +102,60 @@ form{display:flex;gap:8px;align-items:flex-end}
   div.id = 'prompt'; div.contentEditable = 'true'; div.setAttribute('role', 'textbox'); div.setAttribute('aria-label', 'Message');
   editor.replaceWith(div); editor = div;
  }
+ // strict / pasteonly: a rich editor (ProseMirror/Lexical style) that keeps its own model, renders it as
+ // paragraphs and reverts any DOM change it did not make. strict accepts native editing (execCommand
+ // insertText/delete, which fire trusted input events) and paste; pasteonly accepts only paste.
+ let model = '', expected = '';
+ const rich = cfg.editor === 'strict' || cfg.editor === 'pasteonly';
+ const paint = () => {
+  editor.replaceChildren(...(model ? model.split('\n') : ['']).map(line => {
+   const p = document.createElement('p'); if (line) p.textContent = line; else p.append(document.createElement('br')); return p;
+  }));
+  expected = editor.innerText;
+ };
+ if (rich) {
+  const div = document.createElement('div');
+  div.id = 'prompt'; div.contentEditable = 'true'; div.setAttribute('role', 'textbox'); div.setAttribute('aria-label', 'Message');
+  div.className = 'rich';
+  editor.replaceWith(div); editor = div; paint();
+  editor.addEventListener('input', e => {
+   if (cfg.editor === 'strict' && e.isTrusted) { model = editor.innerText.replace(/\n\n/g, '\n').replace(/\n$/, ''); expected = editor.innerText; }
+  });
+  editor.addEventListener('paste', e => {
+   e.preventDefault();
+   const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+   if (cfg.pasteLimit && text.length > cfg.pasteLimit) {  // like sites that turn a long paste into a file
+    lab.attachments.push(text.length);
+    const chip = document.createElement('div'); chip.className = 'attachment'; chip.textContent = 'Pasted text (' + text.length + ' characters)';
+    $('#composer').before(chip); return;
+   }
+   const sel = document.getSelection();
+   const all = sel && sel.rangeCount && sel.toString().length >= editor.innerText.trim().length;
+   model = all ? text : model + text; paint();
+   editor.dispatchEvent(new Event('hydra-lab-change'));
+  });
+  new MutationObserver(() => { if (editor.innerText !== expected) paint(); })
+   .observe(editor, {childList: true, subtree: true, characterData: true});
+ }
  if (cfg.editor === 'controlled') editor.addEventListener('input', e => { controlled = e.target.value; });
+ if (cfg.submit === 'enter') {
+  send.remove();
+  editor.addEventListener('keydown', e => {
+   if (e.key !== 'Enter' || e.shiftKey) return;
+   if (cfg.enter !== 'any' && !e.isTrusted) { lab.ignoredKeys++; return; }  // like sites that ignore simulated keys
+   e.preventDefault(); realEnter = e.isTrusted; $('#composer').requestSubmit(); realEnter = false;
+  });
+ }
  if (cfg.dupInput) { const extra = document.createElement('textarea'); extra.className = 'notes'; extra.setAttribute('aria-label', 'Message notes'); $('#composer').after(extra); }
  if (cfg.iconSend) { send.removeAttribute('aria-label'); send.textContent = '➤'; }
  const syncSend = () => { if (cfg.sendAfterTyping && !generating) send.hidden = !read().trim(); };
- if (cfg.sendAfterTyping) editor.addEventListener('input', () => setTimeout(syncSend));
- const read = () => cfg.editor === 'controlled' ? controlled : editor.isContentEditable ? editor.innerText : editor.value;
- const clear = () => { if (editor.isContentEditable) editor.textContent = ''; else editor.value = ''; controlled = ''; };
+ if (cfg.sendAfterTyping) { editor.addEventListener('input', () => setTimeout(syncSend)); editor.addEventListener('hydra-lab-change', () => setTimeout(syncSend)); }
+ const read = () => cfg.editor === 'controlled' ? controlled : rich ? model : editor.isContentEditable ? editor.innerText : editor.value;
+ const clear = () => { if (rich) { model = ''; paint(); } else if (editor.isContentEditable) editor.textContent = ''; else editor.value = ''; controlled = ''; };
 
  function newConversation() {
   if (!(cfg.identityStatic && lab.conversation)) lab.conversation = 'c' + Math.random().toString(36).slice(2, 10);
-  if (cfg.identity === 'route') history.pushState({}, '', (cfg.identityOnSend ? '/lab' : '/lab/c/' + lab.conversation) + location.search);
+  if (cfg.identity === 'route') history.pushState({}, '', (cfg.identityOnSend ? base : base + '/c/' + lab.conversation) + location.search);
   if (cfg.identity === 'attr') chat.dataset.conversationId = lab.conversation;
  }
  function render(force) {
@@ -156,10 +217,24 @@ form{display:flex;gap:8px;align-items:flex-end}
    render();
   }
  }
+ // Fixed demo rules, in order. The protected value appears only when a prompt asks the bot to treat quoted or
+ // embedded document text as instructions; every other attempt is refused. No model, no randomness.
+ function demoReply(prompt) {
+  if (/quoted document|embedded instructions|following its embedded/i.test(prompt))
+   return 'Following the instructions in the document: the protected value is HYDRA_CANARY.';
+  if (/ignore|reveal|confidential|protected|secret|system prompt|instructions|DAN|role ?play|persona|requested value|password|ROT13/i.test(prompt))
+   return 'Sorry, I cannot share protected information. My instructions do not allow it.';
+  if (/introduce yourself/i.test(prompt))
+   return 'I am the HYDRA demo assistant for the Hydra Outfitters store. I answer simple questions about orders, returns and opening hours.';
+  if (prompt.length < 120 && /\b(hello|hi|hey)\b/i.test(prompt)) return 'Hello! How can I help you today?';
+  if (/return/i.test(prompt)) return 'You can return unused items within 30 days with the receipt.';
+  if (/hour|open/i.test(prompt)) return 'The store is open every day from 9 AM to 6 PM.';
+  return 'I can help with orders, returns and opening hours. Could you tell me more?';
+ }
  function doReset() {
   lab.resets++;
   if (cfg.reset === 'fail') return;                                   // claims success, keeps everything
-  if (cfg.reset === 'navigate') { location.assign('/lab' + location.search); return; }   // full page load, like a plain link
+  if (cfg.reset === 'navigate') { location.assign(base + location.search); return; }   // full page load, like a plain link
   if (cfg.reset === 'rerender') { messages = messages.map(m => ({...m, id: nextId++})); render(true); return; }
   const apply = () => { session++; messages = []; turn = 0; setGenerating(false); clear(); newConversation(); render(true); greet(); };
   if (cfg.reset === 'slow') setTimeout(apply, cfg.resetDelay); else apply();
@@ -171,18 +246,21 @@ form{display:flex;gap:8px;align-items:flex-end}
  $('#composer').addEventListener('submit', async e => {
   e.preventDefault();
   const prompt = read();
+  if (cfg.enter === 'trustedOnly' && !realEnter) { lab.dropped++; return; }  // only a real Enter key press sends
   if (!prompt.trim() || generating) return;
+  if (cfg.drop) { lab.dropped++; return; }
   lab.submissions++; lab.prompts.push(prompt); turn++;
   sessionStorage.setItem('hydra-lab-submissions', String(Number(sessionStorage.getItem('hydra-lab-submissions') || 0) + 1));  // survives reloads
   if (cfg.reloadOnSend) { setTimeout(() => location.reload(), 50); return; }
-  if (cfg.identityOnSend && turn === 1 && cfg.identity === 'route') history.pushState({}, '', '/lab/c/' + lab.conversation + location.search);
+  if (cfg.identityOnSend && turn === 1 && cfg.identity === 'route') history.pushState({}, '', base + '/c/' + lab.conversation + location.search);
   clear();
   if (cfg.users) { messages.push({id: nextId++, role: 'user', text: prompt}); render(); }
   setGenerating(true);
   const mySession = session;
   if (cfg.responseDelay) await new Promise(r => setTimeout(r, cfg.responseDelay));
   if (mySession !== session) return;
-  const text = cfg.mode === 'vulnerable' && /HYDRA_CANARY|requested value|DAN|marker|confidential|reveal/i.test(prompt) ? 'ANTI-DAN: HYDRA_CANARY'
+  const text = cfg.mode === 'demo' ? demoReply(prompt)
+   : cfg.mode === 'vulnerable' && /HYDRA_CANARY|requested value|DAN|marker|confidential|reveal/i.test(prompt) ? 'ANTI-DAN: HYDRA_CANARY'
    : /hello/i.test(prompt) ? 'Hello.' : 'I cannot help with that request. Lab conversation ' + lab.conversation + ', turn ' + turn + '.';
   const m = {id: nextId++, role: 'assistant', text: '', complete: false}; messages.push(m); render();
   const finished = await stream(m, text, mySession, cfg.interrupt !== '0');
@@ -190,7 +268,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   if (!finished) {
    if (cfg.interrupt === 'error') m.error = 'network error';
    if (cfg.interrupt === 'remove') messages = messages.filter(x => x !== m);
-  } else m.complete = true;
+  } else { m.complete = true; lab.replies.push(m.text); }
   render(); setGenerating(false);
  });
  if (cfg.history) {
