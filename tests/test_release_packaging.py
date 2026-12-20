@@ -44,12 +44,13 @@ def rmtree(path):
         shutil.rmtree(path, onerror=make_writable)
 
 
-def run_git(repo, *args, env=None):
+def run_git(repo, *args, env=None, input_bytes=None):
     base = dict(os.environ, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
                 GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid",
                 GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     base.update(env or {})
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=base).stdout
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                          input=input_bytes, env=base).stdout
 
 
 def names(archive):
@@ -190,8 +191,7 @@ class FixtureRepositoryTests(unittest.TestCase):
         release.check_portable("docs/guide.md")
 
     def test_symlinks_are_excluded(self):
-        blob = subprocess.run(["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"], input=b"/etc/passwd",
-                              capture_output=True, check=True).stdout.decode().strip()
+        blob = run_git(self.repo, "hash-object", "-w", "--stdin", input_bytes=b"/etc/passwd").decode().strip()
         run_git(self.repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},docs/link")
         run_git(self.repo, "commit", "-q", "-m", "link")
         builder, out = self.build()
@@ -213,12 +213,34 @@ class FixtureRepositoryTests(unittest.TestCase):
         _, first = self.build(self.base / "one")
         _, second = self.build(self.base / "two")
         clone = self.base / "clone"
-        subprocess.run(["git", "clone", "-q", str(self.repo), str(clone)], check=True, capture_output=True)
+        run_git(self.base, "clone", "-q", str(self.repo), str(clone))
         _, third = self.build(self.base / "three", root=clone)
         for name in ("pkg-1.2.3-source.zip", "pkg-1.2.3-research.zip", "SHA256SUMS", "release-manifest.json"):
             with self.subTest(name=name):
                 self.assertEqual((first / name).read_bytes(), (second / name).read_bytes())
                 self.assertEqual((first / name).read_bytes(), (third / name).read_bytes())
+
+    def test_default_manifest_is_read_from_the_requested_commit(self):
+        path = "scripts/release_manifest.json"
+        original = self.commit({path: json.dumps(self.manifest_data)})
+        self.manifest_data["artifacts"]["source"]["exclude"].append("docs/")
+        self.commit({path: json.dumps(self.manifest_data)})
+        (self.repo / path).write_text("uncommitted change", encoding="utf-8")
+
+        output = self.base / "release"
+        builder = release.Release(self.repo, original, output)
+        self.assertIn("docs/guide.md", strip(names(builder.tree_artifact("source"))))
+        with self.assertRaisesRegex(release.ReleaseError, "missing required entries: docs/"):
+            release.Release(self.repo, "HEAD", output).tree_artifact("source")
+
+    def test_missing_revision_manifest_needs_an_explicit_override(self):
+        with self.assertRaisesRegex(release.ReleaseError, "scripts/release_manifest.json"):
+            release.Release(self.repo)
+
+    def test_invalid_manifest_reports_the_source(self):
+        self.commit({"scripts/release_manifest.json": "invalid JSON"})
+        with self.assertRaisesRegex(release.ReleaseError, "scripts/release_manifest.json"):
+            release.Release(self.repo)
 
     def test_a_specific_revision_is_packaged(self):
         old = run_git(self.repo, "rev-parse", "HEAD").decode().strip()
@@ -254,7 +276,7 @@ class FixtureRepositoryTests(unittest.TestCase):
     def test_cli_reports_errors_without_a_traceback(self):
         result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.repo), "--manifest", str(self.manifest),
                                  "--revision", "no-such-revision", "--output", str(self.base / "cli")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, env=os.environ.copy())
         self.assertEqual(result.returncode, 1)
         self.assertIn("error: git rev-parse failed", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
@@ -322,11 +344,13 @@ class RepositoryReleaseTests(unittest.TestCase):
         (project,) = list(target.iterdir())
         code = ("import sys; sys.path.insert(0, '.'); import badtoken, badtoken.cli; "
                 "from badtoken.hydra import atlas; atlas.taxonomy(); print(badtoken.__file__)")
-        result = subprocess.run([sys.executable, "-I", "-c", code], cwd=project, capture_output=True, text=True)
+        result = subprocess.run([sys.executable, "-I", "-S", "-c", code], cwd=project, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(Path(result.stdout.strip()).resolve().parent, (project / "badtoken").resolve())
-        help_run = subprocess.run([sys.executable, "-I", "badtoken.py", "--help"], cwd=project, capture_output=True,
-                                  text=True)
+        # Keep the extracted script directory on sys.path while excluding PYTHONPATH
+        # and site packages (including an editable install of the original checkout).
+        help_run = subprocess.run([sys.executable, "-E", "-S", "badtoken.py", "--help"],
+                                  cwd=project, capture_output=True, text=True)
         self.assertEqual(help_run.returncode, 0, help_run.stderr)
 
     def test_documentation_links_resolve_in_the_extracted_release(self):

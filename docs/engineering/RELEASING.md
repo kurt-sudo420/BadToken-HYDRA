@@ -1,8 +1,8 @@
 # Releasing
 
 Release archives are built from the **committed Git tree of one revision** by
-`scripts/build_release.py`. The working directory is never read, so untracked,
-ignored and locally edited files cannot enter a release.
+`scripts/build_release.py`. By default the builder reads the files and packaging rules
+from the selected commit. Local edits to the manifest have no effect on that build.
 
 ## Artifacts
 
@@ -17,7 +17,7 @@ ignored and locally edited files cannot enter a release.
 The source and research archives do not overlap; extract both into the same
 directory to get the complete tracked tree (minus always-excluded files).
 
-Every archive contains `RELEASE_INFO.json` with the package and component
+Each ZIP contains `RELEASE_INFO.json` with the package and component
 versions, the full source commit SHA, the commit date, installation notes,
 compatibility information and an inventory of every file with its size and
 SHA-256. The output directory also receives `SHA256SUMS` and
@@ -26,7 +26,12 @@ entry count and the tracked files that were excluded, with the reason).
 
 ## What decides the contents
 
-`scripts/release_manifest.json` is the distribution manifest:
+The builder reads `scripts/release_manifest.json` at the requested revision. For a revision
+that predates this file, supply a reviewed local manifest with `--manifest PATH`. That
+override changes how the builder selects files. File contents still come from Git. Keep
+the override with your build records so you can reproduce the same archive.
+
+The manifest defines the following rules.
 
 - `artifacts.<name>.include` / `exclude` select tracked paths for that archive.
 - `exclude` at the top level is applied to every archive: virtual environments,
@@ -72,7 +77,7 @@ python scripts/build_release.py --revision v0.2.0 --output dist/release-0.2.0
 python scripts/build_release.py --artifact source        # one archive
 python -m pip install build && python scripts/build_release.py --with-python
 python scripts/build_release.py --with-extension         # needs npm on PATH
-sha256sum -c dist/release/SHA256SUMS                     # verify (from the output directory)
+(cd dist/release && sha256sum -c SHA256SUMS)              # verify the default output
 ```
 
 The script prints a note when the working tree differs from the revision being
