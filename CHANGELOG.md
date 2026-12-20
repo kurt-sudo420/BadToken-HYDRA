@@ -12,6 +12,8 @@ starts with the repository stabilization work.
 
 ### Fixed
 
+- Release archives now use the packaging rules committed with the selected revision.
+  Local edits to the manifest no longer change the default build.
 - HYDRA Live: chatbots embedded from another site (cross-origin iframes) can be scanned. Detection finds
   the chat frame, HYDRA asks for access to that frame's site as well and runs only inside that frame.
 - HYDRA Live: chatbots inside closed shadow roots are detected, picked and scanned.

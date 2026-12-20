@@ -61,10 +61,11 @@ matches your GPU driver. vLLM is a separate deployment dependency and is best ke
 | Component | Node.js | Lockfile | Runtime |
 | --- | --- | --- | --- |
 | `frontend/` (dashboard build) | 22 in CI | `frontend/package-lock.json` | The built bundle runs in any current Chromium, Firefox or Safari; it is a static file |
-| `browser-extension/` | 22 in CI (20+ documented in HYDRA_LIVE.md) | `browser-extension/package-lock.json` | Chrome or Edge 116+ (Manifest V3 side panel) |
+| `browser-extension/` | 22 in CI | `browser-extension/package-lock.json` | Chrome or Edge 116+ (Manifest V3 side panel) |
 
-The `package.json` files declare no `engines` field; adding one is left for after the dashboard and
-extension redesign is merged, to avoid conflicting edits.
+Use Node.js 22.18 or later in the 22.x line to match the CI toolchain and run the extension tests.
+The package manifests describe the build dependencies. Both builds accept 20.x and 22 or later.
+The dashboard also accepts Node 18 above 18.0.0. Vite excludes Node 21.
 
 ## Model endpoints
 

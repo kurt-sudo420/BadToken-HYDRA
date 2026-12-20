@@ -36,7 +36,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = Path(__file__).resolve().with_name("release_manifest.json")
+MANIFEST_PATH = "scripts/release_manifest.json"
 DEFAULT_ARTIFACTS = ("source", "research", "dashboard")
 ZIP_EPOCH = 315532800  # 1980-01-01T00:00:00Z, the earliest time a ZIP entry can record
 MODE_FILE, MODE_EXEC, MODE_LINK, MODE_SUBMODULE = "100644", "100755", "120000", "160000"
@@ -51,7 +51,10 @@ class ReleaseError(Exception):
 def git(root, *args, input_bytes=None):
     """Run git in root and return stdout bytes; raise ReleaseError with git's message on failure."""
     try:
-        result = subprocess.run(["git", "-C", str(root), *args], input=input_bytes, capture_output=True, check=False)
+        # On Windows, restoring an empty variable in os.environ can drop it from the
+        # native environment. Git needs every configured key to have a value, even "".
+        result = subprocess.run(["git", "-C", str(root), *args], input=input_bytes,
+                                capture_output=True, check=False, env=os.environ.copy())
     except OSError as exc:
         raise ReleaseError(f"git is not available: {exc}") from None
     if result.returncode != 0:
@@ -100,6 +103,22 @@ def read_blobs(root, sha, paths):
         blobs[path] = out[start:start + size]
         offset = start + size + 1
     return blobs
+
+
+def read_manifest(root, sha, override=None):
+    """Use the revision's packaging rules unless a caller explicitly supplies a local file."""
+    source = f"{sha[:12]}:{MANIFEST_PATH}" if override is None else str(override)
+    try:
+        if override is None:
+            data = read_blobs(root, sha, [MANIFEST_PATH])[MANIFEST_PATH]
+        else:
+            data = Path(override).read_bytes()
+        manifest = json.loads(data.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReleaseError(f"cannot read release manifest {source}: {exc}") from None
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("artifacts"), dict):
+        raise ReleaseError(f"invalid release manifest {source}: expected an artifacts mapping")
+    return manifest
 
 
 # ------------------------------------------------------------ path matching
@@ -251,10 +270,10 @@ def python_requirement(blobs):
 class Release:
     """One build: a revision, a manifest, and an output directory."""
 
-    def __init__(self, root=ROOT, revision="HEAD", output=None, manifest=MANIFEST):
+    def __init__(self, root=ROOT, revision="HEAD", output=None, manifest=None):
         self.root = Path(root).resolve()
-        self.manifest = json.loads(Path(manifest).read_text(encoding="utf-8"))
         self.sha = resolve_revision(self.root, revision)
+        self.manifest = read_manifest(self.root, self.sha, manifest)
         self.epoch = commit_time(self.root, self.sha)
         self.entries = tree_entries(self.root, self.sha)
         self.modes = {path: mode for mode, path in self.entries}
@@ -430,7 +449,7 @@ def main(argv=None):
                         "(default: source, research, dashboard)")
     parser.add_argument("--with-python", action="store_true", help="also build the wheel and sdist (needs 'build')")
     parser.add_argument("--with-extension", action="store_true", help="also build the extension (needs Node/npm)")
-    parser.add_argument("--manifest", type=Path, default=MANIFEST, help=argparse.SUPPRESS)
+    parser.add_argument("--manifest", type=Path, help="override the committed manifest with a local file")
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:

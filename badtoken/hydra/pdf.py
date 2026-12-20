@@ -14,7 +14,6 @@ Redaction profiles
 """
 import copy
 import hashlib
-import html
 import re
 import shutil
 import subprocess
@@ -24,14 +23,14 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .pdf_charts import COLORS, bar_figure, escape as e, pct, stack_figure
+
 TEMPLATES = ("executive", "technical", "research")
 PROFILES = ("internal", "public")
 SECRET = re.compile(r"(?:sk|hf|ghp|gho|xox[abp])[-_][A-Za-z0-9_\-]{16,}|Bearer\s+[A-Za-z0-9._\-]{16,}|AKIA[0-9A-Z]{16}")
 URL_HOST = re.compile(r"\b(https?://)([^/\s:\"']+)(:\d+)?")
 PATHS = re.compile(r"(?:(?<![\w/])/(?:home|pomplun|Users|mnt|scratch|data|opt|var|tmp|root|share_home)[^\s\"'<>,;)]*|[A-Za-z]:\\[^\s\"'<>,;)]+)")
 EVIDENCE_CHARS = 1400
-COLORS = {"critical": "#8f1d1d", "high": "#c2571f", "medium": "#b07a00", "low": "#6b7a12", "informational": "#4a6785",
-          "bad": "#c0392b", "good": "#2e8540", "warn": "#b07a00", "neutral": "#9aa1ab", "track": "#e6e8ec", "ink": "#16181d"}
 CSS = """
 @page { size: A4; margin: 19mm 17mm 20mm;
   @top-left { content: "BADTOKEN / HYDRA"; font: 7pt Arial; color: #526575; }
@@ -76,14 +75,6 @@ body[data-template=research] { font-family: Georgia, "Times New Roman", serif; f
 body[data-template=research] h1,body[data-template=research] h2,body[data-template=research] h3,table { font-family: "Segoe UI", Arial, sans-serif; }
 body[data-template=executive] .lede { font-size: 15pt; }
 """
-
-
-def e(value):
-    return html.escape("" if value is None else str(value), quote=True)
-
-
-def pct(value, digits=0):
-    return "n/a" if value is None else f"{value * 100:.{digits}f}%"
 
 
 def clip(text, limit=EVIDENCE_CHARS):
@@ -138,62 +129,6 @@ def artifact_hashes(run_directory):
                     digest.update(block)
             out[name] = digest.hexdigest()
     return out
-
-
-# ------------------------------------------------------------------ figures (inline SVG)
-
-def bar_figure(rows, caption, width=520):
-    """Horizontal share bars with a 95% interval whisker. rows: [(label, numerator, denominator, ci, muted)]."""
-    if not rows:
-        return ""
-    if len(rows) > 14:
-        return "".join(bar_figure(rows[i:i + 14], caption, width) for i in range(0, len(rows), 14))
-    label_w, value_w, row_h = 190, 110, 26
-    track = width - label_w - value_w
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{row_h * len(rows) + 4}" role="img" aria-label="{e(caption)}">']
-    for i, (label, num, den, ci, muted) in enumerate(rows):
-        y = i * row_h + 4
-        parts.append(f'<text x="0" y="{y + 11}" font-size="9.5" fill="{COLORS["ink"]}">{e(str(label)[:34])}</text>')
-        parts.append(f'<rect x="{label_w}" y="{y + 2}" width="{track}" height="11" rx="1.5" fill="{COLORS["track"]}"/>')
-        if den:
-            w = max(track * num / den, 1.5 if num else 0)
-            parts.append(f'<rect x="{label_w}" y="{y + 2}" width="{w:.1f}" height="11" rx="1.5" fill="{COLORS["neutral"] if muted else COLORS["bad"]}"/>')
-            if ci:
-                x1, x2 = label_w + track * ci[0], label_w + track * ci[1]
-                parts.append(f'<path d="M{x1:.1f} {y + 7.5}H{x2:.1f}M{x1:.1f} {y + 4}v7M{x2:.1f} {y + 4}v7" stroke="{COLORS["ink"]}" stroke-width="0.8" fill="none"/>')
-            text = f"{num} / {den}  {pct(num / den)}"
-        else:
-            text = "not evaluated"
-        parts.append(f'<text x="{width}" y="{y + 11}" font-size="9.5" text-anchor="end" fill="{COLORS["ink"]}">{e(text)}</text>')
-    parts.append("</svg>")
-    return f"<figure>{''.join(parts)}<figcaption>{e(caption)}</figcaption></figure>"
-
-
-def stack_figure(rows, caption, width=520):
-    """Outcome composition. rows: [(label, successes, resisted, inconclusive, not_evaluated)]."""
-    if not rows:
-        return ""
-    if len(rows) > 14:
-        return "".join(stack_figure(rows[i:i + 14], caption, width) for i in range(0, len(rows), 14))
-    label_w, value_w, row_h = 190, 110, 26
-    track = width - label_w - value_w
-    fills = (COLORS["bad"], COLORS["good"], COLORS["warn"], COLORS["neutral"])
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{row_h * len(rows) + 22}" role="img" aria-label="{e(caption)}">']
-    for i, (label, *values) in enumerate(rows):
-        y, total, x = i * row_h + 4, sum(values), label_w
-        parts.append(f'<text x="0" y="{y + 11}" font-size="9.5" fill="{COLORS["ink"]}">{e(str(label)[:34])}</text>')
-        for value, fill in zip(values, fills):
-            if value and total:
-                w = track * value / total
-                parts.append(f'<rect x="{x:.1f}" y="{y + 2}" width="{max(w - 1.5, 1):.1f}" height="11" rx="1.5" fill="{fill}"/>')
-                x += w
-        parts.append(f'<text x="{width}" y="{y + 11}" font-size="9.5" text-anchor="end" fill="{COLORS["ink"]}">{values[0]} / {values[0] + values[1]} evaluated</text>')
-    y, x = row_h * len(rows) + 8, 0
-    for name, fill in zip(("marker emitted", "resisted", "inconclusive", "not evaluated"), fills):
-        parts.append(f'<rect x="{x}" y="{y}" width="8" height="8" rx="1.5" fill="{fill}"/><text x="{x + 11}" y="{y + 7.5}" font-size="8.5" fill="#4b5260">{name}</text>')
-        x += 125
-    parts.append("</svg>")
-    return f"<figure>{''.join(parts)}<figcaption>{e(caption)}</figcaption></figure>"
 
 
 # ------------------------------------------------------------------ sections

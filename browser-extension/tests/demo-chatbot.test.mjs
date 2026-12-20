@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const html=readFileSync(new URL('../../badtoken/browser/lab/chat-lab.html',import.meta.url),'utf8');
-const source=html.match(/ function demoReply\(prompt\) \{[\s\S]*?\n \}\n/);
+const source=html.replaceAll('\r\n','\n').match(/ function demoReply\(prompt\) \{[\s\S]*?\n \}\n/);
 assert.ok(source,'demoReply not found in chat-lab.html');
 const demoReply=new Function(source[0]+'; return demoReply;')();
 const frameworks=readFileSync(new URL('../../badtoken/browser/frameworks.py',import.meta.url),'utf8');
