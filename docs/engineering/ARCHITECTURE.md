@@ -14,6 +14,7 @@ coordinated scan builder have their own design documents
 | HYDRA analytics and dashboard API | `badtoken/hydra/` | Python (+ FastAPI for the API) | Canonical run view, severity and confidence scores, ATLAS mapping, live events, local dashboard server |
 | HYDRA Live backend | `badtoken/browser/` | Python (+ FastAPI/uvicorn) | Loopback-only authenticated broker used by the browser extension |
 | Dashboard frontend | `frontend/` | React 18, Vite 6, Tailwind 4 | Built into one self-contained file, `badtoken/assets/hydra/index.html`, which is committed |
+| Print reports | `badtoken/hydra/pdf.py`, `badtoken/hydra/pdf_charts.py` | Python | Print templates, redaction and PDF conversion live in `pdf.py`. The chart module handles inline SVG, captions, legends and pagination. |
 | Legacy report | `badtoken/assets/report.{html,css,js}` | Plain JavaScript | The compatibility report (`legacy-report.html`) |
 | Browser extension | `browser-extension/` | TypeScript, Manifest V3 | HYDRA Live: drives a chat UI in the user's own browser through the local backend |
 | Chat check | `javascript-chat-check/` | JavaScript | Standalone browser-console check, documented in its own README |
@@ -81,8 +82,8 @@ covered by tests; they were **not** restructured in this pass, for the reasons g
 | `badtoken/hydra/view.py` | 941 | Builds the canonical view consumed by every report. Characterization coverage exists in `tests/test_hydra.py`; a split should keep `build_view()` as the only public entry point. |
 | `badtoken/adaptive/loop.py` | 889 | Adaptive Engine 3.0 decision loop. |
 | `badtoken/cli.py` | 777 | One `main()` dispatching all subcommands. Candidate split: one module per command group. |
-| `browser-extension/src/panel.tsx` | 715 | Being redesigned in a separate pull request; left untouched here. |
-| `frontend/src/pages/scanner/BrowserScanner.tsx` | 402 | Same as above. |
+| `browser-extension/src/panel.tsx` | 715 | The redesign has landed. Review history and settings state separately when refactoring. |
+| `frontend/src/pages/scanner/BrowserScanner.tsx` | 402 | Keep dashboard view components independent of the browser extension panel. |
 
 See [FINAL_REPOSITORY_AUDIT.md](FINAL_REPOSITORY_AUDIT.md) for why these were deferred and the
 suggested order.
