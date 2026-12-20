@@ -8,3 +8,7 @@
 # compares it byte for byte (scripts/check_generated_assets.py).
 frontend/index.html text eol=lf
 badtoken/assets/hydra/index.html text eol=lf
+
+# Keep source line endings stable across local editors and CI.
+*.py text eol=lf
+*.tsx text eol=lf
