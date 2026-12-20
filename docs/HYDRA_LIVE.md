@@ -12,7 +12,7 @@ HYDRA Live connects an explicitly authorized chatbot webpage to the existing HYD
 
 ## Install and run
 
-Requirements: Python 3.10–3.14, Node.js 20+ (only to build the extension), Chrome or Edge 116+.
+Requirements: Python 3.10–3.14, Node.js 20.x or 22+ for builds (22.18+ recommended for tests), Chrome or Edge 116+.
 
 ```bash
 python -m pip install -e ".[browser,scan,redteam]"  # backend plus both Garak and PyRIT

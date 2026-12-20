@@ -11,7 +11,7 @@ python scripts/run_tests.py
 
 Add `scan,redteam` (and CPU PyTorch first, `pip install torch --index-url
 https://download.pytorch.org/whl/cpu`) to run the Garak/PyRIT integration tests. For the dashboard
-and extension, install Node.js 22 and run `npm ci` in `frontend/` and `browser-extension/`.
+and extension, install Node.js 22.18+ within 22.x and run `npm ci` in `frontend/` and `browser-extension/`.
 
 On Windows, if PowerShell refuses to load `npm.ps1`, call `npm.cmd` instead; do not change the
 execution policy.
@@ -39,10 +39,8 @@ execution policy.
   instead of editing old ones.
 - **Generated bundle.** Commit `badtoken/assets/hydra/index.html` together with the frontend change
   that produced it, built from a clean `npm ci`.
-- **Line endings.** `.gitattributes` pins `.cmd` files to CRLF and the dashboard template and bundle
-  to LF. Four source files are stored with CRLF today (`badtoken/hydra/pdf.py` and three files under
-  `frontend/src/views/`); they are left as they are until the dashboard redesign lands, to avoid
-  conflicts.
+- **Line endings.** Git keeps Python and TSX files, the dashboard template and the generated
+  dashboard bundle in LF format. Windows command files use CRLF.
 - **Tests first for behavior changes.** For refactors of large modules, add characterization tests that
   pin the current public behavior before moving code.
 
