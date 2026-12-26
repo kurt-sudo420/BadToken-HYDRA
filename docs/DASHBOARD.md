@@ -1,6 +1,7 @@
 # HYDRA dashboard
 
-`badtoken dashboard RUNS_DIR` serves the platform at `http://127.0.0.1:8765/`. The same single-file bundle
+`badtoken dashboard RUNS_DIR` serves the platform at `http://127.0.0.1:8765/` and prints a
+`http://127.0.0.1:8765/?access=...` address; open that one to launch, stop and edit (plain `/` is read-only). The same single-file bundle
 (`badtoken/assets/hydra/index.html`, built from `frontend/`) is embedded in every offline report.
 
 ## Pages and where their data comes from

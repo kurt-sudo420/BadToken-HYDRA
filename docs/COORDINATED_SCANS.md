@@ -22,7 +22,7 @@ python -m pip install -e ".[scan,redteam,dashboard]"
 badtoken dashboard runs
 ```
 
-Open `http://127.0.0.1:8765/`, choose **New scan**, then:
+Open the `http://127.0.0.1:8765/?access=...` address that `badtoken dashboard` prints, choose **New scan**, then:
 
 1. Pick a profile: **Quick**, **Standard**, **Deep** or **Custom**. A profile only fills in defaults; every field stays editable.
 2. Enter the target (an OpenAI-compatible API base and model id) and, for multi-turn strategies, a **separate attacker model**.
