@@ -57,12 +57,24 @@ export function Sidebar({ section, counts, status, mobileOpen, onClose }: { sect
   const compact = prefs.sidebar === "compact";
   const toggleGroup = (g: string) => setPrefs({ closedGroups: prefs.closedGroups.includes(g) ? prefs.closedGroups.filter((x) => x !== g) : [...prefs.closedGroups, g] });
   const backend = status.mode === "report" ? ["Offline report", "muted"] : status.backend === "connected" ? ["Backend connected", "good"] : ["Backend unreachable", "bad"];
+  // The mobile drawer takes focus when it opens and closes on Escape, like the other drawers.
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
+    closeButton.current?.focus();
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("keydown", key); opener?.focus?.(); };
+  }, [mobileOpen]);
   return <>
     {mobileOpen && <div className="nav-scrim" onClick={onClose} aria-hidden />}
     <nav className={`side ${compact ? "is-compact" : ""} ${mobileOpen ? "is-open" : ""}`} aria-label="Primary">
       <div className="side-brand">
         <a href="#/overview" className="brand-link" aria-label="BadToken HYDRA overview"><HydraMark /><span className="brand-words"><strong>HYDRA</strong><span>BadToken</span></span></a>
-        <button type="button" className="icon-btn side-close" aria-label="Close navigation" onClick={onClose}><Icon name="close" /></button>
+        <button type="button" ref={closeButton} className="icon-btn side-close" aria-label="Close navigation" onClick={onClose}><Icon name="close" /></button>
       </div>
       <div className="side-scroll">
         {NAV.map(({ group, items }) => {

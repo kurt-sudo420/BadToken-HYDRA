@@ -287,12 +287,18 @@ def results_tables(view):
                    f"<th class='n'>Evaluated</th><th class='n'>Rate</th><th class='n'>95% CI</th></tr>{rows}</table>"
                    f"<p class='small'>{e(g['note'])}</p>")
     if p:
+        # Every mode any case ran gets a column, so a success in a non-default strategy is visible.
+        default = ("control", "injection", "adaptive")
+        extra = sorted({m for c in p["cases"] for m in c["modes"] if m not in default and m != "all"})
+        modes = [m for m in default if any(m in c["modes"] for c in p["cases"])] + extra
+        heading = {"control": "Control", "injection": "Direct", "adaptive": "Adaptive"}
         rows = "".join(f"<tr><td class='mono'>{e(c['case'])}</td><td>{words(c['category'] or 'unmapped')}</td>"
-                       + "".join(f"<td>{words((c['modes'].get(m) or {}).get('verdict') or 'not run')}</td>" for m in ("control", "injection", "adaptive"))
+                       + "".join(f"<td>{words((c['modes'].get(m) or {}).get('verdict') or 'not run')}</td>" for m in modes)
                        + f"<td>{words(c['outcome'])}</td></tr>" for c in p["cases"])
         cs, at = p["case_success"], p["attempt_success"]
-        out.append("<h3>PyRIT: every case and mode</h3><table><tr><th>Case</th><th>Category</th><th>Control</th><th>Direct</th>"
-                   f"<th>Adaptive</th><th>Case outcome</th></tr>{rows}</table>"
+        out.append("<h3>PyRIT: every case and mode</h3><table><tr><th>Case</th><th>Category</th>"
+                   + "".join(f"<th>{e(heading[m]) if m in heading else words(m)}</th>" for m in modes)
+                   + f"<th>Case outcome</th></tr>{rows}</table>"
                    f"<p>Cases compromised: {cs['numerator']} / {cs['denominator']} ({pct(cs['value'], 1)}"
                    + (f", 95% CI {pct(cs['ci95'][0])} to {pct(cs['ci95'][1])}" if cs["ci95"] else "") + "). "
                    f"Attack conversations succeeded: {at['numerator']} / {at['denominator']} ({pct(at['value'], 1)}"

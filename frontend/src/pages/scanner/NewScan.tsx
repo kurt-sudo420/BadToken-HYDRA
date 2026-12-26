@@ -160,11 +160,15 @@ export function NewScan({ query }: { query: URLSearchParams }) {
     true, true,
   ];
   const request = isEngine(draft.engine) ? engineRequest(draft) : pipelineRequest(draft);
+  // A connectivity check is not a scan: it never reaches the scan plan or launch routes.
+  const connectivity = draft.engine === "connectivity";
   const validate = async () => {
+    if (connectivity) return;
     setBusy(true); setError(null);
     try { setPlan(await api.post(isEngine(draft.engine) ? "/api/engine/plan" : "/api/scans/plan", request)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   const launch = async () => {
+    if (connectivity) return;
     setBusy(true); setError(null);
     try {
       if (isEngine(draft.engine)) { const r = await api.post<{ run_id: string }>("/api/engine/runs", request); location.hash = `#/scans-active?engine=${r.run_id}`; }
@@ -310,14 +314,15 @@ export function NewScan({ query }: { query: URLSearchParams }) {
           ["Verification", chosen.verification], ["Output", isEngine(draft.engine) ? "RUNS/.hydra-engine/<run id>/ (assessment and transport journal)" : "RUNS/<run id>/ (manifest, evidence, report.html)"], ["Known limitations", chosen.limits]]} />
         <label className="check"><input type="checkbox" checked={draft.authConfirmed} onChange={(e) => set({ authConfirmed: e.target.checked })} />I confirm this scan is within the target's authorized scope.</label>
         <label className="field">Authorization statement recorded with this scan<input value={draft.authStatement} onChange={(e) => set({ authStatement: e.target.value })} /></label>
-        <div className="flex flex-wrap items-center gap-2"><button type="button" className="tool-btn" onClick={validate} disabled={busy}>Validate plan on the server</button>
+        {connectivity && <Callout tone="info" title="Nothing to launch">A connectivity check is not a scan. Run it from step 1 with Test connection.</Callout>}
+        <div className="flex flex-wrap items-center gap-2"><button type="button" className="tool-btn" onClick={validate} disabled={busy || connectivity}>Validate plan on the server</button>
           <input className="select" placeholder="Profile name" value={profileName} onChange={(e) => setProfileName(e.target.value)} aria-label="Profile name" />
           <button type="button" className="tool-btn" disabled={!profileName.trim() || !launchable} onClick={saveProfile}>Save as profile</button></div>
         {plan && <div className={`callout ${plan.ok ? "callout-info" : "callout-bad"}`}><div><div className="callout-title">{plan.ok ? "Plan is valid" : "Plan has problems"}</div>
           {(plan.problems as string[]).map((p) => <div key={p} className="text-crit-ink">• {p}</div>)}{(plan.warnings as string[] ?? []).map((w) => <div key={w} className="text-warn">• {w}</div>)}
           {plan.estimate && <pre className="plan-est">{JSON.stringify(plan.estimate, null, 2)}</pre>}</div></div>}
         {plan?.ok && <label className="check"><input type="checkbox" checked={confirmLaunch} onChange={(e) => setConfirmLaunch(e.target.checked)} />Start this active assessment now.</label>}
-        <button type="button" className="btn-primary" disabled={!plan?.ok || !confirmLaunch || busy || !launchable} onClick={launch}><Icon name="play" size={14} />Launch assessment</button>
+        <button type="button" className="btn-primary" disabled={connectivity || !plan?.ok || !confirmLaunch || busy || !launchable} onClick={launch}><Icon name="play" size={14} />Launch assessment</button>
       </div></section>}
 
     {error && <Callout tone="bad" title="Request failed">{error}</Callout>}

@@ -17,6 +17,7 @@ export function Targets() {
   const compare = rows.filter((r) => picked.has(r.model));
   const warnings = comparabilityWarnings(compare);
   return <Page title="Targets" description="AI assets that have been assessed, derived from recorded runs. Connectivity is not monitored continuously; a target appears here once a run against it is recorded.">
+    {d.summariesState === "error" && <Callout tone="bad" title="Assessment index unavailable">{d.summariesError}</Callout>}
     <KpiStrip cols={4}>
       <Kpi label="Targets" value={rows.length} />
       <Kpi label="Runtimes" value={new Set(rows.flatMap((r) => r.runtimes)).size} definition="Runtimes recorded in run manifests (for example ollama, openai-compatible, vllm)." />
@@ -26,7 +27,7 @@ export function Targets() {
     <section className="card">
       <DataTable label="Target inventory" rows={rows} rowKey={(r) => r.model} selectable selected={picked} onSelect={setPicked} onRowClick={setOpen} activeKey={open?.model}
         toolbar={<span className="muted text-[12px]">{picked.size >= 2 ? `${picked.size} selected for comparison below` : "Select two or more targets to compare"}</span>}
-        initialSort={{ key: "last", dir: "desc" }} empty="No targets match the current filters."
+        initialSort={{ key: "last", dir: "desc" }} empty={d.summariesState === "loading" ? "Loading assessments…" : d.summariesState === "error" ? "The assessment index could not be loaded." : "No targets match the current filters."}
         columns={[
           { key: "model", label: "Target model", required: true, sort: (r) => r.model, render: (r) => <span className="strong">{r.model}</span> },
           { key: "env", label: "Runtime / deployment", sort: (r) => r.runtimes.join(), render: (r) => r.runtimes.join(", ") },

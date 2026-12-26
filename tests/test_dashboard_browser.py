@@ -56,7 +56,7 @@ class DashboardBrowserTests(unittest.TestCase):
         self.app = create_app(self.runs, research_directory=None, browser_directory=self.browser,
                               browser_broker_base=f"http://127.0.0.1:{self.port}")
         self.client = TestClient(self.app, base_url="http://127.0.0.1:8765")
-        page = self.client.get("/").text
+        page = self.client.get(self.app.state.access_path).text
         self.token = page.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
         self.h = {"X-HYDRA-Token": self.token}
         # Leave no scan from an earlier test owning the transport.

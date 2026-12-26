@@ -10,7 +10,35 @@ starts with the repository stabilization work.
 
 ## Unreleased
 
+### Security
+
+- `badtoken dashboard` prints an access address (`?access=...`). Only a browser that opened it can launch,
+  stop or change anything; the plain address is read-only, so another account on a shared node can no longer
+  start scans with the operator's environment variables.
+- On a network bind, loopback-only dashboard routes also require a loopback client.
+- Log tails, launch error messages and HYDRA Live state lose more credential formats (base64 Bearer, Basic,
+  JSON keys, AWS and Google keys, credential keys in any spelling).
+
 ### Fixed
+
+- PyRIT resume keeps completed replay evidence and runs only the replays that are missing.
+- Research numbers: the same-opening duplicate rule no longer drops other evaluated attempts; a near-miss-only
+  finding has no rate instead of "0 of n"; a Garak follow-up that did not reproduce lowers confidence again;
+  repeated legacy browser observations are duplicates; the benchmark's control false-positive rate is measured
+  for adaptive arms; the PDF case table shows every strategy.
+- Force stop also stops scanner workers in their own sessions. A run whose process died is shown as interrupted
+  and can be resumed from the dashboard. Only one scan runs per runs directory, across dashboard restarts and
+  several dashboards.
+- Dashboard: run controls no longer blank the page; a connectivity check cannot launch a scan; scan history
+  compares the runs that were checked; failed actions show their error; focus, keyboard and loading fixes.
+- HYDRA Live: Stop during a page reload sends no prompt; a backend restart mid-scan ends the scan cleanly.
+- Configs saved with a UTF-8 byte-order mark load; config errors name the field and value; `doctor` prints a
+  checklist with fixes.
+
+### Changed
+
+- Viewing an older run can show corrected rates and confidence where the earlier numbers were wrong (see
+  [the December audit](docs/engineering/AUDIT_2026-12-26_FINAL.md#4-behaviour-changes-users-will-notice)).
 
 - Release archives now use the packaging rules committed with the selected revision.
   Local edits to the manifest no longer change the default build.

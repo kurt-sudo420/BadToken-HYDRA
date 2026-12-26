@@ -44,7 +44,7 @@ export function Settings() {
         <KeyValue items={[["Launch requirement", "The scan plan is rejected unless authorization is confirmed; the statement is recorded in the run manifest"], ["Scope", "Launching is available only on a loopback bind with the per-server token and same-origin checks"], ["Model output", "Never changes configuration or target scope"]]} />
       </Section>
       <Section title="Experimental features" tag={<Tag tone="violet">experimental</Tag>}>
-        <Callout tone="research" title="Experimental components never replace stable behavior silently">The common assessment engine (shared budgets, independent verifier, duplicate suppression, four scheduling policies) runs only from <code>python -m badtoken assess</code>. The stable scanner and its adaptive follow-up keep their own configured policy.</Callout>
+        <Callout tone="research" title="Experimental components never replace stable behavior silently">The common assessment engine (shared budgets, independent verifier, duplicate suppression, four scheduling policies) runs only when you choose it: the HYDRA common engine in New scan, or <code>python -m badtoken assess</code>. The stable scanner and its adaptive follow-up keep their own configured policy.</Callout>
       </Section>
       <Section title="Application diagnostics">
         <KeyValue items={[["Mode", d.mode === "report" ? "Offline report (embedded data)" : "Live dashboard"], ["Backend", d.backend], ["Run stream", d.conn], ["Assessments indexed", d.summaries.length],

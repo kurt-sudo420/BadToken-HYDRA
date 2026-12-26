@@ -100,7 +100,7 @@ export default function App() {
       const r = await fetch("/api/runs"); const body = await r.json();
       setRuns(body.runs); setBackend("connected");
       setRunId((current) => current ?? body.runs[0]?.run_id ?? null);
-      if (!body.runs.length) setViewError("No assessments in this runs directory yet. Start one from Assessments → New assessment, or with: badtoken run <config>");
+      if (!body.runs.length) setViewError("No assessments in this runs directory yet. Start one with New scan, or with: badtoken run <config>");
     } catch { setBackend("unreachable"); setViewError("Cannot reach the dashboard server. Is `badtoken dashboard` still running?"); }
   }, []);
   const loadHistory = useCallback(async () => {

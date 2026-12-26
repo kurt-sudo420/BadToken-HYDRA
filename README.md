@@ -50,9 +50,9 @@ and `badtoken resume` refuses to continue a run under different versions.
 
 ```sh
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# Linux/macOS alternative: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1   (if scripts are disabled, use cmd: .venv\Scripts\activate.bat,
+#   or skip activation and run .venv\Scripts\python.exe in place of python below)
+# Linux/macOS: source .venv/bin/activate
 python -m pip install -e ".[scan,redteam,images]"
 python -m badtoken doctor
 ```

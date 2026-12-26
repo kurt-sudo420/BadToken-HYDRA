@@ -90,11 +90,27 @@ def audit(root, action, **detail):
     return entry
 
 
+def _last_lines(path, limit, chunk=65536):
+    """The last `limit` lines of an append-only file, reading backwards so a long history is not loaded whole."""
+    with path.open("rb") as handle:
+        end = handle.seek(0, 2)
+        data, position = b"", end
+        while position > 0 and data.count(b"\n") <= limit:
+            step = min(chunk, position)
+            position -= step
+            handle.seek(position)
+            data = handle.read(step) + data
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if position > 0:
+        lines = lines[1:]  # the first line may start mid-record
+    return lines[-limit:]
+
+
 def audit_log(root, limit=200):
     path = _dir(root) / "audit.jsonl"
     if not path.is_file():
         return []
-    lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
+    lines = _last_lines(path, limit)
     out = []
     for line in reversed(lines):
         try:
@@ -612,11 +628,10 @@ def engine_run(root, run_id, launcher=None, detail=False):
     return out
 
 
-SECRETISH = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+|((?:api[_-]?key|token|secret|password)\s*[=:]\s*)\S+", re.I)
-
-
 def sanitize(text):
-    return SECRETISH.sub(lambda m: (m.group(1) or m.group(2)) + "[redacted]", text)
+    """Log lines shown in the dashboard: credential-shaped values are removed (see badtoken.redaction)."""
+    from ..redaction import redact_text
+    return redact_text(text)
 
 
 def _log_tail(path, lines=80):

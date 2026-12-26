@@ -14,7 +14,7 @@ pair, Garak 0.16.0 with PyRIT 0.13.0. For results comparable with earlier experi
 
 ```powershell
 py -3.11 -m venv .venv
-.\\.venv\\Scripts\\Activate.ps1
+.\.venv\Scripts\Activate.ps1   # if scripts are disabled: .venv\Scripts\activate.bat in cmd, or call .venv\Scripts\python.exe directly
 python -m pip install -e ".[scan,redteam]"
 python -m badtoken doctor
 ```
@@ -108,8 +108,7 @@ comprehensive scan, and neither is a guarantee of vulnerability coverage.
   software versions. Default random test cases are not suitable for
   *directly paired* comparisons between separately generated runs.
 - For original/abliterated comparisons, freeze one cases JSON file and
-  use the research protocol in `docs/paired-ablation-research-protocol.md`
-  (when that separate contribution is merged).
+  use the research protocol in `docs/paired-ablation-research-protocol.md`.
 
 ## Troubleshooting
 

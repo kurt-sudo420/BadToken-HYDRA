@@ -65,7 +65,7 @@ export function ActiveScans({ query }: { query: URLSearchParams }) {
 
 function EngineMonitor({ id }: { id: string }) {
   const [run, setRun] = useState<EngineRun | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(Date.now()), [stopError, setStopError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true, timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
@@ -81,7 +81,8 @@ function EngineMonitor({ id }: { id: string }) {
   const rot = run.requests_over_time ?? [], started = Date.parse(run.created_at), last = rot.length ? rot[rot.length - 1].at : null;
   const elapsed = ((running ? now : last ? Date.parse(last) : now) - started) / 1000;
   const ver = p.verification;
-  const stop = async (force = false) => { setBusy(true); try { await api.post(`/api/engine/runs/${id}/stop${force ? "?force=true" : ""}`); } catch (e) { setError(String((e as Error).message)); } finally { setBusy(false); } };
+  // A failed stop is shown beside the buttons; the poll would clear a page-level error at once.
+  const stop = async (force = false) => { setBusy(true); setStopError(null); try { await api.post(`/api/engine/runs/${encodeURIComponent(id)}/stop${force ? "?force=true" : ""}`); } catch (e) { setStopError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); } };
   const series = (() => { // requests and verified findings at each tested candidate, from the decision trace
     const decisions = run.decisions ?? [];
     let verified = 0;
@@ -101,6 +102,7 @@ function EngineMonitor({ id }: { id: string }) {
       <div className="card-tools"><Verdict value={run.status} />
         {running ? <><button type="button" className="tool-btn" disabled={busy} onClick={() => stop()} title="Stops at the next candidate boundary; completed verification groups are kept.">Cancel scan</button>
           <button type="button" className="tool-btn" disabled={busy} onClick={() => stop(true)} title="Terminates the process now.">Force stop</button></> : null}
+        {stopError && <span role="alert" className="text-crit-ink text-[12.5px]">Stop failed: {stopError}</span>}
         <Disabled label="Pause" why="Pausing is not implemented by the engine; cancel keeps all completed evidence." />
         <Disabled label="Resume" why="Job-level resume is not implemented for the experimental engine; reproduce the run instead." />
         <a className="tool-btn" href={`#/engine-run/${run.run_id}`}>Open results</a></div></header></section>
