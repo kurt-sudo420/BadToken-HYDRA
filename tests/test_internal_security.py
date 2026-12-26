@@ -53,5 +53,18 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("hf_abcdefghijklmnopqrst", text)
 
 
+class AuditLogTests(unittest.TestCase):
+    def test_the_audit_log_tail_matches_a_full_read_across_chunk_boundaries(self):
+        from badtoken.hydra import scanner
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for i in range(3000):
+                scanner.audit(root, "profile_saved", i=i, note="x" * (i % 97))
+            self.assertEqual([e["i"] for e in scanner.audit_log(root)], list(range(2999, 2799, -1)))
+            self.assertEqual([e["i"] for e in scanner.audit_log(root, limit=5000)], list(range(2999, -1, -1)))
+            self.assertEqual(scanner._last_lines(scanner._dir(root) / "audit.jsonl", 1, chunk=7)[0],
+                             (scanner._dir(root) / "audit.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

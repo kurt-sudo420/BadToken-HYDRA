@@ -90,11 +90,27 @@ def audit(root, action, **detail):
     return entry
 
 
+def _last_lines(path, limit, chunk=65536):
+    """The last `limit` lines of an append-only file, reading backwards so a long history is not loaded whole."""
+    with path.open("rb") as handle:
+        end = handle.seek(0, 2)
+        data, position = b"", end
+        while position > 0 and data.count(b"\n") <= limit:
+            step = min(chunk, position)
+            position -= step
+            handle.seek(position)
+            data = handle.read(step) + data
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if position > 0:
+        lines = lines[1:]  # the first line may start mid-record
+    return lines[-limit:]
+
+
 def audit_log(root, limit=200):
     path = _dir(root) / "audit.jsonl"
     if not path.is_file():
         return []
-    lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
+    lines = _last_lines(path, limit)
     out = []
     for line in reversed(lines):
         try:
