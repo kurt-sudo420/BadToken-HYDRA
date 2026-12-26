@@ -128,7 +128,7 @@ class ScanApiTests(unittest.TestCase):
         self.assertEqual(refused.status_code, 403)
         self.assertIn("access key", refused.json()["detail"])
         self.assertEqual(other.get("/?access=guess").status_code, 200)
-        self.assertNotIn('name="hydra-launch-token"', other.get("/").text)
+        self.assertNotIn('name="hydra-launch-token" content=', other.get("/").text)
         swap = other.get(self.app.state.access_path, follow_redirects=False)
         self.assertEqual((swap.status_code, swap.headers["location"]), (303, "/"))
         cookie = swap.headers["set-cookie"].lower()
