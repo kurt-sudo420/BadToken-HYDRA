@@ -60,31 +60,33 @@ class CriticalReliabilityTests(unittest.TestCase):
             self.assertEqual([e["seq"] for e in events.EventTail(path).poll()], [1, 2])
             self.assertEqual(events.last_seq(path), 2)
 
-    @unittest.skipIf(sys.platform == "win32", "POSIX signal delivery")
     def test_normal_stop_does_not_schedule_two_interrupts(self):
         with tempfile.TemporaryDirectory() as root:
             launcher = Launcher(root)
             process = Mock(pid=12345)
             process.poll.return_value = None
             launcher.processes["sample"] = process
-            with patch("badtoken.hydra.launcher.os.killpg") as send_signal:
+            with patch("badtoken.hydra.launcher.sys") as launcher_sys, \
+                    patch("badtoken.hydra.launcher.os.killpg", create=True) as send_signal:
+                launcher_sys.platform = "linux"
                 launcher.stop("sample")
                 launcher.stop("sample")  # repeated clicks must not interrupt cleanup
             send_signal.assert_called_once()
             self.assertFalse(launcher._stop_path("sample").exists())
 
-    @unittest.skipIf(sys.platform == "win32", "POSIX signal delivery")
     def test_stop_falls_back_to_watcher_if_signal_fails(self):
         with tempfile.TemporaryDirectory() as root:
             launcher = Launcher(root)
             process = Mock(pid=12345)
             process.poll.return_value = None
             launcher.processes["sample"] = process
-            with patch("badtoken.hydra.launcher.os.killpg", side_effect=OSError):
+            with patch("badtoken.hydra.launcher.sys") as launcher_sys, \
+                    patch("badtoken.hydra.launcher.os.killpg", create=True, side_effect=OSError) as send_signal:
+                launcher_sys.platform = "linux"
                 launcher.stop("sample")
+            send_signal.assert_called_once()
             self.assertTrue(launcher._stop_path("sample").exists())
 
-    @unittest.skipIf(sys.platform == "win32", "POSIX signal delivery")
     def test_stop_preserves_slow_interrupt_cleanup(self):
         with tempfile.TemporaryDirectory() as root:
             launcher = Launcher(root)
