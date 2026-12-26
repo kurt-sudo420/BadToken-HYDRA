@@ -25,11 +25,13 @@ def last_seq(path):
     """Highest sequence number already in an event log; 0 when there is none."""
     highest = 0
     try:
-        with Path(path).open(encoding="utf-8") as handle:
+        with Path(path).open("rb") as handle:
             for line in handle:
                 try:
-                    highest = max(highest, int(json.loads(line).get("seq", 0)))
-                except (ValueError, TypeError, AttributeError):
+                    event = json.loads(line)
+                    if isinstance(event, dict) and type(event.get("seq")) is int:
+                        highest = max(highest, event["seq"])
+                except (ValueError, TypeError):
                     continue
     except OSError:
         pass
@@ -84,15 +86,15 @@ def read(path, after=0):
         path = path / FILENAME
     events = []
     try:
-        with path.open(encoding="utf-8") as handle:
+        with path.open("rb") as handle:
             for line in handle:
-                if not line.endswith("\n"):
+                if not line.endswith(b"\n"):
                     break
                 try:
                     event = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(event, dict) and event.get("seq", 0) > after:
+                if isinstance(event, dict) and type(event.get("seq")) is int and event["seq"] > after:
                     events.append(event)
     except OSError:
         pass
@@ -123,7 +125,7 @@ class EventTail:
                     self.offset = handle.tell()
                     try:
                         event = json.loads(line)
-                        if isinstance(event, dict) and isinstance(event.get("seq"), int) and event["seq"] > after:
+                        if isinstance(event, dict) and type(event.get("seq")) is int and event["seq"] > after:
                             batch.append(event)
                     except (ValueError, TypeError):
                         continue

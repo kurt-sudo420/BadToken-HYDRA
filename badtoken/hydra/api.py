@@ -64,7 +64,12 @@ async def event_stream(directory, after=0, poll=POLL_SECONDS, heartbeat=HEARTBEA
             yield sse(event)
         if batch:
             idle = 0.0
-        if finished or (not batch and _manifest_done(directory)):
+            # A previous run_finished may sit at the end of this bounded batch.
+            # Drain all available events before deciding a resumed log is terminal.
+            if is_disconnected is not None and await is_disconnected():
+                return
+            continue
+        if finished or _manifest_done(directory):
             yield "event: end\ndata: {}\n\n"
             return
         if is_disconnected is not None and await is_disconnected():
@@ -79,9 +84,9 @@ async def event_stream(directory, after=0, poll=POLL_SECONDS, heartbeat=HEARTBEA
 def _manifest_done(directory):
     try:
         status = json.loads((Path(directory) / "manifest.json").read_text(encoding="utf-8")).get("status")
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         return False
-    return status != "running"
+    return status in ("completed", "partial", "failed", "interrupted")
 
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
