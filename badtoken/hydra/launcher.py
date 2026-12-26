@@ -15,6 +15,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -72,6 +73,8 @@ class Launcher:
         self.root = Path(root).resolve()
         self.python = python or sys.executable
         self.processes = {}
+        self._stop_requested: set[str] = set()
+        self._stop_lock = threading.Lock()
         (self.root / LAUNCH_DIR).mkdir(parents=True, exist_ok=True)
 
     def _record_path(self, run_id):
@@ -90,6 +93,7 @@ class Launcher:
         log_path = self.root / LAUNCH_DIR / f"{run_id}.{log_name}.log"
         stop = self._stop_path(run_id)
         stop.unlink(missing_ok=True)  # a stop request belongs to the process it was sent to
+        self._stop_requested.discard(run_id)
         # The child runs in the runs directory; make it import this same badtoken, installed or not.
         package_root = str(Path(__file__).resolve().parents[2])
         path = os.pathsep.join(p for p in (package_root, os.environ.get("PYTHONPATH")) if p)
@@ -133,7 +137,7 @@ class Launcher:
     def start_engine(self, spec, plan, profile=None, wait=10.0):
         """Launch the experimental common engine (`badtoken assess`) as its own process.
 
-        Same lifecycle as a pipeline scan: one scan at a time, stop through the stop file (evidence
+        Same lifecycle as a pipeline scan: one scan at a time, graceful interruption (evidence
         written so far is kept), and a launch record holding the authorization and the exact spec.
         """
         from .scanner import ENGINE_DIR, implementation_versions
@@ -177,14 +181,21 @@ class Launcher:
             kill_tree(process)
             self._note(run_id, "force_stop")
             return {"run_id": run_id, "signal": "terminate", "pid": process.pid}
-        # The stop file always works (the scan watches it); a signal is faster where one can be delivered.
-        self._stop_path(run_id).write_text(now(), encoding="utf-8")
-        if sys.platform != "win32":
-            try:
-                os.killpg(process.pid, signal.SIGINT)
-            except OSError:
-                pass
-        self._note(run_id, "stop")
+        # Use one interrupt mechanism, not both: a second KeyboardInterrupt
+        # can abort the pipeline's evidence consolidation and child cleanup.
+        with self._stop_lock:
+            if run_id not in self._stop_requested:
+                delivered = False
+                if sys.platform != "win32":
+                    try:
+                        os.killpg(process.pid, signal.SIGINT)
+                        delivered = True
+                    except OSError:
+                        pass
+                if not delivered:
+                    self._stop_path(run_id).write_text(now(), encoding="utf-8")
+                self._stop_requested.add(run_id)
+                self._note(run_id, "stop")
         return {"run_id": run_id, "signal": "interrupt", "pid": process.pid}
 
     def resume(self, run_id, retry_failed=False):

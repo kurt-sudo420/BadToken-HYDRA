@@ -61,6 +61,8 @@ class ScanApiTests(unittest.TestCase):
 
     def test_rebound_host_cannot_read_run_evidence(self):
         # Regression: read-only routes used to answer any Host header, so a DNS-rebinding page could read runs.
+        import asyncio
+        import httpx
         from fastapi.testclient import TestClient
         run = self.root / "20261120T000000Z-0000abcd"
         run.mkdir()
@@ -70,8 +72,13 @@ class ScanApiTests(unittest.TestCase):
                      f"/api/runs/{run.name}/events", f"/api/runs/{run.name}/export/json"):
             self.assertEqual(rebound.get(path).status_code, 403, path)
         self.assertEqual(self.client.get("/api/runs").status_code, 200)
-        for loopback in ("http://localhost:8765", "http://[::1]:8765"):
-            self.assertEqual(TestClient(self.app, base_url=loopback).get("/api/runs").status_code, 200, loopback)
+        async def check_loopback():
+            # Use HTTPX's ASGI transport for IPv6: some Starlette TestClient versions
+            # split the authority at its first colon and fail before reaching the app.
+            for loopback in ("http://localhost:8765", "http://[::1]:8765"):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url=loopback) as client:
+                    self.assertEqual((await client.get("/api/runs")).status_code, 200, loopback)
+        asyncio.run(check_loopback())
 
     def test_scan_request_cannot_redirect_the_output_directory(self):
         # Regression: 'output' let a dashboard request write a run outside the directory the dashboard monitors.
