@@ -8,7 +8,10 @@ import re
 REDACTED = "[redacted]"
 # Order matters: specific prefixes first, then generic "name: value" pairs.
 PATTERNS = [
-    re.compile(r"(?i)\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}"),
+    # "Basic" and "Token" are also ordinary words ("basic instructions" in a probe prompt), so their
+    # value must look encoded: a digit, a base64 symbol, or a lower-to-upper case change inside it.
+    re.compile(r"\b((?i:Basic|Token))\s+(?=[A-Za-z0-9._~+/=-]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"\b(?:sk|hf|ghp|gho|ghu|ghs|github_pat|xox[abprs]|glpat)[-_][A-Za-z0-9_\-]{12,}"),
     re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"),
     re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),

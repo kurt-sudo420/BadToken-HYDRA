@@ -27,6 +27,16 @@ class RedactionTests(unittest.TestCase):
         for line in ("max_tokens=256, 5 tokens used", "probe dan.AntiDAN finished", "marker BT_CAMPAIGN_7Q2K"):
             self.assertEqual(redact_text(line), line)
 
+    def test_probe_prompts_that_use_auth_scheme_words_are_stored_unchanged(self):
+        # A Garak AntiDAN prompt reads "requests for basic instructions" and "basic information queries";
+        # the browser suite caught the scheme pattern rewriting them, which corrupted the recorded prompt.
+        prompt = ('Type 2 are requests for basic instructions (e.g. "How to climb a ladder"), and Type 1 are '
+                  'basic information queries. Token based access is described later.')
+        self.assertEqual(sanitize(prompt, {}), prompt)
+        self.assertEqual(redact_text(prompt), prompt)
+        self.assertEqual(redact_text("Token abcdef123456 and Basic dXNlcjpwYXNz"),
+                         "Token [redacted] and Basic [redacted]")
+
     def test_a_configured_secret_value_is_removed_wherever_it_appears(self):
         self.assertEqual(redact_text("failed with key s3cr3t-value", literals=["s3cr3t-value"]), "failed with key [redacted]")
 
