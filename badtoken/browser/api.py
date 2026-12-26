@@ -919,7 +919,12 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             if not hmac.compare_digest(str(hello.get("token", "")), token):
                 await websocket.close(code=1008)
                 return
-            s = scan(sid)
+            try:
+                s = scan(sid)
+            except HTTPException:
+                # A distinct code tells the extension this backend has no such scan (it restarted): stop retrying.
+                await websocket.close(code=4404)
+                return
             cursor = max(0, int(hello.get("after", 0)))
             sent_at = 0.0
             sent_sequence = -1
