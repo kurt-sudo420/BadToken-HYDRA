@@ -26,9 +26,10 @@ extras unless stated; CI numbers are GitHub Actions on the pull request.
 | Measure | Before | After |
 | --- | --- | --- |
 | Python tests discovered | 651 | 695 (44 new) |
-| Local, no extras: passed / failed / skipped | 557 / 0 / 94 | 597 / 0 / 98 (the 4 new skips need FastAPI or real Garak/PyRIT; they run in CI) |
-| CI, test extra, Linux 3.10–3.14 and Windows 3.10/3.11/3.14 | 610 / 0 / 28 per job (`61e4390`) | 666 / 0 / 29 per job; skips: 5 dependency, 23 integration (1 new opt-in test), 1 platform; no new platform or other skips |
+| Local, no extras: passed / failed / skipped | 557 / 0 / 94 | 598 / 0 / 98 (the 4 new skips need FastAPI or real Garak/PyRIT; they run in CI) |
+| CI, test extra, Linux 3.10–3.14 and Windows 3.10/3.11/3.14 | 610 / 0 / 28 per job (`61e4390`) | 667 / 0 / 29 per job (`798b64c`); skips: 5 dependency, 23 integration (1 new opt-in test), 1 platform; no new platform or other skips |
 | Extension unit tests | 65 of 65 | 69 of 69 |
+| Extension Playwright suite (CI) | not counted | 59 passed, 2 skipped, 0 failed (`798b64c`) |
 | Dashboard unit tests | 21 of 21 | 23 of 23 |
 | Ruff / mypy | 0 / 0 errors in 90 files | 0 / 0 errors in 92 files |
 | Dashboard bundle | 736,838 bytes | 739,733 bytes, rebuilt with `npm ci && npm run build`; byte-identical to the CI Linux and Windows builds |
