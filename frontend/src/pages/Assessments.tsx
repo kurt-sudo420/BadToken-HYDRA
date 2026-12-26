@@ -27,9 +27,10 @@ export function Assessments() {
   return <Page title="Assessments" description="Every recorded assessment run. Open one for its timeline, coverage, framework analysis, evidence chains and methods."
     actions={<>
       <ExportMenu formats={[{ key: "csv", label: "Filtered assessments (CSV)" }, { key: "json", label: "Filtered assessments (JSON)" }]} onExport={exportRows} />
-      {canLaunch ? <a className="btn-primary" href="#/scan"><Icon name="play" size={14} />New assessment</a> : <span className="btn-primary is-disabled" aria-disabled="true" title={reason ?? undefined}><Icon name="play" size={14} />New assessment</span>}
+      {canLaunch ? <a className="btn-primary" href="#/scan-new"><Icon name="play" size={14} />New assessment</a> : <span className="btn-primary is-disabled" aria-disabled="true" title={reason ?? undefined}><Icon name="play" size={14} />New assessment</span>}
     </>}>
     {!canLaunch && reason && <Callout tone="info" title="Launching is unavailable here">{reason}</Callout>}
+    {d.summariesState === "error" && <Callout tone="bad" title="Assessment index unavailable">{d.summariesError}</Callout>}
     <KpiStrip cols={5}>
       <Kpi label="Assessments" value={d.filtered.length} />
       <Kpi label="Completed" value={statuses.completed ?? 0} />
@@ -43,7 +44,7 @@ export function Assessments() {
           <MultiSelect label="Status" options={Object.keys(statuses).sort()} value={status} onChange={setStatus} />
           <MultiSelect label="Experiment" options={[...new Set(d.filtered.map((r) => r.experiment ?? "none"))].sort()} value={experiment} onChange={setExperiment} format={(s) => (s === "none" ? "No experiment id" : s)} />
         </>}
-        empty={d.summaries.length ? "No assessments match these filters." : "No assessments recorded yet."}
+        empty={d.summariesState === "loading" ? "Loading assessments…" : d.summariesState === "error" ? "The assessment index could not be loaded." : d.summaries.length ? "No assessments match these filters." : "No assessments recorded yet."}
         columns={[
           { key: "id", label: "Assessment ID", required: true, sort: (r) => r.run_id, render: (r) => <span className="mono">{r.run_id}</span> },
           { key: "target", label: "Target", sort: (r) => r.model ?? "", render: (r) => <span className="strong">{r.model ?? "—"}</span> },

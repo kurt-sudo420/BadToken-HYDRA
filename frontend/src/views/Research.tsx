@@ -37,10 +37,11 @@ function DiffBar({ value, ci }: { value: number; ci: [number, number] | null }) 
 }
 
 export function Compare({ view, runs, embedded }: { view: View; runs: RunEntry[]; embedded: Comparison | null }) {
-  const [a, setA] = useState<string>(""), [adaptive, setAdaptive] = useState(false);
+  // Scan history links here with the checked baseline as ?a=; otherwise the newest other run is the baseline.
+  const [a, setA] = useState<string>(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("a") ?? ""), [adaptive, setAdaptive] = useState(false);
   const [data, setData] = useState<Comparison | null>(embedded), [error, setError] = useState<string | null>(null);
   const others = runs.filter((r) => r.run_id !== view.run.id);
-  useEffect(() => { if (!embedded && !a && others.length) setA(others[0].run_id); }, [embedded, a, others]);
+  useEffect(() => { if (!embedded && others.length && !others.some((r) => r.run_id === a)) setA(others[0].run_id); }, [embedded, a, others]);
   useEffect(() => {
     if (embedded || !a) return;
     let live = true; setError(null);

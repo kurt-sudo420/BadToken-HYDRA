@@ -115,16 +115,29 @@ export function ExportMenu({ formats, onExport, label = "Export" }: { formats: {
   </div>;
 }
 
+/** Keyboard activation for a focusable row or header that acts like a button: Enter or Space. */
+export function activateOnKey(action: () => void) {
+  return (e: { key: string; target: EventTarget; currentTarget: EventTarget; preventDefault: () => void }) => {
+    if (e.target !== e.currentTarget) return; // keys inside a nested control belong to that control
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); action(); }
+  };
+}
+
 /** Side drawer: dialog semantics, focus moves in and returns on close, Escape closes. */
 export function Drawer({ open, onClose, title, children, actions }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; actions?: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
+  // Callers pass a new onClose on every render; reading it from a ref keeps the focus effect tied to
+  // opening and closing only, so a periodic data refresh does not pull focus back to the drawer's top.
+  const close = useRef(onClose);
+  close.current = onClose;
+  const titleId = useId();
   useEffect(() => {
     if (!open) return;
     opener.current = document.activeElement;
     panel.current?.focus();
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") close.current();
       if (e.key === "Tab" && panel.current) {
         const items = panel.current.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input,select,textarea,[tabindex]:not([tabindex="-1"])');
         if (!items.length) return;
@@ -135,12 +148,12 @@ export function Drawer({ open, onClose, title, children, actions }: { open: bool
     };
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("keydown", key); (opener.current as HTMLElement | null)?.focus?.(); };
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return createPortal(<div className="drawer-layer">
     <div className="drawer-scrim" onClick={onClose} />
-    <div className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"} tabIndex={-1} ref={panel}>
-      <header className="drawer-head"><div className="min-w-0 flex-1">{title}</div>{actions}<button type="button" className="icon-btn" aria-label="Close details" onClick={onClose}><Icon name="close" /></button></header>
+    <div className="drawer" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={panel}>
+      <header className="drawer-head"><div className="min-w-0 flex-1" id={titleId}>{title}</div>{actions}<button type="button" className="icon-btn" aria-label="Close details" onClick={onClose}><Icon name="close" /></button></header>
       <div className="drawer-body">{children}</div>
     </div>
   </div>, document.body);

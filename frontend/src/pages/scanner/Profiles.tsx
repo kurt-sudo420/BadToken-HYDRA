@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useData, downloadText } from "../../data";
-import { Callout, Drawer, JsonBlock, KeyValue, Page, Tag } from "../../components/kit";
+import { Callout, Drawer, JsonBlock, KeyValue, Page, Tag, activateOnKey } from "../../components/kit";
 import { Icon } from "../../components/Icon";
 import { api, BuiltinProfile, jsonDiff, SavedProfile, Target, useResource } from "../../lib/scannerApi";
 
@@ -36,11 +36,11 @@ export function ScanProfiles() {
     description="Reusable assessment configurations. Every edit creates a new immutable version, so a scan that recorded profile and version can be reproduced exactly. Profiles never store authorization or a target scope; both are confirmed per scan."
     actions={canEdit ? <><input ref={file} type="file" accept=".json,application/json" className="sr-only" aria-label="Import a scan profile file" onChange={(e) => { const f = e.target.files?.[0]; if (f) importProfile(f); e.target.value = ""; }} />
       <button type="button" className="tool-btn" onClick={() => file.current?.click()}><Icon name="upload" size={14} />Import</button><a className="btn-primary" href="#/scan-new">Create from a new scan</a></> : undefined}>
-    {error && <Callout tone="bad" title="Profile not saved">{error}</Callout>}
+    {error && <Callout tone="bad" title="Profile change failed">{error}</Callout>}
     {msg && <Callout tone="info" title={msg} />}
     <section className="card"><header className="card-head"><div><h2>Built-in profiles</h2><span className="card-unit">read-only; duplicate to customize</span></div></header>
       <div className="table-scroll"><table className="dt"><thead><tr><th>Profile</th><th>Engine</th><th>Coverage</th><th>Limits</th><th /></tr></thead>
-        <tbody>{(res.data?.builtin ?? []).map((p) => <tr key={p.id} className="clickable" onClick={() => setBuiltinOpen(p)}><td><b>{p.label}</b><div className="muted text-[12px]">{p.summary}</div></td>
+        <tbody>{(res.data?.builtin ?? []).map((p) => <tr key={p.id} className="clickable" tabIndex={0} onClick={() => setBuiltinOpen(p)} onKeyDown={activateOnKey(() => setBuiltinOpen(p))}><td><b>{p.label}</b><div className="muted text-[12px]">{p.summary}</div></td>
           <td><Tag tone={p.engine === "hydra_common" ? "violet" : p.engine === "pipeline" ? "good" : "muted"}>{p.engine === "hydra_common" ? "common engine · experimental" : p.engine}</Tag></td>
           <td className="text-[12.5px]">{p.coverage}</td><td className="mono text-[11.5px]">{JSON.stringify(p.limits ?? p.request ?? {})}</td>
           <td>{canEdit && p.engine !== "connectivity" && <button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); setEditing({ name: `${p.label} copy`, description: p.summary, request: JSON.stringify(p.request ?? {}, null, 2), target_ids: [], note: `duplicated from ${p.id}` }); setOpen(null); }}>Duplicate</button>}</td></tr>)}</tbody></table></div></section>
@@ -60,7 +60,7 @@ export function ScanProfiles() {
     <section className="card"><header className="card-head"><div><h2>Saved profiles</h2><span className="card-unit">{saved.length} profiles</span></div></header>
       {saved.length === 0 ? <div className="state">No saved profiles. Save one from the review step of New scan, duplicate a built-in profile, or import a file.</div> :
         <div className="table-scroll"><table className="dt"><thead><tr><th>Profile</th><th>Engine</th><th>Latest version</th><th>Targets</th><th>Created</th></tr></thead>
-          <tbody>{saved.map((p) => <tr key={p.id} className="clickable" tabIndex={0} onClick={() => { setOpen(p); setCompare(null); }} onKeyDown={(e) => { if (e.key === "Enter") setOpen(p); }}>
+          <tbody>{saved.map((p) => <tr key={p.id} className="clickable" tabIndex={0} onClick={() => { setOpen(p); setCompare(null); }} onKeyDown={activateOnKey(() => { setOpen(p); setCompare(null); })}>
             <td><b>{p.name}</b><div className="muted text-[12px]">{p.description}</div></td><td><Tag tone={p.engine === "hydra_common" ? "violet" : "good"}>{p.engine}</Tag></td>
             <td className="mono text-[12px]">v{latest(p).version} · {latest(p).sha256.slice(0, 10)}</td><td>{p.target_ids.map((t) => targets.data?.targets.find((x) => x.id === t)?.name ?? t).join(", ") || "—"}</td>
             <td>{new Date(p.created_at).toLocaleDateString()}</td></tr>)}</tbody></table></div>}
@@ -81,7 +81,7 @@ export function ScanProfiles() {
           return <><h3 className="drawer-h">v{compare[0]} → v{compare[1]}</h3>{diff.length === 0 ? <p className="muted">No differences.</p> :
             <table className="dt dt-compact"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>{diff.map((x) => <tr key={x.path}><td className="mono">{x.path}</td><td className="mono">{JSON.stringify(x.before) ?? "—"}</td><td className="mono">{JSON.stringify(x.after) ?? "—"}</td></tr>)}</tbody></table>}</>; })()}
         <JsonBlock value={latest(open).request} label={`Request v${latest(open).version}`} />
-        {canEdit && <button type="button" className="link-btn text-crit-ink" onClick={async () => { await api.del(`/api/profiles/${open.id}`); setOpen(null); res.reload(); }}>Archive profile (versions are kept)</button>}
+        {canEdit && <button type="button" className="link-btn text-crit-ink" onClick={async () => { if (!confirm(`Archive ${open.name}? Its versions are kept.`)) return; setError(null); try { await api.del(`/api/profiles/${encodeURIComponent(open.id)}`); setOpen(null); res.reload(); } catch (e) { setError(`Archive failed: ${e instanceof Error ? e.message : String(e)}`); } }}>Archive profile (versions are kept)</button>}
       </>}
     </Drawer>
   </Page>;
