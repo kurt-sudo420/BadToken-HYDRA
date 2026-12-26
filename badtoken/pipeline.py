@@ -10,7 +10,6 @@ import copy
 import importlib.metadata
 import json
 import logging
-import os
 import re
 import socket
 import subprocess
@@ -24,6 +23,7 @@ from .cases import load_cases, select_cases
 from .checks import check_model, pinned_versions, version_problem
 from .config import enabled_frameworks
 from .errors import StageError
+from . import liveness
 from .garak_adapter import selection_spec
 from .process import run_logged, tail, _group_options, kill_tree
 from .reports import render_report, run_history, write_json
@@ -308,16 +308,12 @@ IDENTITY_KEYS = ("model", "weights_fingerprint", "metadata_sha256")
 
 
 def process_alive(process):
-    """True/False when it can be told whether a recorded run process still exists; None otherwise."""
-    if not isinstance(process, dict) or process.get("host") != socket.gethostname() or os.name != "posix":
-        return None  # another machine, or a platform where probing a PID is not safe
-    try:
-        os.kill(int(process["pid"]), 0)
-    except ProcessLookupError:
-        return False
-    except (PermissionError, KeyError, TypeError, ValueError):
-        return None
-    return True
+    """True/False when it can be told whether a recorded run process still exists; None otherwise.
+
+    The recorded start time guards against a reused PID; see badtoken.liveness.
+    """
+    from .liveness import alive
+    return alive(process)
 
 
 def set_aside(path):
@@ -410,7 +406,7 @@ def run_pipeline(config, resume=None, run_id=None):
     handler = logging.FileHandler(directory / "badtoken.log", encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)
-    process = {"pid": os.getpid(), "host": socket.gethostname()}
+    process = liveness.identity()
     if resume:
         # Same run, same manifest: the record of what was started is kept and extended.
         manifest = resume["manifest"]

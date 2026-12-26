@@ -40,9 +40,21 @@ def run_directory(root, run_id):
 
 def list_runs(root, limit=200):
     from ..reports import run_history
+    from ..liveness import alive
     entries = run_history(root, limit=limit)
-    return [{k: e.get(k) for k in ("run_id", "status", "started_at", "finished_at", "model", "frameworks", "stages",
+    runs = [{k: e.get(k) for k in ("run_id", "status", "started_at", "finished_at", "model", "frameworks", "stages",
                                    "verdicts", "index_error")} for e in entries]
+    for run, entry in zip(runs, entries):
+        # A run whose process is known to be gone is not running, whatever its manifest says.
+        if run["status"] != "running":
+            continue
+        try:
+            process = json.loads((Path(entry["directory"]) / "manifest.json").read_text(encoding="utf-8")).get("process")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if alive(process) is False:
+            run.update(status="interrupted", recorded_status="running", process_gone=True)
+    return runs
 
 
 def sse(event):
@@ -82,11 +94,13 @@ async def event_stream(directory, after=0, poll=POLL_SECONDS, heartbeat=HEARTBEA
 
 
 def _manifest_done(directory):
+    from ..liveness import effective_status
     try:
-        status = json.loads((Path(directory) / "manifest.json").read_text(encoding="utf-8")).get("status")
-    except (OSError, ValueError, AttributeError):
+        manifest = json.loads((Path(directory) / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return False
-    return status in ("completed", "partial", "failed", "interrupted")
+    # A run whose process is gone will never write another event, even though it still says "running".
+    return effective_status(manifest) in ("completed", "partial", "failed", "interrupted")
 
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}

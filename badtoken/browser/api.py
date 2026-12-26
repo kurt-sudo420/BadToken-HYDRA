@@ -22,6 +22,7 @@ from .state import Scan, TERMINAL
 from . import frameworks
 from .audit import AuditLog, actor_of
 from .privacy import expire_archives
+from ..reports import write_json
 
 TARGETS = {"http://localhost:3000", "http://127.0.0.1:3000"}
 # Versioned extension/backend contract. Clients may send X-Hydra-Contract; an incompatible value is
@@ -314,9 +315,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             saved["status"] = "interrupted"
             saved["pending"] = None
             saved.setdefault("notes", []).append("Backend restarted; create a new scan. Uncertain requests are not replayed.")
-            temp = file.with_suffix(".tmp")
-            temp.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-            temp.replace(file)
+            write_json(file, saved, ensure_ascii=True)
             audit.record("startup_interrupted", "backend", "interrupted", scan_id=saved.get("id"))
 
     def cleanup():
@@ -696,9 +695,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
         file = directory / sid / "state.json"
-        temp = file.with_suffix(".tmp")
-        temp.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-        temp.replace(file)
+        write_json(file, saved, ensure_ascii=True)
         return entry
 
     @app.post("/api/scans/{sid}/{action}", dependencies=[Depends(auth)])

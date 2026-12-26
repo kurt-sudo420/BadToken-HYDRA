@@ -2,16 +2,48 @@
 import json
 import os
 import re
+import tempfile
 import time
 from pathlib import Path
 
 
-def write_json(path, value):
-    """Replace JSON atomically so interruption cannot leave half a manifest."""
+def _process_umask():
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+# mkstemp creates 0600 files; written files keep the permissions an ordinary open() would give them.
+_FILE_MODE = 0o666 & ~_process_umask()
+
+
+def write_json(path, value, ensure_ascii=False):
+    """Replace JSON atomically so interruption cannot leave half a manifest.
+
+    ensure_ascii=True escapes every non-ASCII character, for text from web pages that may hold
+    lone surrogates, which cannot be encoded as UTF-8.
+    """
+    write_text(path, json.dumps(value, indent=2, ensure_ascii=ensure_ascii))
+
+
+def write_text(path, text):
+    """Replace a text file atomically, retrying while Windows readers hold it open."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+    # A unique temporary file per write: two writers of one file (threads, or a dashboard and a scan)
+    # must not replace or remove each other's half-written temporary file.
+    handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        try:
+            os.chmod(temporary, path.stat().st_mode & 0o777 if path.exists() else _FILE_MODE)
+        except OSError:
+            pass
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     # On Windows the replace fails with "Access is denied" while another thread or process has the
     # target open, e.g. the dashboard reading a run's progress. Readers hold it only briefly, so retry
     # for up to about a second before reporting the error.
@@ -21,6 +53,7 @@ def write_json(path, value):
             return
         except PermissionError:
             if delay is None:
+                temporary.unlink(missing_ok=True)
                 raise
             time.sleep(delay)
 
