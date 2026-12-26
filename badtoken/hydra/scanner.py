@@ -612,11 +612,10 @@ def engine_run(root, run_id, launcher=None, detail=False):
     return out
 
 
-SECRETISH = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+|((?:api[_-]?key|token|secret|password)\s*[=:]\s*)\S+", re.I)
-
-
 def sanitize(text):
-    return SECRETISH.sub(lambda m: (m.group(1) or m.group(2)) + "[redacted]", text)
+    """Log lines shown in the dashboard: credential-shaped values are removed (see badtoken.redaction)."""
+    from ..redaction import redact_text
+    return redact_text(text)
 
 
 def _log_tail(path, lines=80):

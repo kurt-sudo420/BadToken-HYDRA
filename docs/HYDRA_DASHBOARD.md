@@ -29,8 +29,14 @@ badtoken hydra-report runs/.../manifest.json --output out.html --view-json view.
 
 # Serve the dashboard for a runs directory, with live monitoring
 python -m pip install -e ".[dashboard]"        # FastAPI + uvicorn
-badtoken dashboard runs/demo-gpt-oss            # http://127.0.0.1:8765/
+badtoken dashboard runs/demo-gpt-oss            # prints http://127.0.0.1:8765/?access=...
 ```
+
+Open the address that `badtoken dashboard` prints. It ends in `?access=` and a key that is new for every
+start; the dashboard swaps it for a browser cookie and removes it from the address bar. Without it,
+`http://127.0.0.1:8765/` still shows every run, but launching, stopping and changing targets or profiles
+are disabled, so another account on a shared machine cannot start scans with your environment. Do not
+share the printed address.
 
 ```bash
 # Compare two runs (A is the baseline). JSON out; or embed it in a report.
@@ -53,7 +59,7 @@ log says why.
 ```powershell
 python -m pip install -e ".[dashboard]"
 badtoken dashboard runs\demo-gpt-oss
-start http://127.0.0.1:8765/
+# open the http://127.0.0.1:8765/?access=... address it prints
 ```
 
 ### Chimera (or any remote node)
@@ -67,7 +73,7 @@ filesystem makes the head node fine), then tunnel:
 badtoken dashboard ~/BadToken-HYDRA/runs/demo-gpt-oss --port 8765
 # on your laptop
 ssh -L 8765:127.0.0.1:8765 <user>@chimera.umb.edu
-# then open http://localhost:8765/
+# then open the printed address with localhost in place of 127.0.0.1: http://localhost:8765/?access=...
 ```
 
 Start the dashboard before or during `badtoken run`. The Live scan view follows

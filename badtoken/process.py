@@ -136,9 +136,10 @@ def run_logged(command, log_path, timeout, env=None, progress=None, interval=30,
 
 
 def tail(path, lines=20):
-    """Return the last lines of a log for actionable error messages."""
+    """Return the last lines of a log for actionable error messages, with credential-shaped values removed."""
+    from .redaction import redact_text
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
-    return "\n".join(text.splitlines()[-lines:])
+    return redact_text("\n".join(text.splitlines()[-lines:]))

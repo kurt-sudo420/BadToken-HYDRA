@@ -129,8 +129,9 @@ class EngineEndToEndTests(unittest.TestCase):
         patcher = patch.object(api.Catalog, "get", return_value={"garak": GARAK, "pyrit": {"strategies": []}})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.client = TestClient(api.create_app(self.root), base_url="http://127.0.0.1:8765")
-        token = self.client.get("/").text.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
+        app = api.create_app(self.root)
+        self.client = TestClient(app, base_url="http://127.0.0.1:8765")
+        token = self.client.get(app.state.access_path).text.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
         self.h = {"X-HYDRA-Token": token}
 
     def wait(self, run_id, until=("completed", "partial", "failed", "cancelled"), timeout=60):

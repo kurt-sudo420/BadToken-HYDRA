@@ -246,7 +246,7 @@ Architecture, scoring, fairness rules and how to run it:
 
 ```bash
 python -m pip install -e ".[scan,redteam,dashboard]"
-badtoken dashboard runs        # open http://127.0.0.1:8765/ and choose "New scan"
+badtoken dashboard runs        # open the printed http://127.0.0.1:8765/?access=... address, then "New scan"
 ```
 
 The scan builder lists the probes your installed Garak offers (searchable, grouped by family, with

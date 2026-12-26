@@ -40,7 +40,7 @@ class ScanApiTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.app = api.create_app(self.root)
         self.client = TestClient(self.app, base_url="http://127.0.0.1:8765")
-        page = self.client.get("/").text
+        page = self.client.get(self.app.state.access_path).text
         self.token = page.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
         self.headers = {"X-HYDRA-Token": self.token}
 
@@ -115,6 +115,41 @@ class ScanApiTests(unittest.TestCase):
         body = self.client.get("/api/catalog").json()
         self.assertTrue(body["launch"]["enabled"])
         self.assertIn("custom", [p["name"] for p in body["profiles"]])
+
+    def test_the_launch_token_is_given_only_to_a_browser_that_opened_the_access_address(self):
+        from fastapi.testclient import TestClient
+        other = TestClient(self.app, base_url="http://127.0.0.1:8765")  # another local user, same machine
+        page = other.get("/").text
+        self.assertNotIn('name="hydra-launch-token" content=', page)
+        self.assertNotIn(self.token, page)
+        self.assertFalse(other.get("/api/catalog").json()["launch"]["enabled"])
+        # Even with the token (for example read from a process list), a request without the cookie is refused.
+        refused = other.post("/api/scans/plan", json=scan_request(), headers={"X-HYDRA-Token": self.token})
+        self.assertEqual(refused.status_code, 403)
+        self.assertIn("access key", refused.json()["detail"])
+        self.assertEqual(other.get("/?access=guess").status_code, 200)
+        self.assertNotIn('name="hydra-launch-token"', other.get("/").text)
+        swap = other.get(self.app.state.access_path, follow_redirects=False)
+        self.assertEqual((swap.status_code, swap.headers["location"]), (303, "/"))
+        cookie = swap.headers["set-cookie"].lower()
+        self.assertIn("httponly", cookie)
+        self.assertIn("samesite=strict", cookie)
+
+    def test_a_catalog_request_without_access_does_not_start_garak(self):
+        from fastapi.testclient import TestClient
+        from badtoken.hydra import api
+        app = api.create_app(self.root)
+        with patch.object(api.Catalog, "get") as build:
+            body = TestClient(app, base_url="http://127.0.0.1:8765").get("/api/catalog").json()
+        build.assert_not_called()
+        self.assertIsNone(body["garak"])
+
+    def test_a_spoofed_loopback_host_on_a_network_bind_cannot_read_loopback_only_routes(self):
+        from fastapi.testclient import TestClient
+        from badtoken.hydra import api
+        client = TestClient(api.create_app(self.root, host="0.0.0.0"), base_url="http://127.0.0.1:8765")
+        self.assertEqual(client.get("/api/targets").status_code, 403)
+        self.assertEqual(client.get("/api/runs").status_code, 200, "plain run routes stay readable by design")
 
     def test_launch_is_disabled_off_loopback_and_with_no_launch(self):
         from fastapi.testclient import TestClient

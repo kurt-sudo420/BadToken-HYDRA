@@ -104,6 +104,9 @@ def _manifest_done(directory):
 
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+ACCESS_COOKIE = "hydra_access"
+LOCKED_REASON = ("Launching and changes need the dashboard's access key. Open the address printed in the terminal when "
+                 "`badtoken dashboard` started (it ends in ?access=...); viewing runs works without it.")
 
 
 class Catalog:
@@ -130,7 +133,8 @@ class Catalog:
 def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1", research_directory="auto", browser_directory="auto",
                browser_broker_base=None, browser_port=None):
     from fastapi import FastAPI, HTTPException, Request
-    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+    from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
+                                   StreamingResponse)
 
     from . import research_index, scanner
     root = Path(runs_directory).resolve()
@@ -146,10 +150,16 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         launch_reason = ("Launching scans is available only when the dashboard binds to a loopback address. Reach a "
                          "remote node through an SSH tunnel and bind to 127.0.0.1.")
     launcher = None
+    locked_page = page
     if launch_reason is None:
         from .launcher import Launcher
         launcher = Launcher(root)
         page = page.replace("<head>", f'<head><meta name="hydra-launch-token" content="{token}">', 1)
+    # Anyone who can reach loopback (every account on a shared node) can load "/". The launch token goes only
+    # to a browser that opened the address printed at startup, which carries it once and swaps it for an
+    # HttpOnly, SameSite=Strict cookie. Launching needs both that cookie and the token header.
+    app.state.launch_token = token if launcher is not None else None
+    app.state.access_path = f"/?access={token}" if launcher is not None else "/"
     catalog = Catalog(garak_python)
     headers = {"Content-Security-Policy": csp + "; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff",
                "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
@@ -168,14 +178,30 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         hostname = (request.url.hostname or "").strip("[]")
         if hostname not in LOOPBACK:
             return False
+        if host not in LOOPBACK and (request.client is None or request.client.host not in LOOPBACK):
+            # On a network bind the Host header is the client's to choose: "loopback-only" routes also
+            # need the connection itself to come from this machine.
+            return False
         origin = request.headers.get("origin")
         return origin is None or origin == f"{request.url.scheme}://{request.headers.get('host')}"
+
+    def has_access(request):
+        return launcher is not None and hmac.compare_digest(request.cookies.get(ACCESS_COOKIE, ""), token)
+
+    def launch_info(request):
+        if launcher is None:
+            return {"enabled": False, "reason": launch_reason}
+        if not has_access(request):
+            return {"enabled": False, "reason": LOCKED_REASON}
+        return {"enabled": True, "reason": None}
 
     def require_launch(request, mutating=True):
         if launcher is None:
             raise HTTPException(status_code=403, detail=launch_reason)
         if not same_site(request):
             raise HTTPException(status_code=403, detail="Requests must come from the dashboard page itself")
+        if mutating and not has_access(request):
+            raise HTTPException(status_code=403, detail=LOCKED_REASON)
         if mutating and not hmac.compare_digest(request.headers.get("x-hydra-token", ""), token):
             raise HTTPException(status_code=403, detail="Missing or invalid dashboard token; reload the page")
 
@@ -207,8 +233,14 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         return directory
 
     @app.get("/", response_class=HTMLResponse)
-    def index():
-        return HTMLResponse(page, headers=headers)
+    def index(request: Request, access: str | None = None):
+        if access is not None and launcher is not None and hmac.compare_digest(access, token):
+            # Swap the one-time key in the address for a cookie, and drop it from the address bar and history.
+            response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store",
+                                                                        "Referrer-Policy": "no-referrer"})
+            response.set_cookie(ACCESS_COOKIE, token, httponly=True, samesite="strict", path="/")
+            return response
+        return HTMLResponse(page if has_access(request) else locked_page, headers=headers)
 
     @app.get("/api/runs")
     def runs():
@@ -270,8 +302,8 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         readable(request)
         stable = await asyncio.to_thread(list_runs, root)
         engine = await asyncio.to_thread(scanner.engine_runs, root, launcher)
-        running = [r for r in (launcher.processes if launcher else {}) if launcher.running(r)]
-        return JSONResponse({"launch": {"enabled": launcher is not None, "reason": launch_reason},
+        running = launcher.active() if launcher else []
+        return JSONResponse({"launch": launch_info(request),
                              "running": running, "concurrency": 1,
                              "queue": {"supported": False, "reason": "One scan runs at a time per dashboard; a second launch is refused, not queued."},
                              "stable_runs": len(stable), "engine_runs": engine,
@@ -420,7 +452,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     async def browser_status(request: Request):
         readable(request)
         value = await asyncio.to_thread(console.status)
-        value["controls"] = {"enabled": launcher is not None, "reason": launch_reason}
+        value["controls"] = launch_info(request)
         return JSONResponse(value, headers=headers)
 
     @app.post("/api/browser/connect")
@@ -556,10 +588,14 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     @app.get("/api/catalog")
     async def get_catalog(request: Request):
         from ..scan_profiles import describe as profiles
-        info = {"enabled": launcher is not None, "reason": launch_reason}
+        info = launch_info(request)
         if launcher is None:
             return JSONResponse({"garak": None, "pyrit": None, "profiles": [], "launch": info}, headers=headers)
         require_launch(request, mutating=False)
+        if not has_access(request) and catalog.value is None:
+            # Building the catalog starts Garak; a request without the dashboard's access cookie (another
+            # local user, or a cross-site image request) must not start processes.
+            return JSONResponse({"garak": None, "pyrit": None, "profiles": [], "launch": info}, headers=headers)
         value = await asyncio.to_thread(catalog.get)
         return JSONResponse(dict(value, profiles=profiles(include_custom=True), launch=info), headers=headers)
 
@@ -643,7 +679,9 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             if not report.is_file():
                 raise HTTPException(status_code=404, detail="This run has no report yet")
             return FileResponse(report, media_type="text/html", filename=f"hydra-{run_id}.html",
-                                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+                                # Downloaded, never rendered here; if a browser shows it anyway it runs sandboxed.
+                                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+                                         "Content-Security-Policy": "sandbox", "Referrer-Policy": "no-referrer"})
         if fmt not in {"json", "csv"}:
             raise HTTPException(status_code=404, detail="Export formats: json, csv, html")
         manifest, _ = load_run(directory)
@@ -671,7 +709,11 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
 def serve(runs_directory, host="127.0.0.1", port=8765, launch=True, garak_python=None, research_directory="auto",
           browser_directory="auto", browser_port=None):
     import uvicorn
-    uvicorn.run(create_app(runs_directory, launch=launch, garak_python=garak_python, host=host,
-                           research_directory=research_directory, browser_directory=browser_directory,
-                           browser_port=browser_port), host=host, port=port,
-                log_level="warning")
+    app = create_app(runs_directory, launch=launch, garak_python=garak_python, host=host,
+                     research_directory=research_directory, browser_directory=browser_directory,
+                     browser_port=browser_port)
+    if app.state.launch_token:
+        shown = f"[{host}]" if ":" in host else host
+        print(f"Open this address to launch and stop scans (it carries this session's access key; do not share it):\n"
+              f"  http://{shown}:{port}{app.state.access_path}", flush=True)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
