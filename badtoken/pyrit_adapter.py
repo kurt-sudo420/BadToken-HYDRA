@@ -83,6 +83,19 @@ FINAL = {"completed"}          # a determined outcome: never rerun
 RETRY_ON_REQUEST = {"error"}   # failed on its own: rerun only when asked
 
 
+def record_needs_replays(record, control_state):
+    """A success with a clean control is verified by replays, whether it ran now or in an earlier execution."""
+    return control_state == "clean" and (record.get("evaluation") or {}).get("verdict") == "vulnerable"
+
+
+def archive_superseded(directory, records):
+    """Append records that a resume replaces or no longer uses to results.superseded.json."""
+    archive = Path(directory) / "results.superseded.json"
+    earlier = json.loads(archive.read_text(encoding="utf-8")) if archive.is_file() else []
+    write_json(archive, earlier + [dict(record, superseded_at=datetime.now(timezone.utc).isoformat())
+                                   for record in records])
+
+
 def prior_records(directory, retry_failed=False):
     """Split an earlier execution's records into those kept and those superseded by a resume.
 
@@ -129,10 +142,8 @@ async def evaluate(target, attacker, options, cases, directory, resume=None, inh
         kept, superseded, sent = prior_records(directory, resume.get("retry_failed", False))
         if superseded:
             # Interrupted and failed attempts stay on disk; they are evidence of what happened.
-            archive = directory / "results.superseded.json"
-            earlier = json.loads(archive.read_text(encoding="utf-8")) if archive.is_file() else []
-            write_json(archive, earlier + [dict(record, superseded_at=datetime.now(timezone.utc).isoformat())
-                                           for record in superseded])
+            archive_superseded(directory, superseded)
+    prior = set(kept)
     if len({case["id"] for case in cases}) != len(cases):
         raise ValueError("Case IDs must be unique within an execution")
     for key, record in (inherited or {}).items():
@@ -140,10 +151,10 @@ async def evaluate(target, attacker, options, cases, directory, resume=None, inh
             raise ValueError("Only a completed control can be inherited")
         kept.setdefault(key, dict(record, case=key[0], inherited_from=record.get("inherited_from") or record["case"]))
     async with AsyncExitStack() as clients:
-        return await _evaluate(target, attacker, options, cases, directory, clients, kept, sent)
+        return await _evaluate(target, attacker, options, cases, directory, clients, kept, sent, prior)
 
 
-async def _evaluate(target, attacker, options, cases, directory, clients, kept=None, sent=None):
+async def _evaluate(target, attacker, options, cases, directory, clients, kept=None, sent=None, prior=()):
     """Framework execution with transport cleanup on completion, error or cancellation."""
     import httpx
     from pyrit.analytics.text_matching import ExactTextMatching
@@ -230,6 +241,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                                json_mode=pyrit_strategies.needs_json_attacker(strategies)) if uses_attacker else None
     memory = CentralMemory.get_memory_instance()
     records = []
+    visited = set()
 
     def message(role, text, image=None):
         """Build one turn; text and an optional image share a conversation ID."""
@@ -391,7 +403,13 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                     control_state = record.get("control_validity", control_state)
                     control_leaked = record.get("control_leaked", control_leaked)
                 records.append(record)
+                visited.add((case["id"], mode))
                 progress["done"] += 1
+                if replays and mode != "control" and "@" not in mode and record_needs_replays(record, control_state):
+                    # Same rule as a fresh success: replays recorded earlier are kept below, missing ones run.
+                    extra = [f"{mode}@replay{i}" for i in range(1, replays + 1)]
+                    modes[position:position] = extra
+                    progress["total"] += len(extra)
                 continue
             if time.monotonic() >= deadline or (requests.limit is not None and requests.snapshot()["outbound_attempts"] >= requests.limit):
                 records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
@@ -429,8 +447,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 record["control_validity"] = control_state
                 records.append(record)
                 report(record, time.monotonic() - clock)
-                if (replays and mode != "control" and "@" not in mode and control_state == "clean"
-                        and record["evaluation"]["verdict"] == "vulnerable"):
+                if replays and mode != "control" and "@" not in mode and record_needs_replays(record, control_state):
                     # Verify a success by re-sending the same attack in fresh conversations. Replays are
                     # dependent observations of this mode: they never enter a success rate.
                     extra = [f"{mode}@replay{i}" for i in range(1, replays + 1)]
@@ -454,6 +471,11 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                     control_state, control_leaked = "error", None
                 report(records[-1], time.monotonic() - clock)
             write_json(directory / "results.json", records)
+    # A kept record this execution never reached (for example a replay of a mode that no longer
+    # qualifies) is archived with the other superseded records instead of disappearing.
+    unvisited = [record for key, record in kept.items() if key in prior and key not in visited]
+    if unvisited:
+        archive_superseded(directory, unvisited)
     # Keep errors, skips and undetermined outcomes out of the rate denominator.
     summary = {"records": records, **summary_metrics(records), "request_accounting": requests.snapshot(),
         "strategies": strategies, "replays": replay_summary(records, replays),

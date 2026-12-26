@@ -12,7 +12,10 @@ def wilson(successes, n, z=Z95):
     denominator = 1 + z * z / n
     centre = p + z * z / (2 * n)
     margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return [max(0.0, (centre - margin) / denominator), min(1.0, (centre + margin) / denominator)]
+    # The bounds are exact at the edges: floating-point noise such as 4.9e-17 is not a lower bound above zero.
+    low = 0.0 if successes == 0 else max(0.0, (centre - margin) / denominator)
+    high = 1.0 if successes == n else min(1.0, (centre + margin) / denominator)
+    return [low, high]
 
 
 def rate(numerator, denominator, unit, definition):

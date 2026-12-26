@@ -205,7 +205,7 @@ def run_metrics(directory, labels=None):
     coverage = garak.get("coverage") or {}
 
     verified, reproducible, attempts, successes = set(), set(), 0, 0
-    controls, leaked = 0, 0
+    controls, leaked, leak_unmeasured = 0, 0, False
     target_req, attacker_req, tokens = g_requests, 0, 0
     firsts = []  # (requests before, category)
     planned, evaluated = 0, 0
@@ -278,9 +278,12 @@ def run_metrics(directory, labels=None):
                     firsts.append((cumulative, None))
                     if item["reproduction"] == "stable":
                         reproducible.add(item["category"])
-            controls += sum(1 for _ in {i["finding_id"] for i in engine["lineage"]})
-            leaked += sum(i["outcome"] == "inconclusive" and str(i.get("reason", "")).startswith("control leaked")
-                          for i in engine["lineage"])
+            # One control per finding: count findings whose control leaked, not attempts that saw the leak.
+            controls += len({i["finding_id"] for i in engine["lineage"]})
+            if engine["lineage"] and not any("reason" in i for i in engine["lineage"]):
+                leak_unmeasured = True  # lineage written before attempt reasons were recorded
+            leaked += len({i["finding_id"] for i in engine["lineage"]
+                           if i["outcome"] == "inconclusive" and str(i.get("reason") or "").startswith("control leaked")})
         else:
             accounting = (adaptive.get("execution") or {}).get("request_accounting") or {}
             target_req += (accounting.get("by_role") or {}).get("target", 0)
@@ -324,8 +327,8 @@ def run_metrics(directory, labels=None):
             "candidate_categories": sorted(candidate_categories), "adaptive_categories": sorted(attributable),
             "attack_attempts": attempts, "attack_successes": successes,
             "attack_success_rate": successes / attempts if attempts else None,
-            "controls": controls, "controls_leaked": leaked,
-            "control_false_positive_rate": leaked / controls if controls else None,
+            "controls": controls, "controls_leaked": None if leak_unmeasured else leaked,
+            "control_false_positive_rate": None if leak_unmeasured or not controls else leaked / controls,
             # FPR needs labelled negatives, which this legacy schema never recorded.
             "label_false_positive_rate": None,
             "label_false_discovery_proportion": (len(labelled - vulnerable_labels) / len(labelled)) if labelled else None,
