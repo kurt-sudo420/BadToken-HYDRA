@@ -152,7 +152,8 @@ def run_checks(config, network=True, imports=True):
     problems = []
     for name, entry in report["frameworks"].items():
         if not entry["version_ok"]:
-            problems.append(f"{name}: expected {entry['pinned']}, found {entry['installed']}")
+            # Worded like version_problem() so the console prints the same install hint as `run` and `smoke`.
+            problems.append(f"{name}: Install {name}=={entry['pinned']} (found {entry['installed']}) using the project extras")
         elif entry.get("import", {}).get("ok") is False:
             problems.append(f"{name}: import failed: {entry['import']['error']}")
     for role in ("target", "attacker"):

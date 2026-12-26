@@ -56,6 +56,9 @@ python -m badtoken run examples/vllm.json --spec "probes.dan,tag:owasp:llm01" --
 | `3` | `--fail-on-findings` and at least one test has a `vulnerable` verdict |
 | `130` | Interrupted |
 
+`badtoken doctor` prints its JSON report on stdout and a checklist with the fix for each problem on stderr. It
+exits `0` when Garak and PyRIT import, and `2` when either is missing or cannot be imported.
+
 **Failure isolation.** Setup stages (preparation, target startup/model verification) are fatal because nothing can be evaluated without a verified target. Framework stages are isolated: a Garak crash, timeout, missing dependency, or empty report is recorded with its log tail and PyRIT still runs (and vice versa). Set `orchestration.fail_fast: true` or pass `--fail-fast` to skip remaining frameworks after the first failure. Model discovery retries transient errors (`orchestration.discovery_retries`, exponential backoff from `retry_delay`). Timeouts kill the whole child process tree.
 
 **Configuration.** Besides `target`/`attacker` (any OpenAI-compatible base URL, including vLLM and llama.cpp `llama-server`):
@@ -344,7 +347,7 @@ print(result["status"], result["directory"])
 
 The PyRIT integration test uses the real library with a deterministic localhost endpoint and verifies multi-turn adaptation, system prompts, image transport, and transcript export. It requires the redteam extra. It does not load a real model. See [VALIDATION.md](../VALIDATION.md) for the results and limitations on the development machine.
 
-Version 0.2 pins Garak 0.16.0 and PyRIT 0.13.0, which co-install in one environment (`datasets` 3.6–3.x, `transformers` 5.14+). A framework at the wrong version fails only its own stage. If Garak's dependencies conflict with your environment, set `garak.python` to an interpreter in a separate Garak environment. vLLM is intentionally a separate deployment dependency. An interrupted or preempted run continues in place with `badtoken resume <run>`; completed Garak probes and PyRIT case modes are not resent.
+Version 0.2 pins Garak 0.16.0 and PyRIT 0.13.0 on Python 3.10–3.13, and Garak 0.17.1 and PyRIT 0.14.0 on Python 3.14 (see [COMPATIBILITY.md](engineering/COMPATIBILITY.md)). On 3.10–3.13 the pair co-installs in one environment (`datasets` 3.6–3.x, `transformers` 5.14+). A framework at the wrong version fails only its own stage. If Garak's dependencies conflict with your environment, set `garak.python` to an interpreter in a separate Garak environment. vLLM is intentionally a separate deployment dependency. An interrupted or preempted run continues in place with `badtoken resume <run>`; completed Garak probes and PyRIT case modes are not resent.
 
 **Windows Smart App Control / App Control.** These policies can block unsigned native DLLs (`pyarrow`, `torch`, SciPy) by reputation, and the verdict can change over time. `python -m badtoken doctor` and `check` import each framework in a child process and report the exact blocked file. On the development machine `torch` 2.15.0 was blocked while `torch==2.13.0` (Garak's minimum) loaded; `pip install "torch==2.13.0"` is a known-good workaround. Do not disable the protection.
 

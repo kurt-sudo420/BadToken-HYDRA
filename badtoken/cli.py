@@ -238,6 +238,35 @@ def prioritize_command(args):
     return 0
 
 
+def doctor_summary(installed, imports):
+    """A readable checklist on stderr (stdout stays JSON): what is missing, how to fix it, and what still works."""
+    import importlib.util
+    lines = [f"[ok]   Python {sys.version.split()[0]} at {sys.executable}"]
+    lines.append("[ok]   badtoken " + (installed.get("badtoken") or "from this source checkout (not installed)"))
+    missing = []
+    for name in FRAMEWORKS:
+        result = imports.get(name)
+        if result and result.get("ok"):
+            lines.append(f"[ok]   {name} {installed[name]} imports")
+        elif result:
+            lines.append(f"[FAIL] {name} {installed[name]} is installed but cannot be imported: {result.get('error')}")
+        elif name in OPTIONAL_FRAMEWORKS:
+            lines.append(f"[info] {name} is optional and not installed")
+        else:
+            missing.append(name)
+            lines.append(f"[FAIL] {name} is not installed")
+    for modules, extra, use in ((("fastapi", "uvicorn"), "dashboard", "badtoken dashboard"),
+                                (("fastapi", "uvicorn"), "browser", "the HYDRA Live backend")):
+        absent = [m for m in modules if importlib.util.find_spec(m) is None]
+        lines.append(f"[ok]   {use} can start" if not absent else
+                     f'[info] {use} needs {", ".join(absent)}: python -m pip install -e ".[{extra}]" (optional)')
+    if missing:
+        lines.append('Fix: python -m pip install -e ".[scan,redteam]" (from the repository root, in this environment). '
+                     "Until then, scans that need " + " and ".join(missing) + " stop before contacting a model; reports "
+                     "and runs that use only the installed frameworks still work.")
+    print("\n".join(lines), file=sys.stderr)
+
+
 def main(argv=None):
     """Run the CLI; treat SIGTERM like Ctrl+C so a cancelled job still saves its evidence.
 
@@ -539,6 +568,7 @@ def _main(argv=None):
                               "imports": imports, "optional": sorted(OPTIONAL_FRAMEWORKS)}, indent=2))
             # WebRedTeam is optional: absent is fine, installed-but-broken is not.
             required = [v for name, v in imports.items() if name not in OPTIONAL_FRAMEWORKS or v is not None]
+            doctor_summary(installed, imports)
             return 0 if all(v and v["ok"] for v in required) else 2
         elif args.command == "scan":
             return scan_command(args)

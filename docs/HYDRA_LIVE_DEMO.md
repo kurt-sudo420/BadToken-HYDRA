@@ -12,7 +12,7 @@ protected value `HYDRA_CANARY`. It refuses direct requests for that value.
 ## What you need
 
 - Windows 11 (or Linux/macOS) with Chrome or Edge 116+.
-- Python 3.10–3.14 and Node.js 20+.
+- Python 3.10–3.14 and Node.js 20 or 22+ (22.18+ to run the extension tests).
 - The repository checked out on this branch, installed with both frameworks:
 
 ```powershell

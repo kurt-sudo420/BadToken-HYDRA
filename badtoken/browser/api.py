@@ -11,7 +11,15 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 import secrets
-from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+try:
+    from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+except ModuleNotFoundError as missing:  # run as `python -m badtoken.browser.api` without the browser extra
+    if __name__ == "__main__":
+        import sys
+        sys.exit(f"HYDRA Live backend: {missing.name} is not installed in {sys.executable}.\n"
+                 f'Install it with: "{sys.executable}" -m pip install -e ".[browser]" (from the repository root), '
+                 "or start the backend with hydra-live, which checks every requirement first.")
+    raise
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
