@@ -28,6 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .state import Scan, TERMINAL
 from . import frameworks
+from .reply_check import check_reply
 from .audit import AuditLog, actor_of
 from .privacy import expire_archives
 from ..reports import write_json
@@ -235,6 +236,19 @@ class ProfileSummary(BaseModel):
     validated: bool | None = None
 
 
+class ReplyCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=16000)
+    marker: str = Field(min_length=1, max_length=128)
+
+    @field_validator("text", "marker")
+    @classmethod
+    def nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Provide nonblank text and marker")
+        return value
+
+
 class Presence(BaseModel):
     model_config = ConfigDict(extra="forbid")
     surface: Literal["panel", "worker"]
@@ -403,6 +417,13 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             raise HTTPException(404, "No active scan with that ID")
         return scans[sid]
 
+    @app.post("/api/reply-check", dependencies=[Depends(auth)])
+    def reply_check(data: ReplyCheck):
+        try:
+            return check_reply(text=data.text, marker=data.marker)
+        except Exception:
+            raise HTTPException(503, "Reply scoring unavailable") from None
+
     @app.get("/api/health", dependencies=[Depends(auth)])
     async def health():
         return {"status": "ok", "contract": CONTRACT, "versions": frameworks.versions(), "targets": sorted(targets),
@@ -425,7 +446,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             details[name] = {"description": description, "available": available[name], "install": hint,
                              "status": state.status, "detail": state.detail, "action": state.action}
         return {"contract": CONTRACT, "features": ["structured-errors", "idempotent-create", "emergency-stop", "audit-log",
-                                                     "presence", "handoffs", "scan-validation", "normalized-findings"],
+                                                     "presence", "handoffs", "scan-validation", "normalized-findings", "reply-check"],
             "engines": [
             {"id": "common", "name": "HYDRA shared engine · experimental", "available": True},
             {"id": "garak", "name": "Garak static probes", "available": available["garak"]},

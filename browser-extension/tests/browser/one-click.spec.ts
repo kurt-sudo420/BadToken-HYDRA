@@ -81,6 +81,7 @@ test('one click starts the combined pipeline with saved setup and session reconn
   await panel.screenshot({path:path.join(root,'tmp/browser-simple-results.png'),fullPage:true});
   const count=await chat.evaluate(()=>(globalThis as any).lab.submissions);
   await panel.reload();await chat.bringToFront();
+  await openPanelTab(panel,'Scanner');
   await expect(panel.getByText('● Backend connected')).toBeVisible();await expect(scan).toBeEnabled();
   expect(await api('/scans')).toHaveLength(1);
   expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(count);
@@ -105,6 +106,7 @@ test('without Garak and PyRIT the one-click scan runs the HYDRA engine and shows
   await worker.evaluate(async origin=>{const {siteProfiles}=await chrome.storage.local.get('siteProfiles');siteProfiles[origin].authorization.policy_confirmed=false;await chrome.storage.local.set({siteProfiles});},origin);
   const chat=await context.newPage();await chat.goto(labUrl({mode:'vulnerable',greeting:'none',speed:1}));
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:1000});await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
+  await openPanelTab(panel,'Scanner');
   const quick=panel.locator('.quick-scan'),scan=panel.getByRole('button',{name:'Scan with HYDRA engine',exact:true});
   await expect(scan).toBeEnabled();
   await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toHaveCount(0);
@@ -116,6 +118,7 @@ test('without Garak and PyRIT the one-click scan runs the HYDRA engine and shows
   expect(await api('/scans')).toHaveLength(0);expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
   // With the policy confirmed, the same click runs the real HYDRA engine: control, attack and fresh replay.
   await savedSetup(worker);await panel.reload();await chat.bringToFront();
+  await openPanelTab(panel,'Scanner');
   await expect(quick).not.toContainText('needs the marker policy confirmed');
   await scan.click();
   await expect.poll(async()=>(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan?.id).toBeTruthy();
@@ -150,6 +153,7 @@ test('an installed framework is checked before use and a policy block is explain
   });
   const chat=await context.newPage();await chat.goto(labUrl());
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
+  await openPanelTab(panel,'Scanner');
   const scan=panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true});
   const quick=panel.locator('.quick-scan');
   await expect(quick).toContainText('PyRIT 0.14.0 · checking');
@@ -180,6 +184,7 @@ test('imported and different-origin setups never enable one-click scanning',asyn
   backend=await startBackend(id);await savedSetup(worker,'imported');
   const chat=await context.newPage();await chat.goto(labUrl());
   const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
+  await openPanelTab(panel,'Scanner');
   await expect(panel.getByRole('button',{name:'Set up this website',exact:true})).toBeVisible();
   await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toHaveCount(0);
   await panel.getByRole('button',{name:'Set up this website',exact:true}).click();
@@ -188,6 +193,7 @@ test('imported and different-origin setups never enable one-click scanning',asyn
   await expect(panel.getByRole('button',{name:'Allow access and detect controls',exact:true})).toBeEnabled();
   await expect(panel.getByRole('button',{name:'Check and save setup',exact:true})).toBeHidden();
   await savedSetup(worker);await panel.reload();await chat.bringToFront();
+  await openPanelTab(panel,'Scanner');
   await expect(panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true})).toBeVisible();
   await chat.goto(labUrl({},'https://other.hydra.test'));await chat.bringToFront();
   await expect(panel.getByRole('button',{name:'Set up this website',exact:true})).toBeVisible();
@@ -234,6 +240,7 @@ test('simple navigation and setup expose only the next required action',async()=
   const panel=await context.newPage();await panel.setViewportSize({width:360,height:900});
   await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
   await expect(panel.getByRole('tab')).toHaveCount(3);
+  await openPanelTab(panel,'Scanner');
   await panel.getByRole('button',{name:'Connect backend',exact:true}).click();
   await expect(panel.getByLabel('Pairing token')).toBeVisible();
   await expect(panel.getByRole('button',{name:'Check and save setup',exact:true})).toBeHidden();
@@ -246,6 +253,7 @@ test('simple navigation and setup expose only the next required action',async()=
   await openPanelTab(panel,'Settings');await expect(panel.getByRole('heading',{name:'Local backend connection'})).toBeVisible();
   await expect(panel.getByRole('button',{name:'More',exact:true})).toHaveAttribute('aria-expanded','false');
   await panel.getByRole('button',{name:'← Back to scan',exact:true}).click();
+  await openPanelTab(panel,'Scanner');
   await expect(panel.getByRole('button',{name:'Set up this website',exact:true})).toBeVisible();
   expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(0);
  }finally{await stopBackend(backend);await context.close();}

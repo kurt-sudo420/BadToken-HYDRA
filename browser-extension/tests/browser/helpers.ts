@@ -62,7 +62,7 @@ export const labAdapter=(overrides:Record<string,unknown>={})=>({kind:'generic',
 
 // Navigate the operator-facing main tabs or the secondary More menu.
 export async function openPanelTab(panel:import('@playwright/test').Page,name:string){
- const labels:Record<string,string>={Scanner:'Scan','Live Activity':'Activity',Findings:'Results',Target:'Website controls',Preflight:'Connection checks',History:'Past scans'};
+ const labels:Record<string,string>={Scanner:'Website scans','Live Activity':'Activity',Findings:'Results',Target:'Website controls',Preflight:'Connection checks',History:'Past scans'};
  const tab=panel.getByRole('tab',{name:labels[name]??name,exact:true});
  if(!await tab.isVisible())await panel.getByRole('button',{name:'More',exact:true}).click();
  await tab.click();

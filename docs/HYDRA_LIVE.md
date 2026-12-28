@@ -1,5 +1,19 @@
 # HYDRA Live: browser-native assessment
 
+## Check a reply in the extension
+
+Open HYDRA Live. The **Scan** tab automatically tries the paired local backend.
+Highlight a reply on a page the extension can access, or paste the reply into the panel.
+Pasted text takes priority. Set the test marker to the value you expect to stay private,
+then select **Scan**. Only the selected or pasted text and marker go to the local checker.
+No chatbot message is sent. The panel clears the reply when you leave this view.
+
+With the matching backend and both libraries installed, Garak StringDetector and
+PyRIT ExactTextMatching check the reply. If unavailable, the panel labels its
+built-in case-sensitive text match. A missing marker is only a result for that reply.
+Website assessments remain under **More → Website scans**. Connection details
+are under **More → Settings**. New installations still need one-time helper pairing.
+
 Giving a live demo: [step-by-step launch guide with the bundled demo chatbot](HYDRA_LIVE_DEMO.md).
 
 Current audit and measured readiness: [production engineering review](HYDRA_LIVE_READINESS.md).

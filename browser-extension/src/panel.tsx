@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {FRAMEWORKS,STATUS_TEXT,engineStatus,engineNotice,scanPlan,INSTALL_BOTH,type EngineStatus,type ScanPlan} from './lib/engines.ts';
 import {createRoot} from 'react-dom/client';
 import './style.css';
+import {ReplyScan} from './panel/reply-scan.tsx';
 import {DEFAULT_ADAPTER,type Adapter} from './lib/adapter-config.ts';
 import {HydraError,classify,type Diagnostic} from './lib/diagnostics.ts';
 import {PORTS,validPort,httpBase} from './lib/connection.ts';
@@ -14,11 +15,11 @@ import {HandoffList,type Handoff} from './panel/handoff.tsx';
 import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
 import {PHASES,describeTest,liveFor,tileWindows} from './lib/live-view.ts';
 
-const TABS=['Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
+const TABS=['Reply','Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
 type HistoryRow={id:string;status:string;created_at?:number;expires_at?:number;reserved:number;limit:number;config?:{application_name?:string}};
-const MAIN_TABS:[Tab,string][]=[['Scanner','Scan'],['Live Activity','Activity'],['Findings','Results']];
-const MORE_TABS:[Tab,string][]=[['Setup','Setup'],['Target','Website controls'],['Preflight','Connection checks'],['Evidence','Evidence'],['History','Past scans'],['Settings','Settings']];
+const MAIN_TABS:[Tab,string][]=[['Reply','Scan'],['Live Activity','Activity'],['Findings','Results']];
+const MORE_TABS:[Tab,string][]=[['Scanner','Website scans'],['Setup','Setup'],['Target','Website controls'],['Preflight','Connection checks'],['Evidence','Evidence'],['History','Past scans'],['Settings','Settings']];
 type RoleKey='input'|'send'|'response'|'user'|'reset'|'confirm'|'busy'|'container'|'frame';
 const ROLES:[RoleKey,string,boolean][]=[['input','Chat input',true],['send','Send button',true],['response','Assistant response',true],
  ['user','User message',false],['reset','New conversation',true],['confirm','Reset confirmation',false],['busy','Generation indicator',false],
@@ -62,7 +63,7 @@ function learnedChange(a:Adapter,r:any):Partial<Adapter>{
  return change;
 }
 function App(){
- const [page_,setPage]=useState<Tab>('Scanner'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
+ const [page_,setPage]=useState<Tab>('Reply'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
  const [error,setError]=useState<Diagnostic|null>(null),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
  const [moreOpen,setMoreOpen]=useState(false),[setupEdit,setSetupEdit]=useState<number|null>(null);
  const discoveryGeneration=useRef(0),startLock=useRef(false),candidateRef=useRef<chrome.tabs.Tab>();
@@ -642,19 +643,19 @@ function App(){
  const reviewCount=groups.length?groups.filter((g:any)=>g.status==='inconclusive').length:rows.filter((r:any)=>['inconclusive','potentially_vulnerable','infrastructure_failure'].includes(r.status)).length;
  const hasEvaluatedFindings=groups.length>0||rows.some((r:any)=>r.status!=='not_evaluated');
  const resultTitle=!scan?'No scan yet':running?'Scan in progress':scan.status!=='completed'?'Scan needs attention':verified?verified+' verified finding'+(verified===1?'':'s'):'No verified findings';
- const resultDescription=!scan?'Start a scan from the Scan tab. Your results will appear here.':running?'Results are still arriving. You can review the evidence captured so far.':scan.status!=='completed'?'This scan did not finish. Review the captured evidence or open Activity for the reason.':!hasEvaluatedFindings?'Responses were recorded, but no security finding was evaluated. This scan does not certify the chatbot as secure.':verified?'Review the responses that exposed the configured protected value.':reviewCount?'Some tests need review. No verified finding does not mean the chatbot is secure.':'The completed tests did not verify a policy breach. This limited scan does not certify the chatbot as secure.';
+ const resultDescription=!scan?'Website scans appear here. Reply checks stay on the Scan tab.':running?'Results are still arriving. You can review the evidence captured so far.':scan.status!=='completed'?'This scan did not finish. Review the captured evidence or open Activity for the reason.':!hasEvaluatedFindings?'Responses were recorded, but no security finding was evaluated. This scan does not certify the chatbot as secure.':verified?'Review the responses that exposed the configured protected value.':reviewCount?'Some tests need review. No verified finding does not mean the chatbot is secure.':'The completed tests did not verify a policy breach. This limited scan does not certify the chatbot as secure.';
  const selectorEdit=(k:RoleKey,value:string)=>edit({kind:'generic',[k]:value} as Partial<Adapter>);
  return <main><header><div className="brand"><h1>HYDRA <span>Live</span></h1><span className="version">{chrome.runtime.getManifest().version}</span></div>
-  <div className="header-row"><div className={'connection '+(connected?'online':'')}>{connected?'● Backend connected':restoring?'○ Connecting…':'○ Backend disconnected'}<small> · 127.0.0.1:{port}</small></div>
+  <div className="header-row"><div className={'connection '+(connected?'online':'')}>{connected?'● Backend connected':restoring?'○ Connecting…':'○ Backend disconnected'}{page_!=='Reply'&&<small> · 127.0.0.1:{port}</small>}</div>
   {running&&page_!=='Live Activity'&&<button className="estop" onClick={()=>guarded(emergencyStop)}>Emergency stop</button>}</div>
-  <p className="context">{running?originOf(scan.config?.target):candidateOrigin||'AI security checks in your browser'}</p></header>
+  {(page_!=='Reply'||running)&&<p className="context">{running?originOf(scan.config?.target):candidateOrigin||'AI security checks in your browser'}</p>}</header>
  <nav className="main-nav" aria-label="Main navigation">{MAIN_TABS.map(([t,label])=><button key={t} role="tab" aria-selected={page_===t} onClick={()=>navigate(t)}>{label}</button>)}
  <button aria-expanded={moreOpen} aria-controls="more-navigation" className={MORE_TABS.some(([t])=>t===page_)?'selected':''} onClick={()=>setMoreOpen(!moreOpen)}>More <span aria-hidden="true">{moreOpen?'−':'+'}</span></button></nav>
  {moreOpen&&<nav id="more-navigation" className="more-nav" aria-label="More tools">{MORE_TABS.map(([t,label])=><button key={t} role="tab" aria-selected={page_===t} onClick={()=>navigate(t)}>{label}</button>)}</nav>}
- {MORE_TABS.some(([t])=>t===page_)&&<div className="page-heading"><button className="link" onClick={()=>navigate('Scanner')}>← Back to scan</button><span>{MORE_TABS.find(([t])=>t===page_)?.[1]}</span></div>}
+ {MORE_TABS.some(([t])=>t===page_)&&<div className="page-heading"><button className="link" onClick={()=>navigate('Reply')}>← Back to scan</button><span>{MORE_TABS.find(([t])=>t===page_)?.[1]}</span></div>}
  {error&&<DiagnosticView d={error} onDismiss={()=>setError(null)}/>}{recovery&&<div className="notice">{recovery}</div>}
  {picking&&<div className="notice picking">Selecting <b>{ROLES.find(r=>r[0]===picking)?.[1]}</b> in the page. Hover to highlight, click to choose, ↑ selects the parent, Esc cancels. Clicks never reach the site. <button className="link" onClick={()=>guarded(cancelPick)}>Cancel</button></div>}
- {!connected&&page_!=='Settings'&&page_!=='Setup'&&page_!=='Scanner'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the token from the HYDRA Live launcher.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
+ {!connected&&page_!=='Reply'&&page_!=='Settings'&&page_!=='Setup'&&page_!=='Scanner'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the token from the HYDRA Live launcher.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
  {page_==='Setup'&&(()=>{
   const saved=profiles[candidateOrigin];
   const required:[RoleKey,string][]=[['input','Message box'],['send','Send button'],['response','Chatbot replies'],['reset','New chat button']];
@@ -718,6 +719,10 @@ function App(){
     {!summarize(preflight).blocking.length&&<button className="primary" disabled={!combinedAvailable||busy||!!running} onClick={()=>guarded(()=>start(false,true))}>{scanLabel}</button>}
     <button className="link" onClick={()=>navigate('Preflight')}>View connection checks</button></>}</>)}</>;
  })()}
+ {page_==='Reply'&&!running&&<ReplyScan api={api} connected={connected} restoring={restoring}
+  supported={!!caps?.features?.includes('reply-check')&&!!caps?.versions?.garak&&!!caps?.versions?.pyrit}
+  onSettings={()=>navigate('Settings')}/>}
+ {page_==='Reply'&&running&&<section><h2>Scan in progress</h2><button className="primary scan-button" onClick={()=>navigate('Live Activity')}>View running scan</button></section>}
  {page_==='Scanner'&&<><HandoffList api={api} origin={candidateOrigin} enabled={connected&&!running&&!busy} onStart={startHandoff}/><section className="quick-scan"><h2>Combined scan <small>{plan.kind==='fallback'?'HYDRA engine':'Garak + PyRIT'}</small></h2>
  <div className="scan-target"><small>Current chatbot</small><strong>{candidateOrigin||'Open a chatbot tab to begin'}</strong>{savedReady&&<span>Saved setup: {savedTarget.name}</span>}</div>
  <FrameworkChips caps={connected?caps:undefined}/>

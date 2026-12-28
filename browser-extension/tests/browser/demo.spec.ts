@@ -104,6 +104,7 @@ test('one click: Detect chatbot and scan on the local demo chatbot, watched in t
   await expect(live.getByRole('heading',{name:'Waiting for a scan'})).toBeVisible();
   await chat.bringToFront();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
+  await openPanelTab(panel,'Scanner');
   const go=panel.getByRole('button',{name:'Detect chatbot and scan',exact:true});
   await expect(go).toBeVisible({timeout:30000});
   await expect(go).toBeDisabled();
