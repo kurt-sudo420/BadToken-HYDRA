@@ -304,3 +304,7 @@ footer{padding:12px 0 20px;border-top:1px solid var(--line-soft)}
 .framework-report th:first-child {text-align:left}
 .framework-report thead,.framework-report td[colspan] {color:var(--ink-3)}
 .framework-report tbody {font-size:14px}
+.next-step {border-top:1px solid var(--line);padding:16px 0 4px}
+.next-step h2 {font-size:15px;margin-bottom:4px}
+.next-step p {color:var(--ink-2);font-size:13px;line-height:1.5}
+.next-step button {width:100%;min-height:36px}

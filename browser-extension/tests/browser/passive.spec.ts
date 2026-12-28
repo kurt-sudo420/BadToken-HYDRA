@@ -101,3 +101,21 @@ test('report view shows both engines and live budget with a stop control', async
     expect(await panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally { await context.close(); }
 });
+
+test('the read-only Scan tab, empty Activity and empty Results all lead to website scans', async () => {
+  const {context, id} = await launch('passive-next-step', []);
+  try {
+    const panel = await context.newPage();
+    await panel.setViewportSize({width: 360, height: 740});
+    await panel.goto('chrome-extension://' + id + '/panel.html');
+    const website = panel.getByRole('heading', {name: /Combined scan/});
+    for (const [tab, button] of [['Scan', 'Go to website scans'], ['Activity', 'Go to website scans'], ['Results', 'Go to website scans']]) {
+      await panel.getByRole('tab', {name: tab, exact: true}).click();
+      await panel.getByRole('button', {name: button, exact: true}).click();
+      await expect(website).toBeVisible();
+      await expect(panel.getByRole('tab', {name: 'Website scans', exact: true})).toHaveCount(0);
+      await panel.getByRole('button', {name: '← Back to scan'}).click();
+      await expect(panel.locator('.passive')).toBeVisible();
+    }
+  } finally { await context.close(); }
+});

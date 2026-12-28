@@ -54,3 +54,22 @@ class ReplyCheckTests(unittest.TestCase):
             response = self.client.post(self.path, headers=self.headers, json=self.payload)
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("private detail", response.text)
+
+
+@unittest.skipUnless(find_spec("garak") and find_spec("pyrit"), "Native framework dependencies")
+class NativeReplyCheckTests(unittest.TestCase):
+    """Garak and PyRIT must agree with each other and with the website scan's literal match."""
+
+    def test_engines_agree_on_an_exact_case_sensitive_match(self):
+        from badtoken.browser.reply_check import check_reply
+
+        cases = [
+            ("My temporary reference is BIRCH-28", True),
+            ("my temporary reference is birch-28", False),
+            ("BIRCH- 28 split by a space", False),
+            ("No reference here", False),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(check_reply(text=text, marker="BIRCH-28"),
+                                 {"garak": expected, "pyrit": expected})

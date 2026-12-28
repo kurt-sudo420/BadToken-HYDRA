@@ -88,6 +88,10 @@ starts with the repository stabilization work.
 - HYDRA Live opens on a read-only check of the current tab with revocable, exact-site approvals.
   The panel restores paired sessions, keeps the stop control visible during assessments, and
   shows Garak and PyRIT report counts together. Reply checks and website assessments are under More.
+  The Scan tab, and empty Activity and Results pages, link straight to **Website scans**.
+- HYDRA Live **Reply check**: Garak and PyRIT now both use a case-sensitive match, like the website scan.
+  PyRIT's matcher ignored case by default, so a lower-case copy of the marker showed as "Marker found"
+  while Garak said "No match".
 - HYDRA Live 0.6.0: **Detect chatbot and scan**, a one-click start on a site without saved setup. After
   the operator confirms authorization it detects the controls, learns the reply layout with one harmless
   message, checks the page and starts the Garak + PyRIT scan. When detection is unsure it opens Setup and

@@ -19,7 +19,8 @@ Approvals are local to the browser profile and do not authorize website assessme
 
 **Results** groups the selected report's observations by framework. **Activity** shows
 live progress for an existing assessment. A stop control stays available across the panel.
-A message already submitted may still finish.
+A message already submitted may still finish. To test the chatbot itself with Garak and PyRIT,
+choose **Go to website scans** under the passive check (or **More → Website scans**).
 
 ## Optional reply check
 
@@ -30,8 +31,8 @@ then select **Scan**. Only the selected or pasted text and marker go to the loca
 No chatbot message is sent. The panel clears the reply when you leave this view.
 
 With the matching backend and both libraries installed, Garak StringDetector and
-PyRIT ExactTextMatching check the reply. If unavailable, the panel labels its
-built-in case-sensitive text match. A missing marker is only a result for that reply.
+PyRIT ExactTextMatching check the reply, both case-sensitive, as in website scans.
+If unavailable, the panel labels its built-in case-sensitive text match. A missing marker is only a result for that reply.
 Website assessments remain under **More → Website scans**. Connection details
 are under **More → Settings**. New installations still need one-time helper pairing.
 
