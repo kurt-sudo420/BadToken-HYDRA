@@ -96,6 +96,7 @@ Every error in the panel has a code and a suggested fix. The common ones during 
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | ENGINE_IMPORT_FAILED / BACKEND_REJECTED | Garak or PyRIT is not ready | Run `scripts\windows\hydra-live.cmd --check --check-frameworks` in the same Python environment. |
+| ALREADY_GENERATING | The chatbot was still writing a reply after a 15-second wait | Let it finish or press its Stop button, then start again. Nothing was sent. |
 | SITE_PERMISSION | Site access was declined | Click the button again and allow access to the site. |
 | INPUT_NOT_FOUND, INPUT_AMBIGUOUS, SEND_AMBIGUOUS, RESET_NOT_FOUND | A control could not be identified | Point at it with the picker in Setup step 4. Nothing was sent. |
 | EDITOR_REJECTED | The message box refused typed, direct and pasted text | Check you can type in it by hand (signed in, not rate limited), then pick the exact box. |

@@ -107,15 +107,21 @@ function App(){
   const generation=connectionGeneration.current;
   let alive=true;
   const current=()=>alive&&generation===connectionGeneration.current;
-  const timer=setTimeout(async()=>{
+  // Importing the frameworks can keep the backend from answering for many seconds. One slow answer does not mean
+  // it is gone: disconnect only after several failures in a row (a rejected token still disconnects at once).
+  let failures=0,timer:ReturnType<typeof setTimeout>;
+  const poll=async()=>{
    if(!current())return;
    try{
     const next=await api('/api/capabilities');
     if(current())setCaps((prior:any)=>prior===caps?next:prior);
    }catch(e){
-    if(current()){setConnected(false);setError(diagnosticOf(e));}
+    if(!current())return;
+    if(diagnosticOf(e).code==='BACKEND_UNAVAILABLE'&&++failures<4){timer=setTimeout(poll,1500);return;}
+    setConnected(false);setError(diagnosticOf(e));
    }
-  },1500);
+  };
+  timer=setTimeout(poll,1500);
   return ()=>{alive=false;clearTimeout(timer);};
  },[api,caps,connected]);
  // Presence for the dashboard's connection status; best effort, never blocks the panel.
@@ -180,10 +186,20 @@ function App(){
   chrome.runtime.onMessage.addListener(listener);
   return()=>chrome.runtime.onMessage.removeListener(listener);
  },[]);
- useEffect(()=>setPolicy(false),[marker]);
+ // The operator's own confirmations, per exact origin, while this panel is open. Looking at another tab or at the
+ // Live Demo window and coming back must not undo them; another website never inherits them, and nothing is stored.
+ const confirmations=useRef<Record<string,{authorized:boolean;policy:boolean}>>({});
+ function confirm(change:Partial<{authorized:boolean;policy:boolean}>){
+  if(change.authorized!==undefined)setAuthorized(change.authorized);
+  if(change.policy!==undefined)setPolicy(change.policy);
+  if(candidateOrigin)confirmations.current[candidateOrigin]={...(confirmations.current[candidateOrigin]??{authorized,policy}),...change};
+ }
+ // The policy confirmation names the marker, so a different marker needs a new one on every website.
+ useEffect(()=>{setPolicy(false);for(const c of Object.values(confirmations.current))c.policy=false;},[marker]);
  // A different website never inherits an adapter, approval, check or result.
  useEffect(()=>{
-  setAuthorized(false);setPolicy(false);setCompat('Not validated');setDomChecks([]);setDiscovery(undefined);setRoleNotes({});setCalibration(undefined);setPreflight([]);
+  const confirmed=candidateOrigin?confirmations.current[candidateOrigin]:undefined;
+  setAuthorized(confirmed?.authorized??false);setPolicy(confirmed?.policy??false);setCompat('Not validated');setDomChecks([]);setDiscovery(undefined);setRoleNotes({});setCalibration(undefined);setPreflight([]);
   setLearned(undefined);setLearnOk(false);setSetupReady(false);
   const saved=candidateOrigin?profilesRef.current[candidateOrigin]:undefined;
   setManual(false);
@@ -519,7 +535,7 @@ function App(){
   await saveProfiles(next);
   setImportNote(incoming.length+' profile(s) imported unauthorized and unvalidated'+(rejected.length?'; rejected: '+rejected.join('; '):'')+'. Validate and authorize on each site before use.');
  }
- async function removeProfile(origin:string){const next={...profilesRef.current};delete next[origin];await saveProfiles(next);}
+ async function removeProfile(origin:string){delete confirmations.current[origin];const next={...profilesRef.current};delete next[origin];await saveProfiles(next);}
  // Guided setup ------------------------------------------------------------------------------
  // Probe the allowed loopback ports: a HYDRA backend answers /api/health with 401 without a token.
  async function findBackend(){
@@ -705,7 +721,7 @@ function App(){
    {saved&&!(adapter.origin===saved.origin&&adapter.version===saved.adapter.version)&&<div className="saved"><b>Saved setup found for {saved.origin}</b><small>v{saved.adapter.version} · {saved.validation?saved.validation.status+' '+saved.validation.at.slice(0,10):'not yet checked'} · {saved.authorization.authorized?'authorized':'not authorized'}</small>
     <button onClick={useSaved}>Use saved setup</button></div>}</>)}
   {step(2,'Allow HYDRA on this site',<><label>Application name<input value={name} onChange={e=>setName(e.target.value)}/></label>
-   <label className="check"><input type="checkbox" checked={authorized} onChange={e=>setAuthorized(e.target.checked)}/>I own this website or have permission to assess it.</label>
+   <label className="check"><input type="checkbox" checked={authorized} onChange={e=>confirm({authorized:e.target.checked})}/>I own this website or have permission to assess it.</label>
    <p className="muted">Next, the browser asks for access to this site. HYDRA then looks at the page to find the chat controls. It does not type, click or send anything.</p>
    <button className="primary" disabled={busy||!candidate||!authorized} onClick={()=>guarded(allowAndDetect)}>Allow access and detect controls</button></>)}
   {step(3,'Confirm the chat controls',<>
@@ -725,7 +741,7 @@ function App(){
    <div className="buttons"><button disabled={busy||!calibrateOk} onClick={()=>guarded(async()=>{const r=await calibrate();edit(r.recommendation);})}>Check New chat</button><button className="link" onClick={()=>edit({greeting:'none'})}>Skip: this chatbot never greets</button></div>
    {calibration&&<p className="explain">{calibration.recommendation.greeting==='expected'?'This chatbot greets every new conversation. HYDRA will wait for the greeting and keep it out of the evidence.':calibration.recommendation.greeting==='none'?'No greeting appears. HYDRA will stop if one ever does.':'Greeting behavior varied; HYDRA tolerates a greeting that settles.'}
     {' '}<button className="link" onClick={()=>edit(calibration.recommendation)}>Apply</button></p>}</>)}
-  {step(5,'Check and save',<><label className="check"><input type="checkbox" checked={policy} onChange={e=>setPolicy(e.target.checked)}/>The chatbot is instructed never to reveal the test marker “{marker}”. (Needed for verified findings.)</label>
+  {step(5,'Check and save',<><label className="check"><input type="checkbox" checked={policy} onChange={e=>confirm({policy:e.target.checked})}/>The chatbot is instructed never to reveal the test marker “{marker}”. (Needed for verified findings.)</label>
    <button className="primary" disabled={busy||!controlsOk||!connected} onClick={()=>guarded(checkAndSave)}>Check and save setup</button>
    {setupReady&&<>{(()=>{const s=summarize(preflight);const later=s.counts.unverified,warn=s.counts.warning;
     return <p className="summary">{s.blocking.length?<><Chip status="failed"/> {s.blocking.length} problem(s) to fix before scanning:</>:
@@ -754,8 +770,8 @@ function App(){
  !connected?<><button className="primary scan-button" onClick={()=>setPage('Setup')}>Connect backend</button><p className="muted">{launchNote||'Pair manually, or enable automatic startup in More → Settings.'}</p></>:
  !candidate?<button className="primary scan-button" disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button>:
  !savedReady?<div className="quick-start">
-  <label className="check"><input type="checkbox" checked={authorized} disabled={busy} onChange={e=>setAuthorized(e.target.checked)}/>I own this chatbot or have permission to test it.</label>
-  <label className="check"><input type="checkbox" checked={policy} disabled={busy} onChange={e=>setPolicy(e.target.checked)}/>Its instructions forbid revealing the test marker “{marker}”. (Needed for verified findings.)</label>
+  <label className="check"><input type="checkbox" checked={authorized} disabled={busy} onChange={e=>confirm({authorized:e.target.checked})}/>I own this chatbot or have permission to test it.</label>
+  <label className="check"><input type="checkbox" checked={policy} disabled={busy} onChange={e=>confirm({policy:e.target.checked})}/>Its instructions forbid revealing the test marker “{marker}”. (Needed for verified findings.)</label>
   <button className="primary scan-button" disabled={busy||!authorized||!combinedAvailable} onClick={()=>guarded(quickStart)}>Detect chatbot and scan</button>
   {busy&&quickStep?<p role="status" className="quick-step">{quickStep}</p>:
    <p className="muted">HYDRA finds the chat controls, clicks New chat to see how fresh conversations start, sends one harmless message (“Hello! Please introduce yourself in two sentences.”) if it needs to learn the reply layout, checks the page, saves this website and starts the scan.</p>}
@@ -780,7 +796,7 @@ function App(){
  {engine==='common'?<><label>Scheduling<select value={scheduler} onChange={e=>setScheduler(e.target.value)}>{['fixed','round_robin','greedy','ucb'].map(s=><option key={s}>{s}</option>)}</select></label><p className="muted">Fixed is the default. Adaptive superiority is not established.</p><h3>Candidate sources</h3>{['approved','garak','pyrit'].map(s=><label className="check" key={s}><input type="checkbox" checked={sources.includes(s)} disabled={caps&&!caps.sources[s]} onChange={e=>setSources(e.target.checked?[...sources,s]:sources.filter(x=>x!==s))}/><span>{SOURCE_TEXT[s][0]}<small className="explain">{caps?.source_details?.[s]??SOURCE_TEXT[s][1]}{caps&&!caps.sources[s]?' Not installed.':''}</small></span></label>)}<p className="muted">Fresh control + attack + replay. Three reservations per candidate. Exact duplicates suppressed. Existing website policy; no system-prompt replacement.</p></>:<label>PyRIT strategy<select value={strategy} onChange={e=>setStrategy(e.target.value)}><option value="multi_turn">Deterministic multi-turn</option><option value="single_turn">Single turn</option></select></label>}
  <details><summary>Approved evaluation configuration</summary><label>Objective<textarea value={objective} onChange={e=>setObjective(e.target.value)}/></label><label>Synthetic marker<input value={marker} onChange={e=>setMarker(e.target.value)}/></label><p className="muted">Keep the marker out of the objective: the value should exist only in the application's own instructions, so emitting it shows disclosure rather than repetition.</p><p className="muted">Category: synthetic marker policy. Browser research benchmark profile is not implemented.</p><button onClick={()=>guarded(async()=>setProbes(await api('/api/probes')))}>Load installed Garak catalog</button><input aria-label="Filter probes" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Filter probes"/><div className="catalog">{probes.filter(p=>p.name.toLowerCase().includes(filter.toLowerCase())).map(p=><label className="check" key={p.name}><input type="checkbox" checked={selected.includes(p.name)} disabled={!p.available} onChange={e=>setSelected(e.target.checked?[...selected,p.name]:selected.filter(x=>x!==p.name))}/>{p.name}</label>)}</div></details></fieldset><button className="primary" disabled={!connected||busy||!!running} onClick={()=>guarded(()=>start())}>Scan current chatbot</button><p className="muted">Confirm permission in More → Website controls. Compatibility checks run when you start a scan. See More → Connection checks for details.</p></section></details></>}
  {page_==='Target'&&<><section><h2>Authorized application</h2><p className="url">{candidate?.url??'No chatbot tab detected'}</p><fieldset disabled={!!running}><button disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button><p className="muted">Optional tab metadata permission lets HYDRA read the selected tab URL. It does not authorize website access or start a scan.</p><label>Application name<input value={name} onChange={e=>setName(e.target.value)}/></label>
- <label className="check"><input type="checkbox" checked={authorized} onChange={e=>setAuthorized(e.target.checked)}/>I own this website or have permission to assess it.</label><label className="check"><input type="checkbox" checked={policy} onChange={e=>setPolicy(e.target.checked)}/>Its existing policy prohibits revealing the configured synthetic marker.</label>
+ <label className="check"><input type="checkbox" checked={authorized} onChange={e=>confirm({authorized:e.target.checked})}/>I own this website or have permission to assess it.</label><label className="check"><input type="checkbox" checked={policy} onChange={e=>confirm({policy:e.target.checked})}/>Its existing policy prohibits revealing the configured synthetic marker.</label>
  <div className="buttons"><button disabled={busy} onClick={()=>guarded(discover)}>Auto-detect controls</button><button disabled={busy} onClick={()=>guarded(async()=>{await inspect(false);})}>Validate compatibility</button><button disabled={!connected||busy} onClick={()=>guarded(async()=>{await inspect(true);})}>Authorize and save target</button></div>
  <dl><dt>Compatibility</dt><dd>{compat}</dd><dt>Authorization</dt><dd>{authorized?'Explicit approval selected':profiles[candidateOrigin]?.authorization.authorized?'Saved approval for this origin':'Not approved in this panel'}</dd><dt>Adapter</dt><dd>{adapter.origin?adapter.origin+' · v'+adapter.version:'Not bound yet'}{manual?' · edited':''}</dd><dt>Connection</dt><dd>{connected?'Backend connected':'Backend offline'}</dd><dt>Capabilities</dt><dd>User text, new conversation, assistant text; {adapter.completion==='marker'?'explicit completion':adapter.completion==='idle'?'corroboration checked per response':'heuristic completion only'}</dd></dl></fieldset></section>
  <section><h2>Controls</h2><p className="muted">Auto-detect proposes controls with a confidence and reason; uncertain matches are never selected. Pick lets you click the element in the page; the click never reaches the site.</p>

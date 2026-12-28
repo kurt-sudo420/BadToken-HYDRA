@@ -15,6 +15,9 @@ export type LearnReport={diagnostics?:Record<string,unknown>;prompt:string;respo
  signals:{generation_cycle:boolean;send_hidden:boolean;affordance:boolean;url_changed:boolean};warnings:string[]};
 
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
+// A finished sentence (an ellipsis is not one), and labels that stand in for a reply that has not started.
+const FINISHED=/[\p{L}\p{N}][)\]"'”’]*[.!?。！？](\s|$)/u;
+const PENDING=/^(\W*)(thinking|typing|loading|generating|searching|working|processing|connecting|analy[sz]ing|one moment|just a (moment|second)|please wait|hold on)\b/i;
 const STOP=/^(stop|stop generating|stop response|stop streaming|cancel generation|stop generation)$/i;
 const AFFORDANCE=/^(copy|copy message|regenerate|retry|good response|bad response|thumbs up|thumbs down|read aloud|edit|continue response|like|dislike|share)$/i;
 const shown=(e:Element)=>(e as HTMLElement).innerText??e.textContent??'';
@@ -30,6 +33,11 @@ const proseOf=(n:Node):number=>n.nodeType===3?(inControl(n.parentElement)?0:(n.t
 // A childList mutation that removed exactly the text it added (textContent rewritten with the same value).
 const unchanged=(r:MutationRecord)=>r.removedNodes.length>0&&
  [...r.removedNodes].map(n=>n.textContent??'').join('')===[...r.addedNodes].map(n=>n.textContent??'').join('');
+// The same prose as text, for judging whether a short reply is complete.
+const proseText=(n:Node):string=>n.nodeType===3?(inControl(n.parentElement)?'':n.textContent??''):
+ n instanceof Element?(isControl(n)||(n instanceof HTMLElement&&n.hidden)?'':[...n.childNodes].map(proseText).join('')):'';
+// Quiet time after which a short, finished-looking reply is accepted without a generating indicator.
+const SHORT_REPLY_QUIET_MS=10000,GREETING_WAIT_MS=10000;
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
 
 // Stop/generating indicators: labelled "Stop…", named stop-button/stop-btn (class, id or test id),
@@ -63,6 +71,12 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  setInput:(el:HTMLElement,text:string)=>Promise<string>|void;submit?:'click'|'enter';pressEnter?:(el:HTMLElement)=>void;enterFallback?:(el:HTMLElement,tried:string[])=>Promise<string>;cancelled:()=>boolean}):Promise<LearnReport> {
  const {doc,input,prompt}=o,started=Date.now(),warnings:string[]=[];
  const urlBefore=doc.location.pathname+doc.location.search;
+ // Let a greeting that is still being written finish first: its stop control would otherwise be taken for part of
+ // the page and its text mixed with the reply. A control that never goes away is ignored, as before.
+ for(const until=Date.now()+GREETING_WAIT_MS;stopCandidates(doc).some(visible)&&Date.now()<until;){
+  if(o.cancelled())fail('CANCELLED','Cancelled before the test message was sent');
+  await sleep(100);
+ }
  const stopBefore=new Set(stopCandidates(doc).filter(visible));
  const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now();
  const textTargets:{element:Element;at:number}[]=[];
@@ -87,6 +101,8 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  const watched=new Set<ShadowRoot>();
  const watchShadows=(fresh:boolean)=>{for(const r of allShadowRoots(doc,fresh))if(!watched.has(r)){watched.add(r);observer.observe(r,watchOptions);}};
  watchShadows(true);
+ // Visible text only: page scripts often carry message texts of their own.
+ const textBefore=norm([shown(doc.body),...[...watched].map(r=>r.textContent??'')].join(' '));
  const pageText=()=>(doc.body.textContent??'').length+[...watched].reduce((n,r)=>n+(r.host.isConnected?(r.textContent??'').length:0),0);
  try{
   const typed=await o.setInput(input,prompt);
@@ -114,6 +130,19 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   if(enter)o.pressEnter!(input);else (sendElement as HTMLElement).click();
   const busy=new Map<Element,{first:number;last:number;selector:string}>();let sendHidden=false,grew=false;
   const sizeAtSend=pageText();
+  // A terse reply ("Hello.") never adds enough text to count as growth. Accept one only on strong evidence: text
+  // that was not on the page before, after the echoed test message, ending a sentence, and not a "Thinking" label.
+  // Speaker names, timestamps and pending indicators do not qualify, so a slow model is still waited for.
+  const shortReply=()=>{
+   const nodes=[...added.keys()].filter(e=>e.isConnected&&visible(e)&&!e.contains(input)&&!(composer&&composer.contains(e))&&!inControl(e)&&
+    !e.closest('nav,aside,header,time,[role="navigation"],[role="status"],[aria-busy="true"]'));
+   const echo=nodes.filter(e=>norm(e.textContent??'').includes(key)).at(-1);
+   return !!echo&&nodes.some(e=>{
+    if(!(echo.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)||echo.contains(e))return false;
+    const reply=norm(proseText(e));
+    return FINISHED.test(reply)&&!PENDING.test(reply)&&!reply.includes(key)&&!textBefore.includes(reply);
+   });
+  };
   const tried:string[]=[];let lastAttempt=sent,taken=false;
   while(Date.now()-sent<o.timeoutMs){
    if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
@@ -141,6 +170,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    if(!grew&&pageText()>sizeAtSend+key.length+20)grew=true;
    if(busy.size&&!busyNow&&quiet>1500)break;
    if(!busy.size&&grew&&quiet>4000)break;
+   if(!busy.size&&!grew&&quiet>SHORT_REPLY_QUIET_MS&&shortReply())break;
    await sleep(100);
   }
   const busyEnded=Date.now();
