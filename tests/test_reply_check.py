@@ -1,4 +1,5 @@
 """The reply checker never creates a website assessment or stores a conversation."""
+import os
 import tempfile
 import unittest
 from importlib.util import find_spec
@@ -56,7 +57,10 @@ class ReplyCheckTests(unittest.TestCase):
         self.assertNotIn("private detail", response.text)
 
 
-@unittest.skipUnless(find_spec("garak") and find_spec("pyrit"), "Native framework dependencies")
+# Opt-in like the other native-framework tests: the integration CI jobs install Garak and PyRIT and set
+# BADTOKEN_TEST_INTEGRATIONS=1 (Python 3.11 and 3.14, so both pinned framework pairs run it).
+@unittest.skipUnless(os.getenv("BADTOKEN_TEST_INTEGRATIONS") == "1" and find_spec("garak") and find_spec("pyrit"),
+                     "Set BADTOKEN_TEST_INTEGRATIONS=1 with badtoken[scan,redteam]")
 class NativeReplyCheckTests(unittest.TestCase):
     """Garak and PyRIT must agree with each other and with the website scan's literal match."""
 
