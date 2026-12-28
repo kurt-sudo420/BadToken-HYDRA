@@ -277,8 +277,9 @@ from .ports import PORTS  # noqa: E402  (dependency-free; shared with the launch
 ENGINES = {
     "common": "Shared HYDRA engine: each candidate runs a benign control, the attack and a fresh replay in "
               "three new conversations; only explicit completion can confirm a finding.",
-    "garak": "Garak static probes: installed text corpora scored by Garak's own string detectors. Detector "
-             "flags are potential findings until verified.",
+    "garak": "Garak static probes: installed text corpora scored by Garak's own string and output-only "
+             "detectors, including images and links the page rendered from the reply. Detector flags are "
+             "potential findings until verified.",
     "pyrit": "PyRIT browser attacks: deterministic single- or multi-turn attacks scored by exact marker match.",
     "combined": "Legacy staged pipeline: Garak, then PyRIT, adaptive follow-ups and control/replay verification.",
 }

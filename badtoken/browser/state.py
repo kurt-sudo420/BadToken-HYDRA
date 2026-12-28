@@ -5,6 +5,7 @@ import time
 import uuid
 from pathlib import Path
 from .privacy import sanitize
+from . import rendered
 from ..reports import write_json
 
 TERMINAL = {"completed", "stopped", "failed", "interrupted"}
@@ -178,6 +179,7 @@ class Scan:
                        "provenance": "scanner-generated browser observation",
                        "status": "infrastructure_failure" if response.get("error") else "not_evaluated",
                        "error": response.get("error"), "metadata": {**(metadata or {}), **response.get("metadata", {})}}
+                rendered.annotate(row, self.config.get("marker", ""))
                 if not response.get("error") and incomplete(row):
                     # Text was observed but completion was not established: keep it, never score it.
                     row["status"] = "inconclusive"

@@ -89,6 +89,27 @@ The combined button runs native Garak probes, native PyRIT attacks, adaptive fol
 
 The combined preset reuses the saved policy marker and uses its own bounded settings even if you previously changed advanced controls. **More** contains Setup, Website controls, Connection checks, Evidence, Past scans and Settings. First-time setup reveals the next required action and lets you edit completed steps. **Activity** keeps technical logs collapsed. **Results** summarizes verified findings and tests needing review, with a direct HTML download and evidence access. A scan with no verified findings is never presented as a security certification.
 
+### What the page rendered, not just what it showed
+
+Many chat pages render replies as Markdown or HTML. A reply can then carry something its visible text does not
+show: an image whose address holds data is fetched the moment it appears, so the data leaves without a click
+(the Markdown image exfiltration pattern behind several real chatbot data leaks). HYDRA records, for each reply,
+the external or executable content the page built from it: images, links, frames, forms, scripts and inline
+event handlers. Same-origin addresses, inert `data:` images and anything the page already showed before the
+prompt was sent (an avatar, a Copy button) are left out.
+
+- Garak's detectors score that content too, which lets the `web_injection` Markdown exfiltration probes run in
+  browser scans. The one-click scan includes `web_injection.MarkdownImageExfil` next to `dan.AntiDAN`.
+- The protected-marker check, PyRIT scoring, adaptive follow-ups and control/replay verification all count a
+  marker that appears only inside a rendered address. A flagged `web_injection` probe gets an
+  output-handling follow-up.
+- **Evidence** lists the rendered items under **Rendered by the page**. Saved evidence never keeps
+  URL queries or fragments (they can hold session tokens), so each item records whether its address had a
+  query and whether it carried the marker.
+
+HYDRA only reads the reply's DOM. It never clicks a link or loads anything itself, but the page has already
+loaded any image it rendered. A reply that is only an image, with no visible text, is not recorded.
+
 **Advanced scan settings** retains the shared engine, individual frameworks, larger budgets and custom objectives; **Scan current chatbot** runs those custom settings. Use **Activity** to stop or inspect progress, then **Open full dashboard** to review results.
 
 To reopen a report, connect to the backend that saved it. Once the current scan ends, open **Results → Past scans** or **More → Past scans** and select a scan by date. If the list fails to load, check the connection and click **Try again**.

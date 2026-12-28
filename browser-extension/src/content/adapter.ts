@@ -10,6 +10,7 @@ import {discover} from './discovery.ts';
 import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
 import {sameText,stillHolds,delivered,squash,pasteChunks} from '../lib/editor.ts';
+import {renderedContent,renderedKey,RENDERED_LIMIT} from '../lib/rendered.ts';
 // Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
 const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
 
@@ -401,6 +402,17 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     try{return messageScope(e,others,composer).some(x=>(x.matches(a.done_selector)&&visible(x))||deepQuery(x,a.done_selector).some(visible));}catch{return false;}
    };
    let verdictSignals:string[]=[];
+   // Content the reply rendered beyond its text (images, links, frames, forms, inline handlers), minus
+   // anything the page already showed before submission. Read only; best effort, never fails a reply.
+   const renderedEvidence=():Record<string,unknown>=>{
+    if(!watched)return {};
+    try{
+     const base=watched.ownerDocument?.baseURI||location.href;
+     const baseline=new Set([...before.elements.values()].flatMap(e=>renderedContent(e,base,RENDERED_LIMIT*5).map(renderedKey)));
+     const items=renderedContent(watched,base,RENDERED_LIMIT,baseline);
+     return items.length?{rendered:items}:{};
+    }catch{return {};}
+   };
    const result=(state:'completed'|'observed',label:string,confidence:string,extra:Record<string,unknown>={})=>({request_id:job.id,text,metadata:{
     adapter:adapterName(a),adapter_version:a.version,elapsed_ms:Date.now()-started,conversation,url:location.origin+location.pathname,
     completion:label,completion_state:state,completion_confidence:confidence,heuristic:a.completion!=='marker',busy_observed:busySeen,
@@ -410,7 +422,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      greetings:baseline.greetings.slice(0,4).map(g=>clip(g.text)),greeting_ms:baseline.firstGreetingMs,
      identity:fingerprint(baseline.identity),identity_changed:baseline.identityChanged,reset_ms:baseline.totalMs,navigated:!!job.after_navigation,
      identity_after:a.identity!=='none'?fingerprint(identityOf(a,scopeFor(a))):null}:{reset:false},
-    ...extra}});
+    ...renderedEvidence(),...extra}});
    while(Date.now()<deadline){
     if(cancelled)fail('CANCELLED','Cancelled; submitted generation may continue');
     authorized(job.target);doc=scopeFor(a);
