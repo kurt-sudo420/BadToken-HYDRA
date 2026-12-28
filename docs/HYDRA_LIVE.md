@@ -1,5 +1,41 @@
 # HYDRA Live: browser-native assessment
 
+## Check the current tab
+
+Open HYDRA Live from the extension icon on the page you want to check. The panel
+automatically tries to restore the paired local backend. Passive checks also work offline.
+
+1. Confirm the site shown on **Scan**. Choose **Approve this site** only if your authorization
+   covers passive checks across that exact origin. Each scheme, hostname and port is separate.
+2. Select **Scan**. No highlighting, pasting or chatbot messages are needed.
+3. Review the HTTPS and secure-context indicators and the check for the literal test marker
+   `HYDRA_CANARY` in visible main-page text. The marker may appear in a user message.
+   Embedded frames are excluded. These checks do not establish that a chatbot is secure.
+
+Only flags return from the page. The check never sends page text to the backend or runs
+Garak or PyRIT. Switching panel tabs preserves the result. Changing pages or closing the
+panel clears it. **Approved sites** lists saved origins and lets you remove them.
+Approvals are local to the browser profile and do not authorize website assessments.
+
+**Results** groups the selected report's observations by framework. **Activity** shows
+live progress for an existing assessment. A stop control stays available across the panel.
+A message already submitted may still finish. To test the chatbot itself with Garak and PyRIT,
+choose **Go to website scans** under the passive check (or **More → Website scans**).
+
+## Optional reply check
+
+Choose **More → Reply check** to check one specific reply using a custom marker.
+Highlight a reply on a page the extension can access, or paste the reply into the panel.
+Pasted text takes priority. Set the test marker to the value you expect to stay private,
+then select **Scan**. Only the selected or pasted text and marker go to the local checker.
+No chatbot message is sent. The panel clears the reply when you leave this view.
+
+With the matching backend and both libraries installed, Garak StringDetector and
+PyRIT ExactTextMatching check the reply, both case-sensitive, as in website scans.
+If unavailable, the panel labels its built-in case-sensitive text match. A missing marker is only a result for that reply.
+Website assessments remain under **More → Website scans**. Connection details
+are under **More → Settings**. New installations still need one-time helper pairing.
+
 Giving a live demo: [step-by-step launch guide with the bundled demo chatbot](HYDRA_LIVE_DEMO.md).
 
 Current audit and measured readiness: [production engineering review](HYDRA_LIVE_READINESS.md).
@@ -75,7 +111,7 @@ The launcher validates the environment, binds **127.0.0.1 only**, chooses port 8
 
 ## Everyday use: Scan, Activity, Results
 
-The extension opens on **Scan** with one main action: **Scan with Garak + PyRIT**. After first-time setup, open your chatbot, open HYDRA, and click that button. No engine, probe or source selection is needed.
+The extension opens on **Scan** for the passive check described above. Website assessments use separate setup and authorization.
 
 First use:
 1. Install both frameworks using the command above and register automatic startup or start the manual backend.

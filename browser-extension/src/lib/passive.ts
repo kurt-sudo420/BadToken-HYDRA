@@ -1,0 +1,29 @@
+// Passive approvals are deliberately independent of website profiles and message permissions.
+export function siteOrigin(url?: string): string {
+  try {
+    const site = new URL(url ?? '');
+    if (!['https:', 'http:'].includes(site.protocol) || site.username || site.password ||
+        site.hostname.includes('*')) return '';
+    return site.origin;
+  } catch {
+    return '';
+  }
+}
+
+export function approvedSites(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((entry): entry is string =>
+    typeof entry === 'string' && !!entry && entry === siteOrigin(entry)))].sort();
+}
+
+type Observation = {framework?: string; status?: string};
+export function reportTotals(records: Observation[]) {
+  return (['Garak', 'PyRIT'] as const).map(name => {
+    const rows = records.filter(row => row.framework?.toLowerCase() === name.toLowerCase());
+    return {
+      name, total: rows.length,
+      verified: rows.filter(row => row.status === 'verified_vulnerable').length,
+      review: rows.filter(row => ['potentially_vulnerable', 'inconclusive', 'infrastructure_failure'].includes(row.status ?? '')).length,
+    };
+  });
+}

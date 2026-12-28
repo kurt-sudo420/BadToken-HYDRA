@@ -2,7 +2,7 @@
 // long pastes that a site would turn into a file attachment, sites that ignore a simulated Enter key, and
 // chatbots embedded from another site in a cross-origin frame. No public site and no model is contacted.
 import {test,expect,type Page,type BrowserContext,type Worker} from '@playwright/test';
-import {launch,routeLab,labUrl,labAdapter,startBackend,stopBackend,api,token} from './helpers';
+import {launch,routeLab,labUrl,labAdapter,startBackend,stopBackend,api,token,openPanelTab} from './helpers';
 
 // Saved records drop URL queries and fragments (badtoken/browser/privacy.py); Garak's web_injection prompts
 // contain such URLs, so compare what the page received in the same saved form.
@@ -109,6 +109,7 @@ test('one click scans a chatbot embedded from another site inside its frame',asy
   panel.on('console',m=>{if(m.type()==='error')logs.push('panel error: '+m.text().slice(0,300));});
   await panel.goto('chrome-extension://'+id+'/panel.html');await shop.bringToFront();
   await expect(panel.getByText('● Backend connected')).toBeVisible();
+  await openPanelTab(panel,'Scanner');
   const go=panel.getByRole('button',{name:'Detect chatbot and scan',exact:true});
   await expect(go).toBeVisible({timeout:30000});
   await panel.getByLabel('I own this chatbot or have permission to test it.').check();

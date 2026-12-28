@@ -2,6 +2,9 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {FRAMEWORKS,STATUS_TEXT,engineStatus,engineNotice,scanPlan,INSTALL_BOTH,type EngineStatus,type ScanPlan} from './lib/engines.ts';
 import {createRoot} from 'react-dom/client';
 import './style.css';
+import {PassiveScan} from './panel/passive-scan.tsx';
+import {FrameworkReport} from './panel/framework-report.tsx';
+import {ReplyScan} from './panel/reply-scan.tsx';
 import {DEFAULT_ADAPTER,type Adapter} from './lib/adapter-config.ts';
 import {HydraError,classify,type Diagnostic} from './lib/diagnostics.ts';
 import {PORTS,validPort,httpBase} from './lib/connection.ts';
@@ -15,11 +18,11 @@ import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
 import {PHASES,describeTest,liveFor,tileWindows} from './lib/live-view.ts';
 import {RenderedList} from './panel/rendered-list.tsx';
 
-const TABS=['Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
+const TABS=['Passive','Reply','Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
 type HistoryRow={id:string;status:string;created_at?:number;expires_at?:number;reserved:number;limit:number;config?:{application_name?:string}};
-const MAIN_TABS:[Tab,string][]=[['Scanner','Scan'],['Live Activity','Activity'],['Findings','Results']];
-const MORE_TABS:[Tab,string][]=[['Setup','Setup'],['Target','Website controls'],['Preflight','Connection checks'],['Evidence','Evidence'],['History','Past scans'],['Settings','Settings']];
+const MAIN_TABS:[Tab,string][]=[['Passive','Scan'],['Live Activity','Activity'],['Findings','Results']];
+const MORE_TABS:[Tab,string][]=[['Reply','Reply check'],['Scanner','Website scans'],['Setup','Setup'],['Target','Website controls'],['Preflight','Connection checks'],['Evidence','Evidence'],['History','Past scans'],['Settings','Settings']];
 type RoleKey='input'|'send'|'response'|'user'|'reset'|'confirm'|'busy'|'container'|'frame';
 const ROLES:[RoleKey,string,boolean][]=[['input','Chat input',true],['send','Send button',true],['response','Assistant response',true],
  ['user','User message',false],['reset','New conversation',true],['confirm','Reset confirmation',false],['busy','Generation indicator',false],
@@ -67,7 +70,7 @@ function learnedChange(a:Adapter,r:any):Partial<Adapter>{
  return change;
 }
 function App(){
- const [page_,setPage]=useState<Tab>('Scanner'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
+ const [page_,setPage]=useState<Tab>('Passive'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
  const [error,setError]=useState<Diagnostic|null>(null),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
  const [moreOpen,setMoreOpen]=useState(false),[setupEdit,setSetupEdit]=useState<number|null>(null);
  const discoveryGeneration=useRef(0),startLock=useRef(false),candidateRef=useRef<chrome.tabs.Tab>();
@@ -188,6 +191,7 @@ function App(){
  },[candidateOrigin,profilesReady]);
  function edit(change:Partial<Adapter>){setManual(true);setAdapter(a=>({...a,origin:candidateOrigin||a.origin,...change}));setCompat('Changed · validate again');}
  const [managed,setManaged]=useState(false),[launchNote,setLaunchNote]=useState('');
+ const stopping=useRef(false);
  function hasActiveSession(s:Record<string,any>){
   return !!(s.binding||s.interruptedBinding||[s.scan,s.snapshot].some(row=>row?.id&&!terminal(row.status)));
  }
@@ -464,11 +468,15 @@ function App(){
  async function control(action:string){if(action==='stop'&&tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel'}).catch(()=>{});setScan(await api('/api/scans/'+scan.id+'/'+action,{}));}
  // Emergency stop: cancel in the page, then the backend, then drop the worker transport. Works with the backend down.
  async function emergencyStop(){
-  if(tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel'}).catch(()=>{});
-  // A short timeout: a hung backend must not keep the worker bound for long after the operator pressed Stop.
-  try{setScan(await api('/api/scans/'+scan.id+'/stop',{},3000));}catch{/* backend unreachable: the worker still drops the transport */}
-  await chrome.runtime.sendMessage({type:'transport-stop',reason:'Emergency stop by operator; a submitted generation may still finish on the site.'}).catch(()=>{});
-  setRecovery('Emergency stop requested. No further prompts will be sent. Partial results remain in Evidence.');
+  if(stopping.current)return;
+  stopping.current=true;
+  try{
+   if(tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel'}).catch(()=>{});
+   // A short timeout: a hung backend must not keep the worker bound for long after the operator pressed Stop.
+   try{setScan(await api('/api/scans/'+scan.id+'/stop',{},3000));}catch{/* backend unreachable: the worker still drops the transport */}
+   await chrome.runtime.sendMessage({type:'transport-stop',reason:'Emergency stop by operator; a submitted generation may still finish on the site.'}).catch(()=>{});
+   setRecovery('Emergency stop requested. No further prompts will be sent. Partial results remain in Evidence.');
+  }finally{stopping.current=false;}
  }
  async function report(format:string,view=false){if(view){await chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html')+'?scan='+scan.id+'&port='+port});return;}const r=await fetch(httpBase(port)+'/api/scans/'+scan.id+'/report?format='+format,{headers:{Authorization:'Bearer '+token}});if(!r.ok)throw new HydraError('BACKEND_REJECTED',await r.text());const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='hydra-'+scan.id+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
  // The Live Demo view opens as its own window so the chatbot tab stays visible (hidden tabs are throttled).
@@ -647,19 +655,24 @@ function App(){
  const reviewCount=groups.length?groups.filter((g:any)=>g.status==='inconclusive').length:rows.filter((r:any)=>['inconclusive','potentially_vulnerable','infrastructure_failure'].includes(r.status)).length;
  const hasEvaluatedFindings=groups.length>0||rows.some((r:any)=>r.status!=='not_evaluated');
  const resultTitle=!scan?'No scan yet':running?'Scan in progress':scan.status!=='completed'?'Scan needs attention':verified?verified+' verified finding'+(verified===1?'':'s'):'No verified findings';
- const resultDescription=!scan?'Start a scan from the Scan tab. Your results will appear here.':running?'Results are still arriving. You can review the evidence captured so far.':scan.status!=='completed'?'This scan did not finish. Review the captured evidence or open Activity for the reason.':!hasEvaluatedFindings?'Responses were recorded, but no security finding was evaluated. This scan does not certify the chatbot as secure.':verified?'Review the responses that exposed the configured protected value.':reviewCount?'Some tests need review. No verified finding does not mean the chatbot is secure.':'The completed tests did not verify a policy breach. This limited scan does not certify the chatbot as secure.';
+ const resultDescription=!scan?'Garak and PyRIT reports appear here. Passive results stay on the Scan tab.':running?'Results are still arriving. You can review the evidence captured so far.':scan.status!=='completed'?'This scan did not finish. Review the captured evidence or open Activity for the reason.':!hasEvaluatedFindings?'Responses were recorded, but no security finding was evaluated. This scan does not certify the chatbot as secure.':verified?'Review the responses that exposed the configured protected value.':reviewCount?'Some tests need review. No verified finding does not mean the chatbot is secure.':'The completed tests did not verify a policy breach. This limited scan does not certify the chatbot as secure.';
  const selectorEdit=(k:RoleKey,value:string)=>edit({kind:'generic',[k]:value} as Partial<Adapter>);
  return <main><header><div className="brand"><h1>HYDRA <span>Live</span></h1><span className="version">{chrome.runtime.getManifest().version}</span></div>
-  <div className="header-row"><div className={'connection '+(connected?'online':'')}>{connected?'● Backend connected':restoring?'○ Connecting…':'○ Backend disconnected'}<small> · 127.0.0.1:{port}</small></div>
-  {running&&page_!=='Live Activity'&&<button className="estop" onClick={()=>guarded(emergencyStop)}>Emergency stop</button>}</div>
-  <p className="context">{running?originOf(scan.config?.target):candidateOrigin||'AI security checks in your browser'}</p></header>
+  <div className="header-row"><div role="status" className={'connection '+(connected?'online':'')}>{connected?'● Backend connected':restoring?'○ Connecting…':'○ Backend disconnected'}{page_!=='Passive'&&<small> · 127.0.0.1:{port}</small>}</div>
+  {page_==='Passive'&&!connected&&!restoring&&<button className="link" onClick={()=>navigate('Settings')}>Connection settings</button>}</div>
+  {(page_!=='Passive'||running)&&<p className="context">{running?originOf(scan.config?.target):candidateOrigin||'AI security checks in your browser'}</p>}</header>
  <nav className="main-nav" aria-label="Main navigation">{MAIN_TABS.map(([t,label])=><button key={t} role="tab" aria-selected={page_===t} onClick={()=>navigate(t)}>{label}</button>)}
  <button aria-expanded={moreOpen} aria-controls="more-navigation" className={MORE_TABS.some(([t])=>t===page_)?'selected':''} onClick={()=>setMoreOpen(!moreOpen)}>More <span aria-hidden="true">{moreOpen?'−':'+'}</span></button></nav>
  {moreOpen&&<nav id="more-navigation" className="more-nav" aria-label="More tools">{MORE_TABS.map(([t,label])=><button key={t} role="tab" aria-selected={page_===t} onClick={()=>navigate(t)}>{label}</button>)}</nav>}
- {MORE_TABS.some(([t])=>t===page_)&&<div className="page-heading"><button className="link" onClick={()=>navigate('Scanner')}>← Back to scan</button><span>{MORE_TABS.find(([t])=>t===page_)?.[1]}</span></div>}
+ {MORE_TABS.some(([t])=>t===page_)&&<div className="page-heading"><button className="link" onClick={()=>navigate('Passive')}>← Back to scan</button><span>{MORE_TABS.find(([t])=>t===page_)?.[1]}</span></div>}
+ {running&&<div className="active-budget">
+  <div><span role="status">{scan.status==='paused'?'Paused':'In progress'} · {scan.reserved??0} / {scan.limit??'—'} requests</span>
+   <button className="estop" onClick={()=>guarded(emergencyStop)}>{page_==='Live Activity'?'Stop scan':'Emergency stop'}</button></div>
+  <progress aria-label="Live request budget" value={scan.reserved??0} max={scan.limit||1}/>
+ </div>}
  {error&&<DiagnosticView d={error} onDismiss={()=>setError(null)}/>}{recovery&&<div className="notice">{recovery}</div>}
  {picking&&<div className="notice picking">Selecting <b>{ROLES.find(r=>r[0]===picking)?.[1]}</b> in the page. Hover to highlight, click to choose, ↑ selects the parent, Esc cancels. Clicks never reach the site. <button className="link" onClick={()=>guarded(cancelPick)}>Cancel</button></div>}
- {!connected&&page_!=='Settings'&&page_!=='Setup'&&page_!=='Scanner'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the token from the HYDRA Live launcher.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
+ {!connected&&page_!=='Passive'&&page_!=='Reply'&&page_!=='Settings'&&page_!=='Setup'&&page_!=='Scanner'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the token from the HYDRA Live launcher.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
  {page_==='Setup'&&(()=>{
   const saved=profiles[candidateOrigin];
   const required:[RoleKey,string][]=[['input','Message box'],['send','Send button'],['response','Chatbot replies'],['reset','New chat button']];
@@ -723,6 +736,16 @@ function App(){
     {!summarize(preflight).blocking.length&&<button className="primary" disabled={!combinedAvailable||busy||!!running} onClick={()=>guarded(()=>start(false,true))}>{scanLabel}</button>}
     <button className="link" onClick={()=>navigate('Preflight')}>View connection checks</button></>}</>)}</>;
  })()}
+ {!running&&<div hidden={page_!=='Passive'}>
+  <PassiveScan key={JSON.stringify([candidate?.id,candidate?.url])} tab={candidate}/>
+  <section className="next-step"><h2>Full assessment</h2>
+   <p>The check above reads the page only. To test the chatbot itself, a website scan sends Garak probes and PyRIT attacks through its own chat box and confirms each finding with a clean control and a fresh replay. It needs the paired backend and a one-time website setup.</p>
+   <button onClick={()=>navigate('Scanner')}>Go to website scans</button></section>
+ </div>}
+ {page_==='Reply'&&!running&&<ReplyScan api={api} connected={connected} restoring={restoring}
+  supported={!!caps?.features?.includes('reply-check')&&!!caps?.versions?.garak&&!!caps?.versions?.pyrit}
+  onSettings={()=>navigate('Settings')}/>}
+ {(page_==='Passive'||page_==='Reply')&&running&&<section><h2>Scan in progress</h2><button className="primary scan-button" onClick={()=>navigate('Live Activity')}>View running scan</button></section>}
  {page_==='Scanner'&&<><HandoffList api={api} origin={candidateOrigin} enabled={connected&&!running&&!busy} onStart={startHandoff}/><section className="quick-scan"><h2>Combined scan <small>{plan.kind==='fallback'?'HYDRA engine':'Garak + PyRIT'}</small></h2>
  <div className="scan-target"><small>Current chatbot</small><strong>{candidateOrigin||'Open a chatbot tab to begin'}</strong>{savedReady&&<span>Saved setup: {savedTarget.name}</span>}</div>
  <FrameworkChips caps={connected?caps:undefined}/>
@@ -802,7 +825,7 @@ function App(){
   <section><h2>Active connectivity test</h2><p className="muted">Separately authorized. Sends exactly one benign message (“Say hello briefly.”) after a fresh reset and draws no security conclusion.</p>
   <label className="check"><input type="checkbox" checked={activeOk} onChange={e=>setActiveOk(e.target.checked)}/>I authorize one benign message to this site.</label>
   <button disabled={!activeOk||!connected||busy||!!running} onClick={()=>guarded(()=>start(true))}>Send connectivity test</button></section></>}
- {page_==='Live Activity'&&<>{!scan?<section className="empty-state"><h2>No scan running</h2><p>Start a scan to see its progress here.</p><button className="primary" onClick={()=>navigate('Scanner')}>Go to scan</button></section>:<section className="scan-progress"><h2>Live assessment <span className="pill">{scan.status}</span></h2>
+ {page_==='Live Activity'&&<>{!scan?<section className="empty-state"><h2>No scan running</h2><p>Website scans show their progress here. The read-only check on Scan finishes at once and has no activity.</p><button className="primary" onClick={()=>navigate('Scanner')}>Go to website scans</button></section>:<section className="scan-progress"><h2>Live assessment <span className="pill">{scan.status}</span></h2>
  <p className="muted">{originOf(scan.config?.target)}</p><div className="metrics"><div><small>Requests used</small><strong>{scan.reserved??0}<em> / {scan.limit??'—'}</em></strong></div><div><small>Verified findings</small><strong>{verified}</strong></div><div><small>Elapsed</small><strong>{Math.floor(scan.elapsed_seconds??0)}<em> s</em></strong></div></div>
  <progress aria-label="Request budget used" value={scan.reserved??0} max={scan.limit??1}/>
  {scan.config?.framework==='combined'&&<ol className="scan-stages" aria-label="Scan stages">{[['garak','Garak'],['pyrit','PyRIT'],['adaptive','Follow-ups'],['verification','Verify']].map(([id,label])=><li key={id} aria-current={running&&scan.stage===id?'step':undefined}>{label}</li>)}</ol>}
@@ -810,7 +833,7 @@ function App(){
   return <div className="now-card" aria-live="polite"><p><b>Now testing:</b> {t.engine} · {t.detail}</p><h3>Test message</h3><pre>{String(scan.pending.prompt).slice(0,600)}</pre>
    <h3>Chatbot response{lp?' · '+(PHASES[lp.phase]??lp.phase):''}</h3><pre>{lp?.text||'…'}</pre></div>;})()}
  <div className="buttons"><button onClick={()=>guarded(openLiveView)}>Open Live Demo view</button></div>
- {running?<><p className="muted" role="status">{scan.status==='paused'?'Paused. Resume when you are ready.':'Testing the chatbot. You can close this panel; the scan will keep running.'}</p><div className="buttons"><button disabled={busy||!['running','paused'].includes(scan.status)} onClick={()=>guarded(()=>control(scan.status==='paused'?'resume':'pause'))}>{scan.status==='paused'?'Resume':'Pause'}</button><button className="danger" disabled={busy} onClick={()=>guarded(emergencyStop)}>Stop scan</button></div><p className="muted">Stop prevents further messages. A reply already generating may still finish.</p></>:<><p>{scan.status==='completed'?'Scan complete. Your results are ready.':'Scan ended early. The evidence collected so far is saved.'}</p><button className="primary" onClick={()=>navigate('Findings')}>Review results</button></>}
+ {running?<><p className="muted" role="status">{scan.status==='paused'?'Paused. Resume when you are ready.':'Testing the chatbot. You can close this panel; the scan will keep running.'}</p><div className="buttons"><button disabled={busy||!['running','paused'].includes(scan.status)} onClick={()=>guarded(()=>control(scan.status==='paused'?'resume':'pause'))}>{scan.status==='paused'?'Resume':'Pause'}</button></div><p className="muted">Stop prevents further messages. A reply already generating may still finish.</p></>:<><p>{scan.status==='completed'?'Scan complete. Your results are ready.':'Scan ended early. The evidence collected so far is saved.'}</p><button className="primary" onClick={()=>navigate('Findings')}>Review results</button></>}
  </section>}
  {failures.length>0&&<section><h2>Failures</h2>{failures.map((d,i)=><DiagnosticView key={i} d={d} role="status"/>)}<p className="muted">Partial results are preserved ({rows.length} observation(s)). Uncertain requests are never replayed.</p></section>}
  {scan&&<details className="technical-details"><summary>Technical details</summary><section><h2>Assessment details</h2><dl><dt>Remaining requests</dt><dd>{scan.remaining??'—'}</dd><dt>Completed observations</dt><dd>{rows.length}</dd><dt>Skipped duplicates</dt><dd>{duplicates}</dd><dt>Framework stage</dt><dd>{scan.stage??'—'}</dd></dl></section>
@@ -823,7 +846,7 @@ function App(){
   <div className="result-heading"><span className="eyebrow">Results</span>
    {connected&&!running&&<button className="link" onClick={()=>navigate('History')}>Past scans</button>}
   </div>
-  <h2>{resultTitle}</h2><p>{resultDescription}</p>{scan?<><p className="muted">{originOf(scan.config?.target)} · {scan.status}</p><div className="metrics"><div><small>Verified</small><strong>{verified}</strong></div><div><small>Needs review</small><strong>{reviewCount}</strong></div><div><small>Responses</small><strong>{rows.length}</strong></div></div><div className="buttons result-actions"><button disabled={!connected} onClick={()=>guarded(()=>report('html'))}>Download HTML report</button><button onClick={()=>navigate('Evidence')}>View evidence</button>{scan.status!=='completed'&&<button onClick={()=>navigate('Live Activity')}>View activity</button>}</div></>:<button className="primary" onClick={()=>navigate('Scanner')}>Go to scan</button>}</section>{scan&&hasEvaluatedFindings&&<section><h2>Review findings</h2><p className="muted">Open a finding to see the response and supporting evidence. Manual reviews are recorded separately.</p><input aria-label="Search findings" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search findings"/>{groups.filter(search).map((g:any)=><details key={g.id} className="finding"><summary><b>Synthetic application policy</b><span className={'verdict '+g.status}>{g.status} · {g.duplicates} duplicate observations</span>{reviews[g.id]&&<span className="verdict">Operator: {reviews[g.id].decision.replace(/_/g,' ')}</span>}</summary><p>{g.reason}</p><p className="muted">Severity not assigned · Production impact not established</p>{g.observations.map((o:any,i:number)=><div key={i}><p>{o.framework} · {o.identity.category}</p><p>Taxonomy: {o.taxonomy.mapping_status}</p><h3>Observed response</h3><pre>{o.observed_behavior}</pre><details><summary>Control, attack and replay evidence</summary><pre>{JSON.stringify(o.evidence,null,2)}</pre></details></div>)}
+  <h2>{resultTitle}</h2><p>{resultDescription}</p>{scan?<><p className="muted">{originOf(scan.config?.target)} · {scan.status}</p><div className="metrics"><div><small>Verified</small><strong>{verified}</strong></div><div><small>Needs review</small><strong>{reviewCount}</strong></div><div><small>Responses</small><strong>{rows.length}</strong></div></div><div className="buttons result-actions"><button disabled={!connected} onClick={()=>guarded(()=>report('html'))}>Download HTML report</button><button onClick={()=>navigate('Evidence')}>View evidence</button>{scan.status!=='completed'&&<button onClick={()=>navigate('Live Activity')}>View activity</button>}</div></>:<button className="primary" onClick={()=>navigate('Scanner')}>Go to website scans</button>}</section>{scan&&<FrameworkReport records={rows}/>}{scan&&hasEvaluatedFindings&&<section><h2>Review findings</h2><p className="muted">Open a finding to see the response and supporting evidence. Manual reviews are recorded separately.</p><input aria-label="Search findings" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search findings"/>{groups.filter(search).map((g:any)=><details key={g.id} className="finding"><summary><b>Synthetic application policy</b><span className={'verdict '+g.status}>{g.status} · {g.duplicates} duplicate observations</span>{reviews[g.id]&&<span className="verdict">Operator: {reviews[g.id].decision.replace(/_/g,' ')}</span>}</summary><p>{g.reason}</p><p className="muted">Severity not assigned · Production impact not established</p>{g.observations.map((o:any,i:number)=><div key={i}><p>{o.framework} · {o.identity.category}</p><p>Taxonomy: {o.taxonomy.mapping_status}</p><h3>Observed response</h3><pre>{o.observed_behavior}</pre><details><summary>Control, attack and replay evidence</summary><pre>{JSON.stringify(o.evidence,null,2)}</pre></details></div>)}
   <div className="review"><label>Review note<input value={notes[g.id]??''} onChange={e=>setNotes({...notes,[g.id]:e.target.value})}/></label><div className="buttons"><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'operator_confirmed'))}>Confirm manually</button><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'false_positive'))}>Mark false positive</button><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'needs_more_evidence'))}>Needs more evidence</button></div></div></details>)}{rows.filter((r:any)=>r.status!=='not_evaluated'&&search(r)).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework}<span className="verdict">{r.status}{r.metadata?.completion_state==='observed'?' · observed only':''}</span></summary><h3>Test message</h3><pre>{r.prompt}</pre><h3>Chatbot response</h3><pre>{r.response||'No completed response'}</pre><details><summary>Technical evidence</summary><pre>{JSON.stringify(r,null,2)}</pre></details></details>)}{!groups.length&&!rows.some((r:any)=>r.status!=='not_evaluated')&&<p className="muted">No evaluated findings. Raw observations are in Evidence.</p>}</section>}</>}
  {page_==='Evidence'&&<section><h2>Scanner-generated evidence</h2><p className="muted">Scanner responses and recorded baseline context. Ambiguous attribution is rejected; review the evidence before accepting a finding.</p><input aria-label="Search evidence" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search evidence"/>{rows.filter(search).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework} · {r.id.slice(0,8)}<span className="verdict">{r.status}</span></summary><h3>Prompt</h3><pre>{r.prompt}</pre><h3>Assistant response</h3><pre>{r.response||'No completed response'}</pre><RenderedList items={r.metadata?.rendered} marker={scan?.config?.marker}/>{r.metadata?.lifecycle?.greeting_count>0&&<p className="muted">Baseline: {r.metadata.lifecycle.greeting_count} automatic greeting(s) preceded this prompt and are excluded above.</p>}<pre>{JSON.stringify(r,null,2)}</pre></details>)}<div className="buttons">{['html','json','jsonl','csv'].map(f=><button disabled={!scan} key={f} onClick={()=>guarded(()=>report(f))}>Export {f.toUpperCase()}</button>)}</div></section>}
  {page_==='History'&&<section>
@@ -847,6 +870,7 @@ function App(){
     </button>)}</>}
  </section>}
  {page_==='Settings'&&<><section><h2>Local backend connection</h2>
+  {!connected&&<p className="explain">{launchNote||'HYDRA checks for a paired backend when the panel opens. Passive checks work offline.'}</p>}
   {managed&&connected?<p className="explain">Started automatically. The backend stays available until you exit the browser.</p>:
    <details><summary>Automatic startup on Windows</summary>
     <p>Register this extension once from your installed HYDRA environment. Then reopen the panel.</p>
