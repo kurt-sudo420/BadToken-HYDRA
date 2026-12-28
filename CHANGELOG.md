@@ -85,7 +85,9 @@ starts with the repository stabilization work.
 
 ### Added
 
-- HYDRA Live opens on a one-button reply check with automatic session restoration, inline Garak and PyRIT results, and a labeled local fallback. Website assessments moved to More.
+- HYDRA Live opens on a read-only check of the current tab with revocable, exact-site approvals.
+  The panel restores paired sessions, keeps the stop control visible during assessments, and
+  shows Garak and PyRIT report counts together. Reply checks and website assessments are under More.
 - HYDRA Live 0.6.0: **Detect chatbot and scan**, a one-click start on a site without saved setup. After
   the operator confirms authorization it detects the controls, learns the reply layout with one harmless
   message, checks the page and starts the Garak + PyRIT scan. When detection is unsure it opens Setup and

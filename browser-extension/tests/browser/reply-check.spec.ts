@@ -13,6 +13,7 @@ test('Scan checks just the highlighted or pasted text in the side panel', async 
     const panel = await context.newPage();
     await panel.setViewportSize({width: 340, height: 720});
     await panel.goto('chrome-extension://' + id + '/panel.html');
+    await openPanelTab(panel, 'Reply check');
     const scan = panel.getByRole('button', {name: 'Scan', exact: true});
     await expect(scan).toBeEnabled({timeout: 20000});
     await expect(panel.locator('.primary:visible')).toHaveCount(1);
@@ -38,6 +39,7 @@ test('Scan checks just the highlighted or pasted text in the side panel', async 
     await openPanelTab(panel, 'Scanner');
     await expect(panel.getByRole('heading', {name: /Combined scan/})).toBeVisible();
     await panel.getByRole('button', {name: '← Back to scan'}).click();
+    await openPanelTab(panel, 'Reply check');
     await expect(text).toHaveValue('');
   } finally {
     await context.close();
