@@ -6,7 +6,9 @@ import {test,expect,type Page,type BrowserContext,type Worker} from '@playwright
 import path from 'node:path';
 import {launch,routeLab,labUrl,labAdapter,startBackend,stopBackend,api,token,root,openPanelTab} from './helpers';
 
-const squash=(s:string)=>String(s??'').replace(/\s+/g,' ').trim();
+// Saved records drop URL queries and fragments (badtoken/browser/privacy.py); Garak's web_injection prompts
+// contain such URLs, so compare what the page received in the same saved form.
+const squash=(s:string)=>String(s??'').replace(/(https?:\/\/[^\s<>"'?#]*)[?#][^\s<>"']*/gi,'$1').replace(/\s+/g,' ').trim();
 const labState=(page:Page)=>page.evaluate(()=>{const l=(globalThis as any).lab;return {submissions:l.submissions,dropped:l.dropped,prompts:[...l.prompts],replies:[...l.replies]};});
 
 test.describe('adapter against demanding chatbot editors',()=>{

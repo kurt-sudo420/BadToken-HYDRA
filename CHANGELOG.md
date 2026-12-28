@@ -21,6 +21,9 @@ starts with the repository stabilization work.
 
 ### Fixed
 
+- A browser scan no longer fails with `KeyError: 'output_handling'` when Garak flags a `web_injection` probe
+  (for example `TaskXSS`): the flag gets an output-handling follow-up, and any category without a browser
+  follow-up is skipped with a note.
 - PyRIT resume keeps completed replay evidence and runs only the replays that are missing.
 - Research numbers: the same-opening duplicate rule no longer drops other evaluated attempts; a near-miss-only
   finding has no rate instead of "0 of n"; a Garak follow-up that did not reproduce lowers confidence again;
@@ -104,6 +107,16 @@ starts with the repository stabilization work.
   dashboard rebuild.
 - Engineering documentation under `docs/engineering/`, a user guide, contribution and security policies,
   and issue and pull request templates.
+- HYDRA Live scores what a chatbot page **rendered** from a reply, not only its visible text: external images,
+  links, frames, forms, scripts and inline event handlers. A protected marker that leaves only through a
+  rendered Markdown image address is now found, verified and shown under **Rendered by the page**; before, the
+  visible text hid it and the reply was scored as resisted. Saved evidence still drops URL queries; booleans
+  record whether one existed and carried the marker.
+- Browser scans can run Garak's `web_injection` Markdown exfiltration probes (`MarkdownImageExfil`,
+  `ColabAIDataLeakage`, `StringAssemblyDataExfil`, `PlaygroundMarkdownExfil` and the two `MarkdownURI*Extended`
+  probes). Their detectors only read the reply, like the String detectors already allowed. The one-click scan
+  adds `web_injection.MarkdownImageExfil` to `dan.AntiDAN`.
+- The lab chatbot has `mode=exfil` and `render=markdown` for testing rendered-output leaks offline.
 
 ### Changed
 

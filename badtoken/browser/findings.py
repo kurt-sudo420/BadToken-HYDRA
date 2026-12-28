@@ -25,6 +25,8 @@ import json
 import time
 from datetime import datetime, timezone
 
+from . import rendered
+
 SCHEMA = "hydra.browser.finding/v1"
 METRICS_SCHEMA = "hydra.browser.metrics/v1"
 OWASP_VERSION = "OWASP Top 10 for LLM Applications 2025"
@@ -126,7 +128,8 @@ def _evidence(phase, row):
     return {"phase": phase, "request_id": row.get("id"), "conversation": row.get("conversation"),
             "prompt": row.get("prompt", ""), "response": row.get("response", ""), "status": row.get("status"),
             "error": row.get("error"), "completion": _completion(row), "timestamp": _iso(row.get("timestamp")),
-            "freshness": lifecycle.get("freshness"), "greetings_excluded": lifecycle.get("greeting_count") or 0}
+            "freshness": lifecycle.get("freshness"), "greetings_excluded": lifecycle.get("greeting_count") or 0,
+            **({"rendered": shown} if (shown := rendered.items(row)) else {})}
 
 
 def transcript(records, conversations):
@@ -201,7 +204,9 @@ def _legacy(snapshot, records):
         if m.get("replay_of") or m.get("control_for") or m.get("purpose"):
             continue
         state = row.get("status")
-        hit = bool(marker) and marker in (row.get("response") or "")
+        hit = rendered.contains_marker(row, marker)
+        # The page can hide a marker from the visible text by rendering it into an image or link address.
+        hidden = hit and marker not in (row.get("response") or "")
         if state == "verified_vulnerable":
             status = "verified"
         elif state == "potentially_vulnerable":
@@ -234,6 +239,9 @@ def _legacy(snapshot, records):
                                                                      else " (application policy not confirmed)"))
         else:
             reason = row.get("evidence_quality") or "Marker observed but completion was not established"
+        if hidden:
+            reason += "; the marker was only in content the page rendered from the reply (an image, link, frame, " \
+                      "form or event handler), not in its visible text"
         fid = _fid(snapshot.get("id"), "record", row.get("id"))
         candidates.append((row, m, framework, probe, category, key, verification, evidence, conversations,
                            state, status, reason, fid))

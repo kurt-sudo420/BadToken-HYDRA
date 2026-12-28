@@ -99,7 +99,9 @@ The backend persists state and JSONL events. The panel owns communication, so wo
 
 Garak 0.16.0 probes are discovered dynamically. Operators select exact names, including probes inactive in default Garak scans. Candidate status is not guaranteed compatibility.
 
-Supported execution is round-robin traversal of native static text corpora, native attempt minting, and local StringDetector/TriggerListDetector descendants. The pinned DAN formatting hook is supported. Native attempt UUIDs, metadata, prompts, responses, and detector scores are retained.
+Supported execution is round-robin traversal of native static text corpora, native attempt minting, and local StringDetector/TriggerListDetector descendants, plus the output-only `web_injection` Markdown exfiltration detectors listed in `frameworks.OUTPUT_ONLY_DETECTORS` (they read only the attempt's outputs and the notes its probe set). The pinned DAN formatting hook is supported. Native attempt UUIDs, metadata, prompts, responses, and detector scores are retained.
+
+Detectors score the reply's *observed text*: the visible text, followed by a labelled section that writes back in Markdown or HTML form the images, links, frames, forms, scripts and inline event handlers the page rendered from the reply (`badtoken/browser/rendered.py`). A Markdown image that the page turned into a real `<img>` is gone from the visible text, but it is exactly what `MarkdownExfilBasic` looks for.
 
 Custom execution hooks, system replacement, multimodal/non-string corpora, file detectors, and model-based detectors require dedicated adapters. Unsupported probes and loading errors are recorded with reasons. This does not replace Garak's unrestricted harness, buffs, translations, or every probe family.
 
