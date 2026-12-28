@@ -21,6 +21,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .. import liveness
 from ..process import _group_options
 from ..reports import write_json
 
@@ -67,7 +68,14 @@ def _manifest(directory):
 
 
 class Launcher:
-    """Owns the scan processes this dashboard started. One launcher per runs directory."""
+    """Starts, stops and resumes dashboard scans in one runs directory.
+
+    The processes this dashboard started are held as Popen objects. A scan that
+    another dashboard on the same directory started, or that survived a restart of
+    this one, is found through its launch record, which stores the scan process's
+    identity (PID, host and start time). Either kind counts as running, so two
+    scans never contend for one target, and either kind can be stopped here.
+    """
 
     def __init__(self, root, python=None):
         self.root = Path(root).resolve()
@@ -75,6 +83,9 @@ class Launcher:
         self.processes = {}
         self._stop_requested: set[str] = set()
         self._stop_lock = threading.Lock()
+        # Check-then-spawn must be atomic: request handlers run in a thread pool.
+        self._launch_lock = threading.Lock()
+        self._record_lock = threading.RLock()
         (self.root / LAUNCH_DIR).mkdir(parents=True, exist_ok=True)
 
     def _record_path(self, run_id):
@@ -106,24 +117,52 @@ class Launcher:
         self.processes[run_id] = process
         return process, log_path
 
-    def running(self, run_id):
+    def _own(self, run_id):
         process = self.processes.get(run_id)
-        return process is not None and process.poll() is None
+        return process if process is not None and process.poll() is None else None
+
+    def _recorded_process(self, run_id):
+        """The identity of a scan process recorded for run_id that is still alive, or None."""
+        identity = (self.record(run_id) or {}).get("process")
+        return identity if liveness.alive(identity) else None
+
+    def running(self, run_id):
+        return self._own(run_id) is not None or self._recorded_process(run_id) is not None
+
+    def active(self):
+        """Run IDs with a live scan process: this dashboard's, and any other recorded in this directory."""
+        found = {run_id for run_id in self.processes if self._own(run_id) is not None}
+        for path in (self.root / LAUNCH_DIR).glob("*.json"):
+            run_id = path.name[:-len(".json")]
+            if "." not in run_id and run_id not in found and self._recorded_process(run_id) is not None:
+                found.add(run_id)
+        return sorted(found)
+
+    def _refuse_if_busy(self, message):
+        busy = self.active()
+        if busy:
+            raise RuntimeError(f"{message} ({busy[0]}); stop it or wait for it to finish before starting another "
+                               "(two scans would contend for one target)")
+
+    def _set_process(self, run_id, process):
+        with self._record_lock:
+            record = self.record(run_id) or {"run_id": run_id, "events": []}
+            record["process"] = liveness.identity(process.pid)
+            write_json(self._record_path(run_id), record)
 
     def start(self, request, config, wait=20.0):
         """Launch a validated scan. `request` is recorded; `config` is what will run."""
-        if any(self.running(run_id) for run_id in self.processes):
-            raise RuntimeError("A scan started from this dashboard is still running; stop it or wait for it to "
-                               "finish before starting another (two scans would contend for one target)")
-        run_id = new_run_id()
-        request_path = self.root / LAUNCH_DIR / f"{run_id}.request.json"
-        write_json(request_path, {"request": request, "config": config})
-        process, log_path = self._spawn(run_id, [self.python, "-m", "badtoken", "run-scan", str(request_path),
-                                                  "--run-id", run_id], "run")
-        write_json(self._record_path(run_id), {
-            "run_id": run_id, "created_at": now(), "pid": process.pid, "command": "run-scan",
-            "request": str(request_path), "log": str(log_path),
-            "authorization": request.get("authorization"), "events": [{"at": now(), "action": "start"}]})
+        with self._launch_lock:
+            self._refuse_if_busy("A dashboard scan is still running")
+            run_id = new_run_id()
+            request_path = self.root / LAUNCH_DIR / f"{run_id}.request.json"
+            write_json(request_path, {"request": request, "config": config})
+            process, log_path = self._spawn(run_id, [self.python, "-m", "badtoken", "run-scan", str(request_path),
+                                                      "--run-id", run_id], "run")
+            write_json(self._record_path(run_id), {
+                "run_id": run_id, "created_at": now(), "pid": process.pid, "process": liveness.identity(process.pid),
+                "command": "run-scan", "request": str(request_path), "log": str(log_path),
+                "authorization": request.get("authorization"), "events": [{"at": now(), "action": "start"}]})
         # Return once the run directory exists, so the dashboard can follow it immediately.
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline and process.poll() is None and _manifest(self.root / run_id) is None:
@@ -141,22 +180,21 @@ class Launcher:
         written so far is kept), and a launch record holding the authorization and the exact spec.
         """
         from .scanner import ENGINE_DIR, implementation_versions
-        if any(self.running(run_id) for run_id in self.processes):
-            raise RuntimeError("A scan started from this dashboard is still running; stop it or wait for it to "
-                               "finish before starting another (two scans would contend for one target)")
-        run_id = new_run_id()
-        spec_path = self.root / LAUNCH_DIR / f"{run_id}.spec.json"
-        write_json(spec_path, spec)
-        write_json(self.root / LAUNCH_DIR / f"{run_id}.engine.json",
-                   {"spec": spec, "plan": plan, "profile": profile, "versions": implementation_versions()})
-        output = self.root / ENGINE_DIR / run_id
-        output.parent.mkdir(parents=True, exist_ok=True)
-        process, log_path = self._spawn(run_id, [self.python, "-m", "badtoken", "assess", str(spec_path),
-                                                  "--output", str(output)], "assess")
-        write_json(self._record_path(run_id), {
-            "run_id": run_id, "created_at": now(), "pid": process.pid, "command": "assess", "engine": "hydra_common",
-            "request": str(spec_path), "log": str(log_path), "authorization": plan.get("authorization"),
-            "events": [{"at": now(), "action": "start"}]})
+        with self._launch_lock:
+            self._refuse_if_busy("A dashboard scan is still running")
+            run_id = new_run_id()
+            spec_path = self.root / LAUNCH_DIR / f"{run_id}.spec.json"
+            write_json(spec_path, spec)
+            write_json(self.root / LAUNCH_DIR / f"{run_id}.engine.json",
+                       {"spec": spec, "plan": plan, "profile": profile, "versions": implementation_versions()})
+            output = self.root / ENGINE_DIR / run_id
+            output.parent.mkdir(parents=True, exist_ok=True)
+            process, log_path = self._spawn(run_id, [self.python, "-m", "badtoken", "assess", str(spec_path),
+                                                      "--output", str(output)], "assess")
+            write_json(self._record_path(run_id), {
+                "run_id": run_id, "created_at": now(), "pid": process.pid, "process": liveness.identity(process.pid),
+                "command": "assess", "engine": "hydra_common", "request": str(spec_path), "log": str(log_path),
+                "authorization": plan.get("authorization"), "events": [{"at": now(), "action": "start"}]})
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline and process.poll() is None and not output.exists():
             time.sleep(0.1)
@@ -169,18 +207,33 @@ class Launcher:
         """Interrupt a running scan. The pipeline records it as interrupted and keeps its evidence.
 
         The interrupt lands at the scan's next wake-up (a Garak heartbeat, or between PyRIT requests).
-        force=True terminates the process tree at once; its manifest stays "running" and `badtoken
-        resume` treats it as killed, keeping every result already written.
+        force=True terminates the process tree at once, including scanner workers started in their own
+        sessions; its manifest stays "running", which status() and `badtoken resume` read as interrupted
+        once the process is gone, keeping every result already written.
+
+        A scan this dashboard did not start (another dashboard on this directory, or this one before a
+        restart) is stopped through the process identity in its launch record.
         """
-        process = self.processes.get(run_id)
-        if process is None or process.poll() is not None:
-            raise LookupError("This dashboard is not running that scan (it finished, or was started elsewhere; "
-                              "stop it where it was started)")
+        process = self._own(run_id)
+        identity = None if process is not None else self._recorded_process(run_id)
+        if process is None and identity is None:
+            raise LookupError("No scan process is running for that run (it finished, or was started outside the "
+                              "dashboard; stop it where it was started)")
+        pid = process.pid if process is not None else int(identity["pid"])
         if force:
-            from ..process import kill_tree
-            kill_tree(process)
+            from ..process import kill_tree, kill_groups
+            if process is not None:
+                kill_tree(process)
+            elif sys.platform == "win32":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            else:
+                try:
+                    kill_groups(pid)
+                except OSError:
+                    pass  # it ended on its own
             self._note(run_id, "force_stop")
-            return {"run_id": run_id, "signal": "terminate", "pid": process.pid}
+            return {"run_id": run_id, "signal": "terminate", "pid": pid}
         # Use one interrupt mechanism, not both: a second KeyboardInterrupt
         # can abort the pipeline's evidence consolidation and child cleanup.
         with self._stop_lock:
@@ -188,7 +241,7 @@ class Launcher:
                 delivered = False
                 if sys.platform != "win32":
                     try:
-                        os.killpg(process.pid, signal.SIGINT)
+                        os.killpg(pid, signal.SIGINT)
                         delivered = True
                     except OSError:
                         pass
@@ -196,33 +249,46 @@ class Launcher:
                     self._stop_path(run_id).write_text(now(), encoding="utf-8")
                 self._stop_requested.add(run_id)
                 self._note(run_id, "stop")
-        return {"run_id": run_id, "signal": "interrupt", "pid": process.pid}
+        return {"run_id": run_id, "signal": "interrupt", "pid": pid}
 
     def resume(self, run_id, retry_failed=False):
-        """Continue an interrupted, failed or partial run in place with `badtoken resume`."""
-        if self.running(run_id):
-            raise RuntimeError("That scan is still running")
-        directory = self.root / run_id
-        manifest = _manifest(directory)
-        if manifest is None:
-            raise LookupError("Unknown run")
-        if manifest.get("status") not in RESUMABLE:
-            raise RuntimeError(f"Run status is {manifest.get('status')!r}; only {sorted(RESUMABLE)} runs can resume")
-        if any(self.running(other) for other in self.processes):
-            raise RuntimeError("Another scan started from this dashboard is still running")
-        command = [self.python, "-m", "badtoken", "resume", str(directory)] + (["--retry-failed"] if retry_failed else [])
-        process, log_path = self._spawn(run_id, command, "resume")
-        self._note(run_id, "resume", pid=process.pid, log=str(log_path))
+        """Continue an interrupted, failed or partial run in place with `badtoken resume`.
+
+        A run still marked "running" whose process is known to be gone (killed, out of memory, a reboot)
+        is resumable too: `badtoken resume` checks the same process identity before it continues.
+        """
+        with self._launch_lock:
+            if self.running(run_id):
+                raise RuntimeError("That scan is still running")
+            directory = self.root / run_id
+            manifest = _manifest(directory)
+            if manifest is None:
+                raise LookupError("Unknown run")
+            status = liveness.effective_status(manifest)
+            if status not in RESUMABLE:
+                detail = (" and its process cannot be checked from this machine" if manifest.get("status") == "running"
+                          else "")
+                raise RuntimeError(f"Run status is {manifest.get('status')!r}{detail}; only {sorted(RESUMABLE)} runs "
+                                   "can resume")
+            self._refuse_if_busy("Another scan is still running")
+            command = [self.python, "-m", "badtoken", "resume", str(directory)] + (["--retry-failed"] if retry_failed else [])
+            process, log_path = self._spawn(run_id, command, "resume")
+            self._set_process(run_id, process)
+            self._note(run_id, "resume", pid=process.pid, log=str(log_path))
         return {"run_id": run_id, "pid": process.pid, "log": str(log_path)}
 
     def status(self, run_id):
         record = self.record(run_id) or {}
         manifest = _manifest(self.root / run_id) or {}
-        return {"run_id": run_id, "launched_here": bool(record), "process_running": self.running(run_id),
-                "run_status": manifest.get("status"), "can_stop": self.running(run_id),
-                "can_resume": not self.running(run_id) and manifest.get("status") in RESUMABLE}
+        running = self.running(run_id)
+        effective = liveness.effective_status(manifest)
+        gone = manifest.get("status") == "running" and not running and effective == "interrupted"
+        return {"run_id": run_id, "launched_here": bool(record), "process_running": running,
+                "run_status": manifest.get("status"), "effective_status": effective, "process_gone": gone,
+                "can_stop": running, "can_resume": not running and effective in RESUMABLE}
 
     def _note(self, run_id, action, **extra):
-        record = self.record(run_id) or {"run_id": run_id, "events": []}
-        record.setdefault("events", []).append({"at": now(), "action": action, **extra})
-        write_json(self._record_path(run_id), record)
+        with self._record_lock:
+            record = self.record(run_id) or {"run_id": run_id, "events": []}
+            record.setdefault("events", []).append({"at": now(), "action": action, **extra})
+            write_json(self._record_path(run_id), record)

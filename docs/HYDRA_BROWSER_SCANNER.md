@@ -50,7 +50,7 @@ Related documents:
 
 ## Install and run
 
-Requirements: Python 3.10 to 3.14, Node.js 20+ to build the extension, and Chrome or Edge 116+. These steps work the same on Windows and Linux. On Windows, use `scripts\windows\hydra-live.cmd` in place of `python -m badtoken.browser.launch`.
+Requirements: Python 3.10 to 3.14, Node.js 20 or 22+ (22.18+ to run the extension tests) to build the extension, and Chrome or Edge 116+. These steps work the same on Windows and Linux. On Windows, use `scripts\windows\hydra-live.cmd` in place of `python -m badtoken.browser.launch`.
 
 ```bash
 python -m pip install -e ".[browser,dashboard]"      # add ,scan / ,redteam for Garak / PyRIT

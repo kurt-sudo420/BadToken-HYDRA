@@ -111,7 +111,11 @@ function App(){
   return ()=>{alive=false;clearTimeout(timer);};
  },[api,caps,connected]);
  // Presence for the dashboard's connection status; best effort, never blocks the panel.
- useEffect(()=>{if(!connected)return;const send=()=>void api('/api/extension/presence',presenceBody(profilesRef.current,candidate?.url,running?scan?.id:undefined)).catch(()=>{});
+ // Two failures in a row mean the backend stopped or no longer accepts the token: say so instead of staying green.
+ useEffect(()=>{if(!connected)return;let failures=0;
+  const send=()=>void api('/api/extension/presence',presenceBody(profilesRef.current,candidate?.url,running?scan?.id:undefined)).then(()=>{failures=0;}).catch(e=>{
+   const code=diagnosticOf(e).code;
+   if((code==='BACKEND_UNAVAILABLE'||code==='BACKEND_AUTH')&&++failures>=2){setConnected(false);setError(diagnosticOf(e));}});
   send();const t=setInterval(send,PRESENCE_INTERVAL_MS);return ()=>clearInterval(t);},[api,connected,candidate?.url,running,scan?.id]);
  useEffect(()=>{if(scan?.status==='completed'&&scan.records?.length&&scan.config?.target===target){setCompat(scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='explicit-dom-marker')?'Confirmed in this assessment · explicit completion':scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='corroborated-interface-signals')?'Observed in this assessment · corroborated completion':'Partial · mixed, heuristic or incomplete observations');}},[scan?.id,scan?.status]);
  async function guarded(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(diagnosticOf(e));}finally{setBusy(false);}}
@@ -456,7 +460,8 @@ function App(){
  // Emergency stop: cancel in the page, then the backend, then drop the worker transport. Works with the backend down.
  async function emergencyStop(){
   if(tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel'}).catch(()=>{});
-  try{setScan(await api('/api/scans/'+scan.id+'/stop',{}));}catch{/* backend unreachable: the worker still drops the transport */}
+  // A short timeout: a hung backend must not keep the worker bound for long after the operator pressed Stop.
+  try{setScan(await api('/api/scans/'+scan.id+'/stop',{},3000));}catch{/* backend unreachable: the worker still drops the transport */}
   await chrome.runtime.sendMessage({type:'transport-stop',reason:'Emergency stop by operator; a submitted generation may still finish on the site.'}).catch(()=>{});
   setRecovery('Emergency stop requested. No further prompts will be sent. Partial results remain in Evidence.');
  }

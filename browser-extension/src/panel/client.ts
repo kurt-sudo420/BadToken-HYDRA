@@ -18,11 +18,11 @@ function detail(body:string){
 }
 
 export function backend(port:number,token:string){
- return async function api(path:string,body?:unknown){
+ return async function api(path:string,body?:unknown,timeout=15000){
   let r:Response;
   try{
    r=await fetch(httpBase(port)+path,{method:body===undefined?'GET':'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Hydra-Contract':CONTRACT},
-    body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+    body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
   }catch{throw new HydraError('BACKEND_UNAVAILABLE','Backend unavailable at 127.0.0.1:'+port);}
   if(r.status===401)throw new HydraError('BACKEND_AUTH','Backend authentication failed (401): the pairing token was rejected');
   if(r.status===403)throw new HydraError('BACKEND_ORIGIN','Backend refused this extension (403): its ID is not registered');

@@ -229,7 +229,7 @@ input[type=checkbox], input[type=radio] { width: 14px; height: 14px; }
    that stack several sections. */
 .card { min-width: 0; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius); display: flex; flex-direction: column; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 40px; padding: 6px 12px; border-bottom: 1px solid var(--color-line); background: var(--color-side); border-radius: var(--radius) var(--radius) 0 0; }
-.card-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.card-head h2 { margin: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .card-unit { display: block; font-size: 12px; color: var(--color-ink-3); }
 .card-head > div:first-child { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .card-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -543,7 +543,7 @@ details.advanced[open] > summary { margin-bottom: 10px; }
 .wizard-nav { display: flex; align-items: center; gap: 10px; }
 .choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
 .choice-grid-wide { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
-.choice { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 8px 10px; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius); color: var(--color-ink); min-width: 0; }
+.choice { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 8px 10px; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius); color: var(--color-ink); min-width: 0; overflow-wrap: anywhere; }
 .choice:hover:not(:disabled) { border-color: var(--color-line-strong); background: var(--color-side); }
 .choice[aria-pressed=true] { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); background: color-mix(in srgb, var(--color-accent) 7%, var(--color-bg)); }
 .choice:disabled { opacity: .5; cursor: not-allowed; }

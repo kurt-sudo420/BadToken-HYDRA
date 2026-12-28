@@ -18,6 +18,11 @@ records the earlier baseline and the decisions behind these checks.
 The 28 skips in each listed Python job comprise 22 opt-in integrations, five optional dependency
 checks and one platform-specific test. See [Testing](TESTING.md) for the commands and skip budgets.
 
+## December 2026 audit
+
+The [baseline](AUDIT_2026-12-26_BASELINE.md) and [final audit](AUDIT_2026-12-26_FINAL.md) of 2026-12-26 record
+the findings after PR #53, the fixes and the limitations that remain.
+
 ## Follow-up work
 
 - The owner still needs to choose a license. See [Contributing](../../CONTRIBUTING.md).

@@ -4,7 +4,7 @@
 
 ```sh
 python -m venv .venv
-source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
+source .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1 (PowerShell) or .venv\Scripts\activate.bat (cmd)
 python -m pip install -e ".[dev]"    # package + test dependencies + ruff, mypy, build, twine
 python scripts/run_tests.py
 ```

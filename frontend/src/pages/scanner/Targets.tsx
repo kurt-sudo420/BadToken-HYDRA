@@ -87,7 +87,7 @@ export function ScanTargets() {
   const res = useResource<{ targets: Target[]; types: TargetType[] }>(live ? "/api/targets" : null);
   const [editing, setEditing] = useState<Target | "new" | null>(null);
   const [open, setOpen] = useState<Target | null>(null);
-  const [sample, setSample] = useState<string | null>(null);
+  const [sample, setSample] = useState<string | null>(null), [removeError, setRemoveError] = useState<string | null>(null);
   const canEdit = live && !!d.catalog?.launch.enabled;
   const rows = res.data?.targets ?? [];
   const refresh = async () => { await res.reload(); };
@@ -133,7 +133,8 @@ export function ScanTargets() {
         <h3 className="drawer-h">Assessment history</h3>
         <ul className="drawer-list">{d.summaries.filter((s) => s.model === open.model).map((s) => <li key={s.run_id}><a className="mono" href="#/run" onClick={() => d.selectRun(s.run_id)}>{s.run_id}</a> · {s.status} · {s.findings ?? 0} findings</li>)}
           {!d.summaries.some((s) => s.model === open.model) && <li className="muted">No recorded pipeline assessments for this model.</li>}</ul>
-        {canEdit && <button type="button" className="link-btn text-crit-ink" onClick={async () => { if (confirm(`Remove ${open.name}? Recorded assessments are kept.`)) { await api.del(`/api/targets/${open.id}`); setOpen(null); refresh(); } }}>Remove target</button>}
+        {canEdit && <button type="button" className="link-btn text-crit-ink" onClick={async () => { if (!confirm(`Remove ${open.name}? Recorded assessments are kept.`)) return; setRemoveError(null); try { await api.del(`/api/targets/${encodeURIComponent(open.id)}`); setOpen(null); refresh(); } catch (e) { setRemoveError(e instanceof Error ? e.message : String(e)); } }}>Remove target</button>}
+        {removeError && <Callout tone="bad" title="Target not removed">{removeError}</Callout>}
       </>}
     </Drawer>
     <section className="card"><header className="card-head"><div><h2>Supported target types</h2><span className="card-unit">from implemented adapters</span></div></header>

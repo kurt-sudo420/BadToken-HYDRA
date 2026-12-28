@@ -5,6 +5,7 @@ import time
 import uuid
 from pathlib import Path
 from .privacy import sanitize
+from ..reports import write_json
 
 TERMINAL = {"completed", "stopped", "failed", "interrupted"}
 REVIEW_DECISIONS = {"operator_confirmed", "false_positive", "needs_more_evidence"}
@@ -113,9 +114,8 @@ class Scan:
         self.events.append(event)
         with (self.directory / "events.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(event) + "\n")
-        temp = self.directory / "state.tmp"
-        temp.write_text(json.dumps(self.snapshot(), indent=2), encoding="utf-8")
-        temp.replace(self.directory / "state.json")
+        # Atomic, with the Windows retry: the dashboard and the backend read state.json while it is written.
+        write_json(self.directory / "state.json", self.snapshot(), ensure_ascii=True)
 
     def transition(self, action, reason=None):
         allowed = {"pause": {"running"}, "resume": {"paused"}, "stop": {"created", "running", "paused"},

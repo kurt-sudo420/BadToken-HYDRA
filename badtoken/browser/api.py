@@ -11,7 +11,15 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 import secrets
-from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+try:
+    from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+except ModuleNotFoundError as missing:  # run as `python -m badtoken.browser.api` without the browser extra
+    if __name__ == "__main__":
+        import sys
+        sys.exit(f"HYDRA Live backend: {missing.name} is not installed in {sys.executable}.\n"
+                 f'Install it with: "{sys.executable}" -m pip install -e ".[browser]" (from the repository root), '
+                 "or start the backend with hydra-live, which checks every requirement first.")
+    raise
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -22,6 +30,7 @@ from .state import Scan, TERMINAL
 from . import frameworks
 from .audit import AuditLog, actor_of
 from .privacy import expire_archives
+from ..reports import write_json
 
 TARGETS = {"http://localhost:3000", "http://127.0.0.1:3000"}
 # Versioned extension/backend contract. Clients may send X-Hydra-Contract; an incompatible value is
@@ -314,9 +323,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             saved["status"] = "interrupted"
             saved["pending"] = None
             saved.setdefault("notes", []).append("Backend restarted; create a new scan. Uncertain requests are not replayed.")
-            temp = file.with_suffix(".tmp")
-            temp.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-            temp.replace(file)
+            write_json(file, saved, ensure_ascii=True)
             audit.record("startup_interrupted", "backend", "interrupted", scan_id=saved.get("id"))
 
     def cleanup():
@@ -696,9 +703,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
         file = directory / sid / "state.json"
-        temp = file.with_suffix(".tmp")
-        temp.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-        temp.replace(file)
+        write_json(file, saved, ensure_ascii=True)
         return entry
 
     @app.post("/api/scans/{sid}/{action}", dependencies=[Depends(auth)])
@@ -922,7 +927,12 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             if not hmac.compare_digest(str(hello.get("token", "")), token):
                 await websocket.close(code=1008)
                 return
-            s = scan(sid)
+            try:
+                s = scan(sid)
+            except HTTPException:
+                # A distinct code tells the extension this backend has no such scan (it restarted): stop retrying.
+                await websocket.close(code=4404)
+                return
             cursor = max(0, int(hello.get("after", 0)))
             sent_at = 0.0
             sent_sequence = -1

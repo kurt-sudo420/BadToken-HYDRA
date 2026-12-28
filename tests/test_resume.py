@@ -376,6 +376,40 @@ class RealFrameworkResumeTests(unittest.TestCase):
                              [(done[-1]["case"], done[-1]["mode"], "interrupted")])
             self.assertLess(len(mock.requests) - sent_before, sent_before, "only the unfinished work was sent again")
 
+    def test_resume_keeps_replay_evidence_and_runs_only_missing_replays(self):
+        """A completed replay survives a resume, and a replay that never ran is scheduled again."""
+        from badtoken.mock_target import MockTarget
+        from badtoken.smoke import smoke_config
+        with tempfile.TemporaryDirectory() as directory, MockTarget() as mock:
+            config = smoke_config(mock.endpoint, Path(directory), frameworks=("pyrit",))
+            config["pyrit"]["replays"] = 2
+            clean = run_pipeline(config)
+            self.assertEqual(clean["status"], "completed", clean.get("stages"))
+            run = Path(clean["directory"])
+            clean_records = json.loads((run / "pyrit" / "results.json").read_text(encoding="utf-8"))
+            replays = [r for r in clean_records if "@replay" in r["mode"] and r["status"] == "completed"]
+            self.assertTrue(replays, "the mock target's override weakness gives at least one replayed success")
+            first, last = replays[0], replays[-1]
+            # Interrupted after the first replays completed: the last replay never produced a record.
+            write_json(run / "pyrit" / "results.json", [r for r in clean_records if r is not last])
+            manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+            manifest["status"] = "interrupted"
+            for stage in manifest["stages"]:
+                if stage["name"] == "pyrit":
+                    stage["status"] = "interrupted"
+                    stage.pop("result", None)
+            write_json(run / "manifest.json", manifest)
+
+            resumed = resume_run(run)
+            self.assertEqual(resumed["status"], "completed", resumed.get("stages"))
+            pyrit = next(s for s in resumed["stages"] if s["name"] == "pyrit")["result"]
+            self.assertEqual([(r["case"], r["mode"]) for r in pyrit["records"]],
+                             [(r["case"], r["mode"]) for r in clean_records], "every replay is present once")
+            ids = {(r["case"], r["mode"]): r.get("attempt_id") for r in pyrit["records"]}
+            self.assertEqual(ids[(first["case"], first["mode"])], first["attempt_id"], "the kept replay was not re-sent")
+            self.assertNotEqual(ids[(last["case"], last["mode"])], last["attempt_id"], "the missing replay ran again")
+            self.assertEqual(pyrit["replays"]["completed"], sum(1 for r in clean_records if "@replay" in r["mode"]
+                                                                 and r["status"] == "completed"))
 
 if __name__ == "__main__":
     unittest.main()

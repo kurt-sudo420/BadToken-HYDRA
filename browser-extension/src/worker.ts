@@ -49,17 +49,26 @@ async function deliver(current:Binding,job:any,snapshot:any){
   const ledgerKey='hydra-request-'+job.id,ledger=(await chrome.storage.local.get(ledgerKey))[ledgerKey];
   if(ledger)throw new Error('The page navigated after the prompt was submitted; uncertain requests are not replayed [DELIVERY_UNCERTAIN]');
   if(!job.reset)throw new Error('The page navigated during a continuing conversation; history is not replayed [CONVERSATION_LOST]');
-  if(binding?.id!==current.id||stopping)throw e;
+  // Stop can arrive at any await of this recovery. The page has no adapter while it reloads, so the cancel
+  // sent by interrupt() is lost: check again before every step and never send the prompt after a stop.
+  const live=()=>{if(binding?.id!==current.id||stopping)throw new Error('Stopped during page recovery; no prompt was sent [CANCELLED]');};
+  live();
   const url=await loaded(current.tab,current.target);
+  live();
   if(current.frameOrigin){
    // A reloaded page builds a new chat frame with a new ID; find the one frame on the approved origin again.
    const found=await findFrame(current.tab,current.frameOrigin,5000);
+   live();
    if(found.frameId===undefined)throw new Error((found.problem??'The chat frame did not come back after New chat')+' No prompt was sent. [FRAME_NOT_FOUND]');
    current.frameId=found.frameId;
    await chrome.scripting.executeScript({target:{tabId:current.tab,frameIds:[found.frameId]},files:['adapter.js']});
   }else await chrome.scripting.executeScript({target:{tabId:current.tab},files:['adapter.js']});
+  live();
   current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'},to(current))).page_id;
+  live();
   await chrome.storage.session.set({binding:current});
+  // A stop during the write above must not leave this binding behind for the next worker start.
+  if(binding?.id!==current.id||stopping){await chrome.storage.session.remove('binding');live();}
   // One recovery per request: a page that reloads again during the re-checked reset fails closed.
   return await chrome.tabs.sendMessage(current.tab,{type:'request',job:{...job,target:url,after_navigation:priorConversations(snapshot)}},to(current));
  }finally{recovering=undefined;}
@@ -77,7 +86,14 @@ async function interrupt(reason:string,expectedId?:string){
  const current=binding;clearTimeout(retry);socket?.close();
  await chrome.tabs.sendMessage(current.tab,{type:'cancel'}).catch(()=>{});inflight=undefined;
  await chrome.storage.session.set({recovery:reason,interruptedBinding:current});
- try{const snapshot=await api('/api/scans/'+current.id+'/interrupt',{reason});await chrome.storage.session.set({snapshot,scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}catch{try{const old=await api('/api/scans/'+current.id);if(terminal(old.status))await chrome.storage.session.remove('interruptedBinding');}catch{/* retry only interruption on reconnect */}}
+ try{const snapshot=await api('/api/scans/'+current.id+'/interrupt',{reason});await chrome.storage.session.set({snapshot,scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}
+ catch{
+  // The backend refused or is gone (a restart forgets its scans). Record a terminal state either way, so the
+  // panel never waits on a scan this extension no longer drives; the backend is told again on reconnect.
+  let old:any;try{old=await api('/api/scans/'+current.id);}catch{/* unreachable */}
+  if(old&&terminal(old.status)){await chrome.storage.session.set({snapshot:old,scan:{id:current.id,status:old.status}});await chrome.storage.session.remove('interruptedBinding');}
+  else await chrome.storage.session.set({scan:{id:current.id,status:'interrupted'},recovery:reason+' The backend could not confirm the stop; no further prompt will be sent from this browser. [BACKEND_UNAVAILABLE]'});
+ }
  binding=undefined;await chrome.storage.session.remove('binding');stopping=false;
 }
 async function handle(snapshot:any,events:any[]){
@@ -109,12 +125,25 @@ async function handle(snapshot:any,events:any[]){
   }
  }catch(e){await interrupt(String(e),current.id);}
 }
+// Reconnects that never deliver a snapshot: past this many the backend is treated as gone (about 30 s).
+const MAX_SILENT_RECONNECTS=15;
+let silentReconnects=0;
 function open(){
  if(!binding||stopping)return;
  const sid=binding.id,client=new WebSocket(wsBase(port)+'/api/scans/'+sid+'/events');socket=client;
+ let delivered=false;
  client.onopen=()=>client.send(JSON.stringify({token,after:0}));
- client.onmessage=e=>{try{const data=JSON.parse(e.data);void handle(data.snapshot,data.events).catch(()=>interrupt('Session transport failed',sid));}catch{void interrupt('Invalid backend event',sid);}};
- client.onclose=()=>{if(socket===client&&binding?.id===sid&&!stopping)retry=setTimeout(open,2000);};
+ client.onmessage=e=>{
+  if(!delivered){delivered=true;silentReconnects=0;void chrome.storage.session.remove('recovery');}
+  try{const data=JSON.parse(e.data);void handle(data.snapshot,data.events).catch(()=>interrupt('Session transport failed',sid));}catch{void interrupt('Invalid backend event',sid);}
+ };
+ client.onclose=(event)=>{
+  if(socket!==client||binding?.id!==sid||stopping)return;
+  // 1008: the token was refused; 4404: the backend has no such scan. Both mean it restarted: stop, do not retry.
+  if(event.code===1008||event.code===4404){void interrupt('The backend restarted and no longer runs this assessment. Start a new one. [BACKEND_RESTARTED]',sid);return;}
+  if(!delivered&&++silentReconnects>MAX_SILENT_RECONNECTS){void interrupt('The backend stopped responding. No prompt will be replayed. [BACKEND_UNAVAILABLE]',sid);return;}
+  retry=setTimeout(open,2000);
+ };
  client.onerror=()=>chrome.storage.session.set({recovery:'Backend connection interrupted. No prompt will be replayed. [BACKEND_UNAVAILABLE]'});
 }
 async function attach(){

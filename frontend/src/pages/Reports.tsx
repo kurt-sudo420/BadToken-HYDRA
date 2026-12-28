@@ -28,6 +28,7 @@ export function Reports() {
   const link = (r: RunSummary, fmt: "html" | "json" | "csv") => live ? `/api/runs/${encodeURIComponent(r.run_id)}/export/${fmt}` : undefined;
   const researchOk = (path: string) => !!d.research?.artifacts.find((a) => a.path === path && a.servable);
   return <Page title="Reports" description="Report types HYDRA can produce today, and exports for each assessment. Reports keep raw evidence and methodology sections; nothing is removed for presentation.">
+    {d.summariesState === "error" && <Callout tone="bad" title="Assessment index unavailable">{d.summariesError}</Callout>}
     <section className="card"><header className="card-head"><div><h2>Report types</h2><span className="card-unit">availability reflects implemented exports</span></div></header>
       <div className="table-scroll"><table className="dt"><thead><tr><th>Report</th><th>Formats</th><th>Availability</th><th>Where</th></tr></thead>
         <tbody>{TYPES.map((t) => { const path = RESEARCH_PATH[t.name]; return <tr key={t.name}><td><b>{t.name}</b><div className="muted text-[12px]">{t.what}</div></td><td className="text-[12.5px]">{t.formats}</td>
@@ -35,7 +36,7 @@ export function Reports() {
           <td className="text-[12.5px]">{path && live && researchOk(path) ? <a href={artifactHref(path)} target="_blank" rel="noreferrer noopener" className="mono">{path}</a> : <span className={path ? "mono" : ""}>{t.how}</span>}</td></tr>; })}</tbody></table></div></section>
     {!live && <Callout tone="info" title="Offline report">This page is itself the HTML report for {d.view?.run.id}. JSON and CSV exports below are generated in the browser from the embedded data.</Callout>}
     <section className="card"><header className="card-head"><div><h2>Assessment reports</h2><span className="card-unit">{runs.length} assessments in scope</span></div></header>
-      <DataTable label="Assessment reports" rows={runs} rowKey={(r) => r.run_id} empty="No assessments in scope."
+      <DataTable label="Assessment reports" rows={runs} rowKey={(r) => r.run_id} empty={d.summariesState === "loading" ? "Loading assessments…" : d.summariesState === "error" ? "The assessment index could not be loaded." : "No assessments in scope."}
         columns={[
           { key: "id", label: "Assessment", required: true, sort: (r) => r.run_id, render: (r) => <span className="mono">{r.run_id}</span> },
           { key: "target", label: "Target", sort: (r) => r.model ?? "", render: (r) => r.model ?? "—" },

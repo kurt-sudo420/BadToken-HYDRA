@@ -1,0 +1,144 @@
+"""Whether a recorded scan process still exists, on Linux, macOS and Windows.
+
+A run manifest records the process that is executing it. When that process is
+killed (a force stop, an out-of-memory kill, a reboot), the manifest is left
+saying "running". These helpers let the dashboard and `badtoken resume` tell a
+live run from a dead one without trusting a bare PID: PIDs are reused, so the
+process start time is recorded too and compared.
+"""
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+from typing import Any
+
+STILL_ACTIVE = 259
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def _windows_process(pid: int):
+    """(handle, kernel32) for a process on Windows, or (None, kernel32) when it does not exist."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    return handle or None, kernel32
+
+
+def _windows_start(pid: int) -> str | None:
+    import ctypes
+    from ctypes import wintypes
+    handle, kernel32 = _windows_process(pid)
+    if handle is None:
+        return None
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return None
+        created = times[0]
+        return str((created.dwHighDateTime << 32) | created.dwLowDateTime)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def start_token(pid: int) -> str | None:
+    """An opaque value that is the same for the life of one process and differs for a reused PID."""
+    try:
+        if sys.platform == "win32":
+            return _windows_start(pid)
+        if sys.platform.startswith("linux"):
+            stat = open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace").read()
+            # Field 22 (start time in clock ticks); the command name in field 2 may contain spaces.
+            return stat.rsplit(")", 1)[1].split()[19]
+        result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                                timeout=5, check=False)
+        return result.stdout.strip() or None
+    except (OSError, IndexError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def identity(pid: int | None = None) -> dict[str, Any]:
+    """What a manifest or launch record stores about the process running a scan."""
+    pid = os.getpid() if pid is None else pid
+    return {"pid": pid, "host": socket.gethostname(), "start": start_token(pid)}
+
+
+def _exists(pid: int) -> bool | None:
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        handle, kernel32 = _windows_process(pid)
+        if handle is None:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return None
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # it exists, owned by someone else
+    except OSError:
+        return None
+    try:
+        # A zombie has exited and only waits to be reaped (common in containers without an init).
+        state = open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace").read().rsplit(")", 1)[1].split()[0]
+        return state != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def _looks_like_badtoken(pid: int) -> bool | None:
+    try:
+        command = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return None
+    command = command.lower()
+    return "badtoken" in command or "python" in command
+
+
+def alive(process: Any) -> bool | None:
+    """True/False when it can be told whether a recorded process still runs; None when it cannot.
+
+    None means another machine, or a record without a usable PID. A PID that now
+    belongs to a different process (start time differs) counts as not alive.
+    """
+    if not isinstance(process, dict) or process.get("host") != socket.gethostname():
+        return None
+    try:
+        pid = int(process["pid"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    exists = _exists(pid)
+    if not exists:
+        return exists
+    recorded = process.get("start")
+    if recorded:
+        current = start_token(pid)
+        if current is not None and current != recorded:
+            return False  # the PID was reused by another process
+        return True
+    # Older records have no start time: on Linux, a PID that is not even a Python process was reused.
+    looks = _looks_like_badtoken(pid)
+    return True if looks is None else looks
+
+
+def effective_status(manifest: Any) -> str | None:
+    """A manifest's status, reading "running" as "interrupted" when its process is known to be gone."""
+    if not isinstance(manifest, dict):
+        return None
+    status = manifest.get("status")
+    if status == "running" and alive(manifest.get("process")) is False:
+        return "interrupted"
+    return status

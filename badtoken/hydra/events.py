@@ -41,8 +41,20 @@ def last_seq(path):
 def open_sink(directory, resume=False):
     """Start a run's event log. A resumed run appends, continuing the sequence."""
     path = Path(directory) / FILENAME
+    if resume:
+        _end_torn_line(path)
     with _lock:
         _sink.update(path=path, seq=last_seq(path) if resume else 0, stage=None)
+
+
+def _end_torn_line(path):
+    """Finish a last line that a killed run left without its newline, so the next event is not merged into it."""
+    try:
+        with path.open("rb+") as handle:
+            if handle.seek(0, 2) and (handle.seek(-1, 2), handle.read(1))[1] != b"\n":
+                handle.write(b"\n")
+    except OSError:
+        pass
 
 
 def close_sink():

@@ -210,6 +210,15 @@ jobs:
         run: npm run build
       - name: Committed dashboard bundle matches the build byte for byte
         run: python3 scripts/check_generated_assets.py
+      # The Linux build is the reference bundle. Keeping it lets a contributor without Node, or one whose
+      # check failed, compare their file with it or commit it after reviewing the source change.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-bundle
+          path: badtoken/assets/hydra/index.html
+          if-no-files-found: ignore
+          retention-days: 14
 
   dashboard-windows:
     # The same rebuild on Windows with Git's default CRLF checkout conversion.

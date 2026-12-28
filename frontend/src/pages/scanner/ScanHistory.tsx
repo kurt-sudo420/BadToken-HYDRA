@@ -25,7 +25,7 @@ export function useScanRows() {
       runtime: typeof r.summary?.elapsed_seconds === "number" ? (r.summary.elapsed_seconds as number) : null, started: r.created_at, version: r.versions?.git_commit?.slice(0, 10) ?? r.versions?.badtoken ?? "—",
       href: `#/engine-run/${r.run_id}`, reproduce: `#/scan-new?engine_from=${r.run_id}` })),
     ...(browser.data?.scans ?? []).map((b) => ({ id: b.id, engine: "browser_extension" as const, target: b.target ?? "—", model: "web application", framework: b.framework ?? "—", profile: b.profile ?? "—",
-      status: b.status, verified: b.verified, requests: b.reserved, runtime: null, started: b.modified_at, version: "—", href: "", reproduce: null })),
+      status: b.status, verified: b.verified, requests: b.reserved, runtime: null, started: b.modified_at, version: "—", href: `#/browser-scanner?scan=${encodeURIComponent(b.id)}`, reproduce: null })),
   ], [d.summaries, state.data, browser.data, profileOf]);
   return { rows, loading: state.loading, error: state.error ?? browser.error };
 }
@@ -42,7 +42,7 @@ export function ScanHistory() {
     description="Every scan this dashboard can see, across the stable pipeline, the experimental common engine and the browser extension. Reproduce loads a scan's original configuration into the wizard; authorization must be renewed.">
     {error && <Callout tone="bad" title="Some scan sources are unavailable">{error}</Callout>}
     {pickedRows.length === 2 && <Callout tone={comparable ? "info" : "warn"} title={comparable ? "Compare these two pipeline runs" : "These scans are not directly comparable"}>
-      {comparable ? <a href="#/compare" onClick={() => d.selectRun(pickedRows[1].id)}>Open the checked comparison (blocking checks run first)</a> : "Comparisons are supported between two stable pipeline runs; engines record different units."}</Callout>}
+      {comparable ? <a href={`#/compare?a=${encodeURIComponent(pickedRows[0].id)}`} onClick={() => d.selectRun(pickedRows[1].id)}>Open the checked comparison (blocking checks run first)</a> : "Comparisons are supported between two stable pipeline runs; engines record different units."}</Callout>}
     <section className="card">
       <DataTable label="Scan history" rows={shown} rowKey={(r) => r.id} selectable selected={picked} onSelect={setPicked}
         onRowClick={(r) => { if (r.engine === "pipeline") d.selectRun(r.id); if (r.href) location.hash = r.href; }} initialSort={{ key: "started", dir: "desc" }}

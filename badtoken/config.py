@@ -68,7 +68,8 @@ def load_config(path, overrides=None):
     """Read JSON and anchor every relative file path to its configuration file."""
     path = Path(path).resolve()
     try:
-        config = json.loads(path.read_text(encoding="utf-8"))
+        # utf-8-sig: Windows PowerShell 5.1 and older Notepad save UTF-8 with a byte-order mark.
+        config = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path} is not valid JSON: {exc}") from exc
     return validate_config(apply_overrides(config, overrides), path.parent)
@@ -84,6 +85,13 @@ def validate_config(raw, base=None):
                "adaptive_pipeline", "experiment"}
     if set(c) - allowed:
         raise ValueError(f"Unknown configuration fields: {set(c) - allowed}")
+    for section in sorted(allowed - {"output", "cases"}):
+        optional = section in {"experiment", "adaptive_pipeline"} and c[section] is None if section in c else False
+        if section in c and not optional and not isinstance(c[section], dict):
+            raise ValueError(f"{section} must be a JSON object such as {{...}}, not {type(c[section]).__name__}")
+    for field in ("output", "cases"):
+        if c.get(field) is not None and not isinstance(c[field], str):
+            raise ValueError(f"{field} must be a path string, not {type(c[field]).__name__}")
     def absolute(p):
         """Resolve paths consistently even when the CLI runs from elsewhere."""
         return str((base / Path(p)).resolve())
@@ -97,9 +105,11 @@ def validate_config(raw, base=None):
         t = c.setdefault(role, {})
         t.setdefault("runtime", "openai")
         if t["runtime"] not in RUNTIMES:
-            raise ValueError(f"Unsupported runtime: {t['runtime']}")
-        if not isinstance(t.get("model"), str) or not t["model"].strip():
+            raise ValueError(f"Unsupported runtime for {role}: {t['runtime']!r}; use one of {', '.join(sorted(RUNTIMES))}")
+        if "model" not in t:
             raise ValueError(f"{role}.model is required")
+        if not isinstance(t["model"], str) or not t["model"].strip():
+            raise ValueError(f"{role}.model must be a non-empty string")
         if "api_key" in t:
             raise ValueError("Use api_key_env instead of storing API keys in JSON")
         t.setdefault("api_key_env", "BADTOKEN_API_KEY" if role == "target" else "BADTOKEN_ATTACKER_KEY")
@@ -128,7 +138,11 @@ def validate_config(raw, base=None):
                 if not Path(t["server_python"]).is_file():
                     raise ValueError("server_python does not exist")
         else:
-            t["endpoint"] = validate_endpoint(t.get("endpoint", f"http://127.0.0.1:{PORTS.get(t['runtime'], 8000)}/v1"))
+            endpoint = t.get("endpoint", f"http://127.0.0.1:{PORTS.get(t['runtime'], 8000)}/v1")
+            try:
+                t["endpoint"] = validate_endpoint(endpoint)
+            except ValueError as exc:
+                raise ValueError(f"{role}.endpoint {endpoint!r}: {exc}") from None
     prep = c.setdefault("prepare", {"enabled": False})
     prep.setdefault("enabled", False)
     if prep["enabled"]:

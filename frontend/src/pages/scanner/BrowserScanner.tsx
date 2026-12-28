@@ -5,7 +5,7 @@
 // Every chatbot string is untrusted and rendered as text.
 import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useData } from "../../data";
-import { Callout, Kpi, KpiStrip, Page, Segmented, Tag } from "../../components/kit";
+import { Callout, Kpi, KpiStrip, Page, Segmented, Tag, activateOnKey } from "../../components/kit";
 import { launchToken } from "../../views/Scan";
 import { sanitize } from "../../lib/scannerPure";
 import { duration, pct } from "../../ui";
@@ -81,7 +81,7 @@ function ConnectionCard({ status, reload }: { status: Status | null; reload: () 
   return <section className="card" aria-labelledby="conn-h">
     <header className="card-head"><div><h2 id="conn-h">Connection</h2><span className="card-unit">Dashboard → HYDRA Live backend → extension. Loopback only.</span></div>
       <div className="card-tools"><button className="tool-btn" onClick={reload}>Refresh</button>
-        {status?.configured && status.controls.enabled && <button className="tool-btn" onClick={async () => { await call("POST", "/api/browser/disconnect", {}); reload(); }}>Disconnect</button>}</div></header>
+        {status?.configured && status.controls.enabled && <button className="tool-btn" onClick={async () => { setErr(null); try { await call("POST", "/api/browser/disconnect", {}); } catch (e) { setErr((e as Error).message); } reload(); }}>Disconnect</button>}</div></header>
     <div className="card-body">
       <dl className="kv">
         <div><dt>Backend</dt><dd><Tag tone={brokerState[1] as "good"}>{brokerState[0]}</Tag> <span className="muted">127.0.0.1:{status?.port ?? "—"}{status?.token_source ? ` · token ${status.token_source}` : ""}{b?.contract ? ` · ${b.contract}` : ""}</span></dd></div>
@@ -128,7 +128,7 @@ function ScanList({ rows, selected, onSelect }: { rows: Row[]; selected: string 
   if (!rows.length) return <div className="state">No browser assessments in the evidence directory yet. Configure one under <a href="#/browser-scanner?view=configure">Configure</a>, or start one from the extension.</div>;
   return <div className="table-scroll"><table className="dt">
     <thead><tr><th>Status</th><th>Application</th><th>Engine</th><th className="num">Requests</th><th className="num">Verified</th><th className="num">Suspected</th><th className="num">Inconcl.</th><th className="num">Dup.</th><th>Created</th></tr></thead>
-    <tbody>{rows.map((r) => <tr key={r.id} className={selected === r.id ? "clickable is-active" : "clickable"} onClick={() => onSelect(r.id)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onSelect(r.id)} aria-selected={selected === r.id}>
+    <tbody>{rows.map((r) => <tr key={r.id} className={selected === r.id ? "clickable is-active" : "clickable"} onClick={() => onSelect(r.id)} tabIndex={0} onKeyDown={activateOnKey(() => onSelect(r.id))} aria-selected={selected === r.id}>
       <td><Tag tone={STATUS_TONE[r.status] ?? "muted"}>{r.status}</Tag></td>
       <td><div>{text(r.application_name ?? "—")}</div><div className="muted mono text-[11px]">{r.target}</div></td>
       <td>{r.framework} · {r.profile}</td><td className="num">{r.reserved}/{r.limit}</td>
@@ -165,7 +165,7 @@ function FindingCard({ f, scanId, canReview, onReviewed }: { f: Finding; scanId:
   const [open, setOpen] = useState(false), [note, setNote] = useState(""), [err, setErr] = useState<string | null>(null);
   const review = async (decision: string) => { try { await call("POST", `/api/browser/scans/${scanId}/reviews`, { finding_id: f.source.ref, decision, note }); setErr(null); onReviewed(); } catch (e) { setErr((e as Error).message); } };
   return <article className={`finding-card finding-${f.status}`}>
-    <header onClick={() => setOpen(!open)} role="button" tabIndex={0} aria-expanded={open} onKeyDown={(e) => e.key === "Enter" && setOpen(!open)}>
+    <header onClick={() => setOpen(!open)} role="button" tabIndex={0} aria-expanded={open} onKeyDown={activateOnKey(() => setOpen(!open))}>
       <Tag tone={FINDING_TONE[f.status]}>{f.status}</Tag><b>{f.title}</b><span className="mono muted">{f.id}</span>
       <span className="ml-auto flex flex-wrap gap-1">{f.risk.owasp.map((r) => <Tag key={r.id} tone="violet" title={`${r.name} · ${r.confidence} · ${r.rationale}`}>{r.id}</Tag>)}<Tag tone="muted" title={f.confidence.basis}>confidence {f.confidence.level}</Tag></span>
     </header>
@@ -326,7 +326,7 @@ function Configure({ status, onDone }: { status: Status | null; onDone: () => vo
         <ul className="plain-list">{handoffs.data.handoffs.map((h) => <li key={h.id} className="flex flex-wrap items-center gap-2 py-1">
           <Tag tone={h.status === "pending" ? "accent" : h.status === "accepted" ? "good" : "muted"}>{h.status}</Tag><span>{text(h.config.application_name)} · {h.config.framework}/{h.config.profile}</span>
           <span className="muted mono">{h.origin}</span>{h.scan_id && <a href={`#/browser-scanner?scan=${h.scan_id}`}>open scan</a>}
-          {h.status === "pending" && <button className="tool-btn ml-auto" disabled={!can} onClick={async () => { await call("POST", `/api/browser/handoffs/${h.id}/cancel`, {}); handoffs.reload(); }}>Cancel</button>}</li>)}</ul>}
+          {h.status === "pending" && <button className="tool-btn ml-auto" disabled={!can} onClick={async () => { setErr(null); try { await call("POST", `/api/browser/handoffs/${encodeURIComponent(h.id)}/cancel`, {}); } catch (e) { setErr((e as Error).message); } handoffs.reload(); }}>Cancel</button>}</li>)}</ul>}
         <p className="hint mt-2">The dashboard never drives a page. The extension supplies the adapter, checks site access, verifies the tab's origin and requires the operator's click.</p></div></section>
   </div>;
 }

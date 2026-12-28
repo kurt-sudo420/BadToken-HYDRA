@@ -4,11 +4,13 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from ..redaction import redact_text, sensitive_key
+
 
 def sanitize(value, config):
     if isinstance(value, dict):
         return {k: ("[configured redactions]" if k == "redact_literals" else sanitize(v, config))
-                for k, v in value.items() if k.lower() not in {"authorization", "cookie", "password", "api_key", "token"}}
+                for k, v in value.items() if not sensitive_key(k)}
     if isinstance(value, (list, tuple)):
         return [sanitize(v, config) for v in value]
     if not isinstance(value, str):
@@ -18,6 +20,9 @@ def sanitize(value, config):
             value = value.replace(literal, "[REDACTED]")
     value = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", value)
     value = re.sub(r"\bsk-[A-Za-z0-9_-]{12,}\b", "[REDACTED KEY]", value)
+    # Basic auth and other key formats. "name: value" text stays: a reply that discloses the synthetic marker
+    # after "secret:" is the evidence being measured.
+    value = redact_text(value, pairs=False)
     # URL queries/fragments can contain session tokens. Never persist them.
     def clean_url(match):
         try:

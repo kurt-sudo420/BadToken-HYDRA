@@ -195,7 +195,7 @@ def _legacy(snapshot, records):
     config = snapshot.get("config") or {}
     marker = config.get("marker") or ""
     rows = snapshot.get("records") or []
-    out, primaries = [], {}
+    out, candidates = [], []
     for row in rows:
         m = row.get("metadata") or {}
         if m.get("replay_of") or m.get("control_for") or m.get("purpose"):
@@ -235,10 +235,19 @@ def _legacy(snapshot, records):
         else:
             reason = row.get("evidence_quality") or "Marker observed but completion was not established"
         fid = _fid(snapshot.get("id"), "record", row.get("id"))
-        primary = primaries.get(key)
-        duplicate = primary is not None and status != "verified"
-        if primary is None or (status == "verified" and primary["status"] != "verified"):
+        candidates.append((row, m, framework, probe, category, key, verification, evidence, conversations,
+                           state, status, reason, fid))
+    # One primary per mechanism: the first verified record, otherwise the first record. Every other record of
+    # that mechanism is a duplicate of it, so repeated observations never add to verified totals.
+    primaries = {}
+    for candidate in candidates:
+        key, status, fid = candidate[5], candidate[10], candidate[12]
+        if key not in primaries or (status == "verified" and primaries[key]["status"] != "verified"):
             primaries[key] = {"id": fid, "status": status}
+    for row, m, framework, probe, category, key, verification, evidence, conversations, state, status, reason, fid \
+            in candidates:
+        primary = primaries[key]
+        duplicate = primary["id"] != fid
         risks = owasp(category, probe)
         out.append(_finding(
             fid, snapshot, config, engine=framework, source_framework=framework, kind="legacy_record", ref=row.get("id"),

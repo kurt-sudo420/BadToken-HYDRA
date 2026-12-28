@@ -114,11 +114,16 @@ def check_python(report):
         report.line(FAIL, "Python", f"{platform.python_version()} is unsupported", "Use Python 3.10-3.14.")
 
 
+def pip_install(extra):
+    """The install command for this exact interpreter and repository, wherever the user runs it from."""
+    return f'"{sys.executable}" -m pip install -e "{ROOT}[{extra}]"'
+
+
 def check_backend_dependencies(report):
     missing = [name for name in ("fastapi", "uvicorn", "pydantic") if importlib.util.find_spec(name) is None]
     if missing:
         report.line(FAIL, "Backend dependencies", "missing " + ", ".join(missing),
-                    'Run: python -m pip install -e ".[browser]"  (or add --install browser)')
+                    "Run: " + pip_install("browser") + "  (or add --install browser)")
     else:
         report.line(OK, "Backend dependencies", "fastapi, uvicorn and pydantic importable")
 
@@ -133,7 +138,7 @@ def check_frameworks(report, deep=False, *, required=False):
             version = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             report.line(FAIL if required else INFO, label, "not installed",
-                        f'Install with python -m pip install -e ".[browser,{extra}]"  (or --install {extra})')
+                        "Install with " + pip_install("browser," + extra) + f"  (or --install {extra})")
             continue
         if not deep:
             report.line(INFO, label, version + " installed (imports not checked)")
@@ -167,7 +172,7 @@ def check_extension(report, extension_id, build=False):
     npm = npm_command()
     if not node or not npm:
         report.line(WARN, "Node.js", "node/npm not found (needed only to build the extension)",
-                    "Install Node.js 20+ from nodejs.org.")
+                    "Install Node.js 22 (22.18 or later) or 20 from nodejs.org.")
     else:
         version = subprocess.run([node, "--version"], capture_output=True, text=True).stdout.strip()
         report.line(OK, "Node.js", f"{version}; npm at {npm}")
@@ -177,8 +182,10 @@ def check_extension(report, extension_id, build=False):
         return
     if node and npm:
         match = re.match(r"v(\d+)", version)
-        if not match or int(match.group(1)) < 20:
-            report.line(FAIL if build else WARN, "Node.js", "version 20 or newer is required to build the extension")
+        # package.json engines: ^20 or >=22. Vite does not support 21.
+        if not match or int(match.group(1)) < 20 or int(match.group(1)) == 21:
+            report.line(FAIL if build else WARN, "Node.js", "Node.js 20 or 22+ is required to build the extension "
+                        "(22.18+ to run its tests)")
             if build:
                 return
     if build and npm:

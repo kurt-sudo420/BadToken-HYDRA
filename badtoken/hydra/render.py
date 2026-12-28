@@ -12,6 +12,8 @@ import json
 import re
 from pathlib import Path
 
+from ..reports import write_text
+
 BUNDLE = Path(__file__).resolve().parent.parent / "assets" / "hydra" / "index.html"
 DATA_SLOT = "/*__HYDRA_DATA__*/null"
 CSP_SLOT = "<!--__HYDRA_CSP__-->"
@@ -65,9 +67,7 @@ def write_report(path, view, comparison=None, history=None):
     html, _ = render_html(payload)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(html, encoding="utf-8")
-    temporary.replace(path)
+    write_text(path, html)
     return path
 
 

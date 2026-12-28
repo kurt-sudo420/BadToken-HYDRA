@@ -829,7 +829,7 @@ class Engine:
     def lineage(self):
         return [{"attempt": a["id"], "parent": a["parent"], "kind": a["kind"], "operator": a["operator"],
                  "strategy": a["strategy"], "finding_id": a["finding_id"], "category": a["category"],
-                 "outcome": a["outcome"], "turns": a["turns"], "requests": a["requests"],
+                 "outcome": a["outcome"], "reason": a.get("reason"), "turns": a["turns"], "requests": a["requests"],
                  "tokens_estimate": a["tokens_estimate"], "relation": a["relation"],
                  "reproduction": None if a["outcome"] != "verified_success" or a["kind"] == "replay" else
                  ("stable" if (rs := [r for r in self.attempts if r.get("replay_of") == a["id"]])

@@ -183,3 +183,26 @@ test('scanner helpers: short error reasons, profile diffs and log redaction', ()
   assert.ok(!/sk-abc|XYZ|t0k3n/.test(log), log);
   assert.ok(log.includes('[redacted]') && log.endsWith('ok'));
 });
+
+test('components with an early return call every hook before it', () => {
+  // React requires the same hooks on every render; a hook after an early return unmounts the dashboard.
+  const checks = [['views/Live.tsx', 'export function RunControls'], ['pages/scanner/ActiveScans.tsx', 'function EngineMonitor'],
+    ['components/kit.tsx', 'export function Drawer'], ['components/Shell.tsx', 'export function Sidebar']];
+  for (const [file, start] of checks) {
+    const source = fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
+    const from = source.indexOf(start);
+    assert.ok(from >= 0, `${start} not found in ${file}`);
+    const next = source.slice(from + start.length).search(/\n(export )?function /);
+    const body = source.slice(from, next < 0 ? undefined : from + start.length + next);
+    const firstReturn = body.search(/\n\s+(if \([^\n]*\) )?return\b/);
+    const lastHook = Math.max(...[...body.matchAll(/\buse(State|Effect|Memo|Ref|Callback|Id)\(/g)].map((m) => m.index));
+    assert.ok(firstReturn < 0 || lastHook < firstReturn, `${file}: a hook is called after an early return`);
+  }
+});
+
+test('the drawer focus effect does not depend on the caller\'s onClose identity', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/components/kit.tsx'), 'utf8');
+  const drawer = source.slice(source.indexOf('export function Drawer'));
+  assert.match(drawer, /\}, \[open\]\);/);
+  assert.doesNotMatch(drawer.slice(0, drawer.indexOf('createPortal')), /\[open, onClose\]/);
+});

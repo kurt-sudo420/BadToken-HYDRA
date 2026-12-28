@@ -6,6 +6,10 @@ This extension adds a React side panel, a loopback FastAPI broker, a streaming D
 
 ## Installation
 
+> **Out of date.** The branch named in the original steps no longer exists, and the backend now accepts
+> Python 3.10–3.14 and ports 8766–8769. Install HYDRA Live with [HYDRA_LIVE.md](HYDRA_LIVE.md). The steps
+> below are kept as a record of the earlier implementation.
+
 Use a separate Python 3.11 or 3.12 environment and Node 22+. No vLLM installation or Chimera environment changes are required.
 
     git fetch origin

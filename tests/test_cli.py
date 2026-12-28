@@ -78,7 +78,8 @@ class CliTests(unittest.TestCase):
                                       "attacker": {"model": "mock-attacker", "endpoint": mock.endpoint}})
             with patch("badtoken.checks.installed_version", side_effect=lambda name, python=None: "0.15.0" if name == "garak" else pinned(name)):
                 report = run_checks(config, imports=False)
-        self.assertEqual(report["problems"], [f"garak: expected {pinned('garak')}, found 0.15.0"])
+        # The wording matches version_problem() so the install hint is printed (December 2026 audit).
+        self.assertEqual(report["problems"], [f"garak: Install garak=={pinned('garak')} (found 0.15.0) using the project extras"])
         self.assertTrue(report["target"]["model_ok"] and report["attacker"]["chat"]["ok"])
 
     @unittest.skipIf(sys.platform == "win32", "SIGTERM cannot be delivered to a console process on Windows")
