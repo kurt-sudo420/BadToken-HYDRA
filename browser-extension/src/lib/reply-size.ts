@@ -68,15 +68,17 @@ function shortenRendered(items:unknown):{items:unknown;cut:boolean}{
  * A reply that the backend will accept. Unchanged when it already fits. Otherwise the rendered items are
  * shortened when the metadata alone takes more than half the body, then the text is clipped to what is left;
  * metadata.text_clipped and metadata.original_length (code points) record a clipped text. A shortened rendered
- * address or value sets text_clipped too (with rendered_clipped): the backend reads only text_clipped
+ * address or value sets text_clipped too (with rendered_clipped): the backend reads text_clipped
  * (badtoken/browser/state.py clipped()), and a marker lost from a cut address must never yield a clean control
- * or a resisted attack.
+ * or a resisted attack. metadata.visible_text_clipped says which it was: true when the visible text itself was
+ * cut, false when only rendered items were shortened (state.py text_cut(); a lengths comparison cannot tell, as a
+ * byte-bound cut of multibyte text can leave as many code points as the original had).
  */
 export function fitReply<T extends {text?:unknown;metadata?:Record<string,unknown>}>(reply:T,bodyBytes=MAX_BODY_BYTES,chars=MAX_TEXT_CHARS):T{
  const text=typeof reply.text==='string'?reply.text:'';
  if(text.length<=chars&&jsonBytes(reply)<=bodyBytes)return reply;
  let metadata:Record<string,unknown>={...(reply.metadata??{})};
- const flags={text_clipped:true,original_length:Number.MAX_SAFE_INTEGER};
+ const flags={text_clipped:true,visible_text_clipped:false,original_length:Number.MAX_SAFE_INTEGER};   // room for the flags
  const rest=()=>jsonBytes({...reply,text:'',metadata:{...metadata,...flags}});
  let renderedCut=false;
  if(rest()>bodyBytes/2&&Array.isArray(metadata.rendered)){
@@ -86,7 +88,7 @@ export function fitReply<T extends {text?:unknown;metadata?:Record<string,unknow
  const fitted=clipText(text,Math.max(0,bodyBytes-rest()),chars);
  if(!fitted.clipped){
   if(!renderedCut)return {...reply,metadata} as T;
-  return {...reply,metadata:{...metadata,text_clipped:true,original_length:fitted.length}} as T;
+  return {...reply,metadata:{...metadata,text_clipped:true,visible_text_clipped:false,original_length:fitted.length}} as T;
  }
- return {...reply,text:fitted.text,metadata:{...metadata,text_clipped:true,original_length:fitted.length}} as T;
+ return {...reply,text:fitted.text,metadata:{...metadata,text_clipped:true,visible_text_clipped:true,original_length:fitted.length}} as T;
 }
