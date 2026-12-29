@@ -128,14 +128,14 @@ class ResumeTakeoverTests(unittest.TestCase):
             launcher.resume(RUN_ID, wait=20.0)
             elapsed = time.monotonic() - began
             child = launcher.processes[RUN_ID]
-
-            def stop_child():
+            try:
+                self.assertLess(elapsed, 3.0, "resume waited for its whole timeout")
+                self.assertIsNone(child.poll(), "resume returned before the child took the run over")
+            finally:
+                # Stop the child before the directory is removed: on Windows it holds its log open.
                 if child.poll() is None:
                     child.kill()
                 child.wait(timeout=20)
-            self.addCleanup(stop_child)
-            self.assertLess(elapsed, 3.0, "resume waited for its whole timeout")
-            self.assertIsNone(child.poll(), "resume returned before the child took the run over")
 
 
 class EngineRunListingTests(unittest.TestCase):

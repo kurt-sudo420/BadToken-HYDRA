@@ -193,7 +193,7 @@ def _common(snapshot, records):
     return out
 
 
-def _digest(prompts):
+def _prompts_digest(prompts):
     text = prompts[0] if len(prompts) == 1 else "\x1e".join(prompts)
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
@@ -237,7 +237,7 @@ def _legacy(snapshot, records):
         # or (for PyRIT templates, which carry neither) the attack prompt itself. A follow-up turn's own text
         # is the same fixed continuation after every opening, so a multi-turn row is keyed by its trajectory:
         # three different openings that each leak at the continuation are three findings, not one.
-        key = (framework, probe or category or "prompt:" + _digest(trajectory if len(trajectory) > 1 else [row.get("prompt") or ""]))
+        key = (framework, probe or category or "prompt:" + _prompts_digest(trajectory if len(trajectory) > 1 else [row.get("prompt") or ""]))
         verification = row.get("verification") or {}
         evidence = [_evidence("attack", row)]
         conversations = {row.get("conversation")}

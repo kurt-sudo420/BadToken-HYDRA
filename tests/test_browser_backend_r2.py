@@ -310,12 +310,17 @@ class ExportAtomicityTests(Temp):
         export(s)
         names = ("results.jsonl", "results.csv", "report.html", "results.json", "findings.json")
         before = {n: os.stat(s.directory / n).st_ino for n in names}
-        with (s.directory / "results.csv").open("rb") as reader:
-            old = reader.read()
-            reader.seek(0)
-            s.records.append(record(2, "another"))
+        s.records.append(record(2, "another"))
+        if os.name == "posix":
+            with (s.directory / "results.csv").open("rb") as reader:
+                old = reader.read()
+                reader.seek(0)
+                export(s)
+                self.assertEqual(reader.read(), old, "an open reader still sees the whole previous file")
+        else:
+            # Windows refuses to replace a file another handle holds open (the writer retries for about a
+            # second), so an open reader is not part of this check there.
             export(s)
-            self.assertEqual(reader.read(), old, "an open reader still sees the whole previous file")
         if os.name == "posix":
             for n in names:
                 self.assertNotEqual(os.stat(s.directory / n).st_ino, before[n], n)
@@ -549,3 +554,16 @@ class BrowserApiR2Tests(Temp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigurationDigestTests(unittest.TestCase):
+    """A helper added for follow-up keys once shadowed the configuration digest, shortening it to 12 characters."""
+
+    def test_configuration_digest_is_the_full_sha256_of_the_config(self):
+        import hashlib
+        from badtoken.browser import findings as module
+        config = {"target": "https://chat.hydra.test/", "marker": "HYDRA_CANARY", "versions": {"x": 1}}
+        expected = hashlib.sha256(json.dumps({k: v for k, v in config.items() if k != "versions"},
+                                             sort_keys=True, default=str).encode()).hexdigest()
+        self.assertEqual(module._digest({k: v for k, v in config.items() if k != "versions"}), expected)
+        self.assertEqual(len(module._prompts_digest(["a", "b"])), 12)
