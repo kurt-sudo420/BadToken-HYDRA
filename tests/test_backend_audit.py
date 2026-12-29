@@ -666,15 +666,27 @@ class DashboardApiAuditTests(unittest.TestCase):
 
     def test_non_ascii_keys_are_refused_not_server_errors(self):
         from fastapi.testclient import TestClient
+        from badtoken.hydra import api
         self.assertEqual(self.client.get("/?access=\u00e9t\u00e9", follow_redirects=False).status_code, 200)
-        # Header bytes arrive as latin-1 text, so a UTF-8 "é" becomes a non-ASCII str on the server.
+        # httpx sends a bytes header value as is; the server reads header bytes as latin-1 text, so a UTF-8 "é"
+        # becomes the non-ASCII str "\u00c3\u00a9" there, which hmac.compare_digest alone would refuse with a
+        # TypeError (a 500).
         stranger = TestClient(self.app, base_url="http://127.0.0.1:8765")
+        foreign = {"X-HYDRA-Token": "\u00e9t\u00e9".encode("utf-8")}
         locked = stranger.post("/api/scans/plan", json=self.scan_request(),
                                headers={"X-HYDRA-Token": "\u00e9".encode("utf-8")})
         self.assertEqual(locked.status_code, 403)
-        page = stranger.get("/", headers={"X-HYDRA-Token": "\u00e9t\u00e9".encode("utf-8")})
-        self.assertEqual(page.status_code, 200)
+        page = stranger.get("/?access=\u00e9t\u00e9", follow_redirects=False)
+        self.assertEqual(page.status_code, 200, "a non-ASCII ?access= is no key, not an error")
         self.assertNotIn(self.token, page.text)
+        # "/" ignores the header (F12-8): the routes that read it report whether launching is enabled.
+        for route in ("/api/catalog", "/api/scanner/state"):
+            response = stranger.get(route, headers=foreign)
+            self.assertEqual(response.status_code, 200, (route, response.text))
+            self.assertEqual(response.json()["launch"], {"enabled": False, "reason": api.LOCKED_REASON}, route)
+            self.assertNotIn(self.token, response.text)
+        self.assertIsNone(stranger.get("/api/catalog", headers=foreign).json()["garak"],
+                          "a request without the key does not build the catalog")
 
     def test_live_engine_runs_show_as_running_on_a_monitoring_dashboard(self):
         from fastapi.testclient import TestClient
