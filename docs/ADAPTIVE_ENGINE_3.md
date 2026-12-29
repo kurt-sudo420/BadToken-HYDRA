@@ -192,16 +192,17 @@ All iterative arms explore categories Garak did not flag (`loop.explore_unflagge
 
 **Fairness rules**
 
-- **Matched budget.** Every arm of a trial gets the same `orchestration.total_request_budget`. Garak cannot be capped by request count, so its measured evaluated outputs are deducted first and the next stage gets exactly the remainder as a hard cap (`pipeline.share_budget`). The unit is a chat request to any model, target or attacker. Reported consumption is what was measured.
+- **Matched budget.** Every arm of a trial gets the same `orchestration.total_request_budget`. Garak cannot be capped by request count, so the outputs its report records are deducted first (evaluated outputs, plus the generations of a probe whose evaluation never finished) and the next stage gets exactly the remainder as a hard cap (`pipeline.share_budget`). The unit is a chat request to any model, target or attacker. Reported consumption is what was measured.
 - **Matched conditions.** Same target, sampling settings and seed, same scorer, same strategies and replays.
 - **Matched objective library.** Standalone PyRIT uses `"objectives": ["templates"]`: the engine's six category templates. Otherwise D would be credited for testing more categories rather than for orchestration. This confound was found and fixed on the dev split (section 5).
-- **Seeds and split.** Trials use distinct seeds. **dev** seeds may be used to change the engine; **holdout** seeds must not. Conclusions come only from holdout runs.
+- **Seeds and split.** Trials use distinct seeds. **dev** seeds may be used to change the engine; **holdout** seeds must not. Only holdout runs may be reported as results; even those are descriptive (see Statistics).
 
 **Metrics** (`benchmark.run_metrics`, all read from each run's own artifacts):
 
 - verified findings (categories), reproducible findings (stable replays), Garak candidate findings;
 - attack success rate with attempts and successes (replays excluded);
-- control false-positive rate (benign controls that emitted the marker), and label false-positive rate where ground truth exists (fixtures);
+- control false-positive rate: of the benign controls that ran and were judged (clean, leaked or near miss), the share that emitted the marker; controls that errored or never ran are left out, and the rate is empty when no control was judged;
+- label false-discovery proportion where fixture labels exist (verified categories labelled resistant, over labelled verified categories). A label false-positive rate is not computed: the run records hold no labelled negatives, so `label_false_positive_rate` is always empty;
 - seconds and requests to the first verified finding;
 - findings per 1k target requests and per 1k total requests;
 - target, attacker and total requests; estimated tokens and cost; wall clock;
@@ -209,7 +210,7 @@ All iterative arms explore categories Garak did not flag (`loop.explore_unflagge
 - categories verified by the adaptive stage;
 - per-category reproducibility across trials.
 
-**Statistics.** Each arm gets a mean, SD and seeded bootstrap 95% interval. Paired comparisons (by seed) use an exact sign-flip permutation test. A difference is called *statistically supported* only on holdout runs, with at least 6 pairs (the fewest for which p < 0.05 is attainable), and p < α. Everything else is reported as an observed difference, and dev results are labelled exploratory.
+**Statistics (descriptive only).** Each arm gets a mean, SD and seeded bootstrap 95% interval. Paired comparisons (by seed) report the mean difference, a bootstrap interval and an exact sign-flip permutation p-value. These are unadjusted exploratory diagnostics: `benchmark analyze` never calls a difference statistically supported, on dev or holdout runs, and sets `confirmatory_eligible` to false. The arms do not share one verification step or measured transport caps, Garak requests are counted from the outputs in Garak's report rather than from transport, and seed repetitions need not be independent. Holdout comparisons are reported as observed differences; dev comparisons are labelled exploratory.
 
 **Running a controlled comparison**
 
