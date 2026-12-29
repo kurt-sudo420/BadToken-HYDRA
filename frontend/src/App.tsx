@@ -6,7 +6,7 @@ import { filterRuns, observations, parseFilters, serializeFilters, summarizeView
 import type { ResearchIndex, Study } from "./lib/research";
 import type { PanelState } from "./components/charts";
 import { usePrefs } from "./lib/prefs";
-import { RUN_POLL_RETRIES, RUN_RETRY_DELAYS, newestOnly, runRetryDelay, runsFrom } from "./lib/requests";
+import { RUN_POLL_RETRIES, eventStreamUrl, newestOnly, pollRetry, runRetryDelay, runsFrom } from "./lib/requests";
 import { RunWorkspace, RUN_TABS } from "./pages/RunWorkspace";
 import { Overview } from "./pages/Overview";
 import { Assessments } from "./pages/Assessments";
@@ -120,13 +120,14 @@ export default function App() {
       if ("error" in listed) { setViewError(listed.error); return; }
       const list = listed.runs;
       setRuns(list);
-      // A run whose view or stream was not found yet, and whose backoff is spent: retry while the list still has it.
+      // A run whose view or stream was not found yet, and whose backoff is spent: retry while the list still has it,
+      // and say the stream is unavailable once the run drops out of the list or every retry is spent.
       const state = retry.current;
-      const spent = (n: number) => n >= RUN_RETRY_DELAYS.length;
-      const stream = state.streamClosed && spent(state.stream), viewOnly = state.viewMissing && spent(state.view);
-      if (state.run && (stream || viewOnly) && state.poll < RUN_POLL_RETRIES && list.some((r) => r.run_id === state.run)) {
+      const next = state.run ? pollRetry(state, list.some((r) => r.run_id === state.run)) : null;
+      if (next === "unavailable") setConn("unavailable");
+      else if (next && state.run) {
         state.poll += 1;
-        if (stream) setStreamKey((k) => k + 1);  // reopens the stream and reloads the view
+        if (next === "stream") setStreamKey((k) => k + 1);  // reopens the stream and reloads the view
         else loadView(state.run);
       }
       setRunId((current) => current ?? list[0]?.run_id ?? null);
@@ -173,15 +174,20 @@ export default function App() {
 
   useEffect(() => {
     if (report || !runId) return;
-    setEvents([]); setView(null); setViewError(null); lastSeq.current = 0; setConn("connecting");
     const state = retry.current;
-    if (state.run !== runId) Object.assign(state, { run: runId, view: 0, stream: 0, poll: 0 });
+    // A newly selected run starts from nothing. A reopen of the same run's stream (a streamKey bump) keeps the view
+    // and the events already shown, so the monitor does not flash back to Loading on every retry; the reopened
+    // stream sends only later events (eventStreamUrl), and the seq check below drops any it sends twice.
+    if (state.run !== runId) {
+      Object.assign(state, { run: runId, view: 0, stream: 0, poll: 0 });
+      setEvents([]); setView(null); setViewError(null); lastSeq.current = 0; setConn("connecting");
+    }
     state.viewMissing = false; state.streamClosed = false;
     loadView(runId);
     // EventSource reconnects by itself and resends Last-Event-ID, so progress history survives a dropped tunnel.
     // It gives up for good after a non-200 answer (a run listed before its event log exists answers 404):
     // then this effect reopens it with a bounded backoff, and later only from the run-list poll.
-    const source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);
+    const source = new EventSource(eventStreamUrl(runId, lastSeq.current));
     source.addEventListener("open", () => { setConn("live"); state.streamClosed = false; });
     source.addEventListener("error", () => {
       setConn((c) => (c === "ended" ? c : "reconnecting"));

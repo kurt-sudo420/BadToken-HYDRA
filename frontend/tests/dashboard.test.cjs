@@ -377,13 +377,46 @@ test('a run selected right after launch retries its view and stream with a bound
   const loadView = app.slice(app.indexOf('const loadView'), app.indexOf('const loadRuns'));
   assert.match(loadView, /runRetryDelay\(r\.status, state\.view\)/);
   const loadRuns = app.slice(app.indexOf('const loadRuns'), app.indexOf('const loadHistory'));
-  assert.match(loadRuns, /state\.poll < RUN_POLL_RETRIES && list\.some\(\(r\) => r\.run_id === state\.run\)/);
+  assert.match(loadRuns, /pollRetry\(state, list\.some\(\(r\) => r\.run_id === state\.run\)\)/);
   assert.match(app, /source\.readyState !== EventSource\.CLOSED/);
   assert.match(app, /setStreamKey\(\(k\) => k \+ 1\)/);
   assert.match(app, /state\.timers\.forEach\(clearTimeout\)/);
   assert.match(app, /setConn\("unavailable"\)/);
   const live = fs.readFileSync(path.join(__dirname, '../src/views/Live.tsx'), 'utf8');
   assert.match(live, /unavailable: "/);
+});
+
+test('a stream whose run drops out of the list, or whose retries are all spent, is unavailable, never reconnecting forever', () => {
+  const spent = RQ.RUN_RETRY_DELAYS.length;
+  const st = (o) => ({ view: 0, stream: 0, poll: 0, viewMissing: false, streamClosed: false, ...o });
+  assert.equal(RQ.pollRetry(st({}), true), null, 'nothing missing: nothing to do');
+  assert.equal(RQ.pollRetry(st({ streamClosed: true, stream: 2 }), true), null, 'backoff still pending: its own timers retry');
+  assert.equal(RQ.pollRetry(st({ streamClosed: true, stream: spent }), true), 'stream');
+  assert.equal(RQ.pollRetry(st({ viewMissing: true, view: spent }), true), 'view');
+  assert.equal(RQ.pollRetry(st({ streamClosed: true, stream: spent, viewMissing: true, view: spent }), true), 'stream', 'a reopen also reloads the view');
+  assert.equal(RQ.pollRetry(st({ streamClosed: true, stream: spent }), false), 'unavailable', 'run gone from /api/runs');
+  assert.equal(RQ.pollRetry(st({ streamClosed: true, stream: spent, poll: RQ.RUN_POLL_RETRIES }), true), 'unavailable', 'every poll retry spent');
+  assert.equal(RQ.pollRetry(st({ viewMissing: true, view: spent }), false), null, 'a view never found already ends in loadView\'s error');
+  const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
+  const loadRuns = app.slice(app.indexOf('const loadRuns'), app.indexOf('const loadHistory'));
+  assert.match(loadRuns, /if \(next === "unavailable"\) setConn\("unavailable"\)/);
+});
+
+test('reopening the same run\'s stream keeps its view and events and asks only for later events', () => {
+  assert.equal(RQ.eventStreamUrl('r 1', 0), '/api/runs/r%201/events');
+  assert.equal(RQ.eventStreamUrl('r1', 42), '/api/runs/r1/events?after=42');
+  assert.equal(RQ.eventStreamUrl('r1', -1), '/api/runs/r1/events');
+  assert.equal(RQ.eventStreamUrl('r1', NaN), '/api/runs/r1/events');
+  const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
+  const effect = app.slice(app.indexOf('if (report || !runId) return;'), app.indexOf('const refresh'));
+  const reset = effect.slice(effect.indexOf('if (state.run !== runId) {'), effect.indexOf('state.viewMissing = false'));
+  for (const call of ['setView(null)', 'setEvents([])', 'lastSeq.current = 0', 'setConn("connecting")', 'setViewError(null)']) {
+    assert.ok(reset.includes(call), `${call} only when a different run is selected`);
+    assert.equal(effect.split(call).length, 2, `${call} appears once in the stream effect`);
+  }
+  assert.match(effect, /new EventSource\(eventStreamUrl\(runId, lastSeq\.current\)\)/);
+  assert.match(effect, /if \(event\.seq <= lastSeq\.current\) return;/, 'a replayed event is dropped by seq');
+  assert.match(effect, /\}, \[report, runId, loadView, streamKey\]\);/);
 });
 
 test('candidate findings are the three not-yet-confirmed states; rejected and inconclusive are neither', () => {
