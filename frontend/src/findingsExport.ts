@@ -25,25 +25,28 @@ export function findingsRows(view: View): Record<string, unknown>[] {
 }
 
 /**
- * Download the findings. Resolves to an error message to show in the page, or null. A live run's HTML report is
- * fetched first rather than navigated to: a run still in progress has no report yet, and navigating would leave
- * the dashboard for the server's raw JSON error.
+ * Download a live run's self-contained HTML report. Resolves to an error message to show in the page, or null. The
+ * report is fetched rather than navigated to: a run still in progress has no report yet, and navigating would leave
+ * the dashboard for the server's raw JSON error. Used by Coverage's export and the Reports page.
  */
+export async function downloadRunReport(runId: string): Promise<string | null> {
+  let response: Response;
+  try { response = await fetch(`/api/runs/${encodeURIComponent(runId)}/export/html`, { cache: "no-store" }); }
+  catch { return "The HTML report could not be fetched: the dashboard server did not answer."; }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { detail?: unknown } | null;
+    const detail = typeof body?.detail === "string" ? body.detail : `the server returned ${response.status}`;
+    return `No HTML report to download: ${detail}.${response.status === 404 ? " A report is written when the run finishes." : ""}`;
+  }
+  download(new Blob([await response.blob()], { type: "text/html;charset=utf-8" }), `hydra-${runId}.html`);
+  return null;
+}
+
+/** Download the findings. Resolves to an error message to show in the page, or null. */
 export async function exportFindings(view: View, format: "json" | "csv" | "html", live: boolean): Promise<string | null> {
   const name = `hydra-findings-${view.run.id}`;
   if (format === "html") {
-    if (live) {
-      let response: Response;
-      try { response = await fetch(`/api/runs/${encodeURIComponent(view.run.id)}/export/html`, { cache: "no-store" }); }
-      catch { return "The HTML report could not be fetched: the dashboard server did not answer."; }
-      if (!response.ok) {
-        const body = await response.json().catch(() => null) as { detail?: unknown } | null;
-        const detail = typeof body?.detail === "string" ? body.detail : `the server returned ${response.status}`;
-        return `No HTML report to download: ${detail}.${response.status === 404 ? " A report is written when the run finishes." : ""}`;
-      }
-      download(new Blob([await response.blob()], { type: "text/html;charset=utf-8" }), `hydra-${view.run.id}.html`);
-      return null;
-    }
+    if (live) return downloadRunReport(view.run.id);
     download(new Blob(["<!doctype html>\n" + document.documentElement.outerHTML], { type: "text/html;charset=utf-8" }), `hydra-${view.run.id}.html`);
     return null;
   }

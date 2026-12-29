@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { useData } from "../data";
 import { DataTable } from "../components/DataTable";
 import { Callout, Page, Tag } from "../components/kit";
-import { exportFindings } from "../findingsExport";
+import { downloadRunReport, exportFindings } from "../findingsExport";
 import { Verdict } from "../ui";
 import { artifactHref } from "./researchShared";
 import type { RunSummary } from "../types";
@@ -25,7 +26,17 @@ export function Reports() {
   const d = useData();
   const live = d.mode === "live";
   const runs = [...d.filtered].sort((a, b) => (b.started_at ?? "").localeCompare(a.started_at ?? ""));
-  const link = (r: RunSummary, fmt: "html" | "json" | "csv") => live ? `/api/runs/${encodeURIComponent(r.run_id)}/export/${fmt}` : undefined;
+  const link = (r: RunSummary, fmt: "json" | "csv") => live ? `/api/runs/${encodeURIComponent(r.run_id)}/export/${fmt}` : undefined;
+  // A live HTML report is fetched and downloaded, as in Coverage: navigating to it would leave the dashboard for the
+  // server's raw JSON error when the run has not written report.html yet. One download at a time.
+  const [htmlBusy, setHtmlBusy] = useState<string | null>(null);
+  const [htmlError, setHtmlError] = useState<string | null>(null);
+  const downloadHtml = (runId: string) => {
+    if (htmlBusy) return;
+    setHtmlError(null);
+    setHtmlBusy(runId);
+    void downloadRunReport(runId).then(setHtmlError, () => setHtmlError("The HTML report could not be downloaded.")).finally(() => setHtmlBusy(null));
+  };
   const researchOk = (path: string) => !!d.research?.artifacts.find((a) => a.path === path && a.servable);
   return <Page title="Reports" description="Report types HYDRA can produce today, and exports for each assessment. Reports keep raw evidence and methodology sections; nothing is removed for presentation.">
     {d.summariesState === "error" && <Callout tone="bad" title="Assessment index unavailable">{d.summariesError}</Callout>}
@@ -35,6 +46,7 @@ export function Reports() {
           <td>{t.avail === "available" ? <Tag tone="good" icon="check">In dashboard</Tag> : t.avail === "cli" ? <Tag tone="info">CLI / workspace</Tag> : <Tag tone="violet">Research artifact</Tag>}</td>
           <td className="text-[12.5px]">{path && live && researchOk(path) ? <a href={artifactHref(path)} target="_blank" rel="noreferrer noopener" className="mono">{path}</a> : <span className={path ? "mono" : ""}>{t.how}</span>}</td></tr>; })}</tbody></table></div></section>
     {!live && <Callout tone="info" title="Offline report">This page is itself the HTML report for {d.view?.run.id}. JSON and CSV exports below are generated in the browser from the embedded data.</Callout>}
+    {htmlError && <Callout tone="bad" title="HTML report not downloaded">{htmlError}</Callout>}
     <section className="card"><header className="card-head"><div><h2>Assessment reports</h2><span className="card-unit">{runs.length} assessments in scope</span></div></header>
       <DataTable label="Assessment reports" rows={runs} resetKey={JSON.stringify(d.filters)} rowKey={(r) => r.run_id} empty={d.summariesState === "loading" ? "Loading assessments…" : d.summariesState === "error" ? "The assessment index could not be loaded." : "No assessments in scope."}
         columns={[
@@ -44,7 +56,7 @@ export function Reports() {
           { key: "date", label: "Created", sort: (r) => r.finished_at ?? r.started_at ?? "", render: (r) => (r.finished_at ?? r.started_at) ? new Date((r.finished_at ?? r.started_at)!).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—" },
           { key: "status", label: "Run status", render: (r) => <Verdict value={r.status ?? null} /> },
           { key: "exp", label: "Export", render: (r) => live ? <span className="flex flex-wrap gap-1.5">
-            <a className="tool-btn" href={link(r, "html")} title="Self-contained HTML report (404 if the run has not written one yet)">HTML</a><a className="tool-btn" href={link(r, "json")}>JSON</a><a className="tool-btn" href={link(r, "csv")}>CSV</a></span>
+            <button type="button" className="tool-btn" disabled={htmlBusy !== null} aria-busy={htmlBusy === r.run_id} onClick={() => downloadHtml(r.run_id)} title="Self-contained HTML report (written when the run finishes)">{htmlBusy === r.run_id ? "HTML…" : "HTML"}</button><a className="tool-btn" href={link(r, "json")}>JSON</a><a className="tool-btn" href={link(r, "csv")}>CSV</a></span>
             : r.run_id === d.view?.run.id ? <span className="flex gap-1.5">{(["json", "csv", "html"] as const).map((f) => <button key={f} type="button" className="tool-btn" onClick={() => void exportFindings(d.view!, f, false)}>{f.toUpperCase()}</button>)}</span> : <span className="muted">not embedded</span> },
         ]} />
       <footer className="card-foot">Exports escape spreadsheet formulas and render evidence as inert text. Reports render on desktop and mobile; print styles hide navigation.</footer></section>

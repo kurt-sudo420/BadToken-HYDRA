@@ -572,5 +572,24 @@ test('printing shows long evidence whole, and a live HTML export that is not rea
   const exporter = src('findingsExport.ts');
   assert.doesNotMatch(exporter, /location\.href/);
   assert.match(exporter, /if \(!response\.ok\)/);
-  assert.match(src('views/Coverage.tsx'), /exportFindings\(view, f, live\)\.then\(setExportError\)/);
+  assert.match(src('views/Coverage.tsx'), /exportFindings\(view, f, live\)\.then\(setExportError,/);
+});
+
+// Audit, December 29 2026 (round 9).
+test('the Reports page downloads a live HTML report through the same helper as Coverage, and an export cannot start twice', () => {
+  const exporter = src('findingsExport.ts');
+  assert.match(exporter, /export async function downloadRunReport\(runId: string\)/);
+  assert.match(exporter, /if \(live\) return downloadRunReport\(view\.run\.id\);/);
+  const reports = src('pages/Reports.tsx');
+  assert.doesNotMatch(reports, /export\/html/, 'Reports must not link to the raw HTML export');
+  assert.doesNotMatch(reports, /link\(r, "html"\)/);
+  assert.match(reports, /onClick=\{\(\) => downloadHtml\(r\.run_id\)\}/);
+  assert.match(reports, /disabled=\{htmlBusy !== null\}/);
+  assert.match(reports, /if \(htmlBusy\) return;/);
+  assert.match(reports, /<Callout tone="bad" title="HTML report not downloaded">\{htmlError\}<\/Callout>/);
+  const coverage = src('views/Coverage.tsx');
+  assert.match(coverage, /if \(exporting\) return;/);
+  assert.match(coverage, /disabled=\{exporting !== null\}/);
+  assert.match(coverage, /\.finally\(\(\) => setExporting\(null\)\)/);
+  assert.match(coverage, /role="status"/);
 });
