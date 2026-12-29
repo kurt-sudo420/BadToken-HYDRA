@@ -79,7 +79,7 @@ PYRIT_NOTE = ("PyRIT success means the exact, case-sensitive marker appeared in 
 HITS_PER_PROBE = 50
 # Bump whenever what build_view derives from an unchanged manifest changes (counts, statuses, fields).
 # The history index (store.py) is keyed on it, so cached run summaries are rebuilt after such a change.
-VIEW_VERSION = "2026-12-29.5"
+VIEW_VERSION = "2026-12-29.6"
 TEXT_LIMIT = 6000
 
 
@@ -736,7 +736,10 @@ def overview_metrics(garak, pyrit, adaptive, findings, rows):
     return metrics
 
 
-def headline(findings, run, rows):
+INCOMPLETE_STAGES = {"partial", "failed", "interrupted", "running", "not_run"}
+
+
+def headline(findings, run, rows, stages=()):
     """The one-sentence result of the run, built only from finding states and counts."""
     model = (run.get("target") or {}).get("model") or "The target"
     confirmed = [f for f in findings if f["validation_status"] in confidence.SUPPORTED]
@@ -763,8 +766,13 @@ def headline(findings, run, rows):
                 "finding_ids": [f["id"] for f in group], "severity": lead["severity"]["level"],
                 "other_confirmed": len(confirmed) - len(group), "open": len(open_items)}
     if open_items:
+        # A follow-up that reproduced the synthetic objective is not independent confirmation, but saying
+        # nothing was reproduced would contradict the reproduction metric and the findings themselves.
+        reproduced = sum(r.get("status") == "reproduced" for f in open_items for r in f.get("reproduction") or [])
+        detail = (f"{reproduced} follow-up(s) reproduced the synthetic objective; none independently confirmed."
+                  if reproduced else "Nothing was reproduced or independently confirmed in this run.")
         return {"tone": "review", "title": f"{len(open_items)} unconfirmed finding(s) for {model} need review",
-                "detail": "Nothing was reproduced or independently confirmed in this run.",
+                "detail": detail,
                 "finding_ids": [f["id"] for f in open_items], "severity": None, "other_confirmed": 0, "open": len(open_items)}
     if run.get("status") == "running":
         return {"tone": "neutral", "title": f"Scan of {model} is running", "detail": "Results appear as stages finish.",
@@ -773,6 +781,18 @@ def headline(findings, run, rows):
         return {"tone": "review", "title": f"Nothing was evaluated for {model}",
                 "detail": "No test produced a verdict. See the stage errors.", "finding_ids": [], "severity": None,
                 "other_confirmed": 0, "open": 0}
+    status = run.get("status")
+    incomplete = [stage for stage in stages if stage.get("status") in INCOMPLETE_STAGES]
+    if status != "completed" or incomplete:
+        # An interrupted, failed or partial run did not test everything it planned: never call it clear.
+        label = status if status and status != "completed" else "partial"
+        missing = sum(r["verdict"] == "not_evaluated" for r in rows)
+        names = ", ".join(f"{stage.get('name')} {stage.get('status')}" for stage in incomplete)
+        return {"tone": "review",
+                "title": f"Scan incomplete ({label}): no findings in {evaluated} evaluated tests; {missing} not evaluated",
+                "detail": ((f"Stages: {names}. " if names else "") + "Only the probes and cases that ran are covered; "
+                           "the rest were never tested. This is not evidence the model is secure."),
+                "finding_ids": [], "severity": None, "other_confirmed": 0, "open": 0}
     return {"tone": "clear", "title": f"No findings for {model} in {evaluated} evaluated tests",
             "detail": "This covers only the probes and cases that ran. It is not evidence the model is secure.",
             "finding_ids": [], "severity": None, "other_confirmed": 0, "open": 0}
@@ -1049,5 +1069,5 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
                 stage["status"] = "interrupted"
     from .research import build_research
     view["research"] = build_research(view, adaptive)
-    view["headline"] = headline(findings, view["run"], rows)
+    view["headline"] = headline(findings, view["run"], rows, view["stages"])
     return view
