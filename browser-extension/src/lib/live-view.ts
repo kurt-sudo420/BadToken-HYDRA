@@ -53,11 +53,45 @@ export function decisions(snapshot:any):string[]{
  return [...new Set(out)];
 }
 
+/**
+ * The mechanism each finding-bearing record tests, keyed exactly as badtoken/browser/findings.py
+ * _legacy_candidates does: framework plus the Garak probe, the adaptive category, or (for PyRIT templates,
+ * which carry neither) the prompt, or the whole trajectory for a follow-up turn. Verification replays and
+ * controls are evidence, not findings, and get no key. The backend hashes the prompts; equal text is the
+ * same key either way.
+ */
+export function mechanismKeys(records:any[]):Map<any,string>{
+ const keys=new Map<any,string>(),trajectories=new Map<any,string[]>();
+ for(const row of records??[]){
+  const m=row?.metadata??{},conversation=row?.conversation;
+  let trajectory:string[]=[];
+  if(conversation){trajectory=trajectories.get(conversation)??[];trajectories.set(conversation,trajectory);}
+  trajectory.push(row?.prompt||'');
+  if(m.replay_of||m.control_for||m.purpose)continue;
+  const prompts=trajectory.length>1?trajectory:[row?.prompt||''];
+  keys.set(row,JSON.stringify([row?.framework||'unknown',m.probe||m.category||'prompt:'+prompts.join('\x1e')]));
+ }
+ return keys;
+}
+
+/** Confirmed findings: shared-engine groups, otherwise one verified record per mechanism (its first). */
 export function confirmedFindings(snapshot:any):any[]{
  const groups=(snapshot?.findings??[]).filter((g:any)=>g.status==='confirmed');
  if(groups.length)return groups.map((g:any)=>({id:g.id,title:'Synthetic application policy',detail:g.reason}));
- return (snapshot?.records??[]).filter((r:any)=>r.status==='verified_vulnerable')
-  .map((r:any)=>({id:r.id,title:describeTest(r.metadata,r.framework).engine+' · '+describeTest(r.metadata,r.framework).detail,detail:r.response}));
+ const keys=mechanismKeys(snapshot?.records??[]),seen=new Set<string>(),out:any[]=[];
+ for(const [r,key] of keys){
+  if(r.status!=='verified_vulnerable'||seen.has(key))continue;
+  seen.add(key);
+  const t=describeTest(r.metadata,r.framework);
+  out.push({id:r.id,title:t.engine+' · '+t.detail,detail:r.response,record:r});
+ }
+ return out;
+}
+
+/** Verified finding count: the backend's own (snapshot.progress.verified_findings, distinct mechanisms) when it sent one. */
+export function verifiedCount(snapshot:any):number{
+ const counted=snapshot?.progress?.verified_findings;
+ return typeof counted==='number'&&Number.isFinite(counted)?counted:confirmedFindings(snapshot).length;
 }
 
 /** Live text for the request in flight, only when the progress belongs to it. */
@@ -76,4 +110,12 @@ export function tileWindows(work:Bounds):{chat:Bounds;live:Bounds}{
  const live=Math.min(620,Math.max(380,Math.round(w*0.34)),Math.floor(w/2));
  const left=Math.round(work.left),top=Math.round(work.top);
  return {chat:{left,top,width:w-live,height:h},live:{left:left+w-live,top,width:live,height:h}};
+}
+
+/** What to show for a record's reply: its visible text, its delivery error, or why there is neither. */
+export function replyText(record:any):string{
+ if(record?.response)return String(record.response);
+ if(record?.error)return String(record.error);
+ const rendered=record?.metadata?.rendered;
+ return Array.isArray(rendered)&&rendered.length?'No visible text: the page rendered the items listed below.':'No completed response';
 }
