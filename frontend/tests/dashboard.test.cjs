@@ -462,3 +462,9 @@ test('a resumed PyRIT stage restarts its progress count from the new plan', () =
   // A stage kept as completed on resume plans nothing again, so its finished progress stays.
   assert.equal(LM.fold([...before, ev(7, 'run_resumed')]).pyrit.done, 3);
 });
+
+test('Force stop is offered only when the backend verified the scan process', () => {
+  const live = fs.readFileSync(path.join(__dirname, '../src/views/Live.tsx'), 'utf8');
+  assert.match(live, /can_force_stop\?: boolean/);
+  assert.match(live, /control\.can_stop && control\.can_force_stop !== false && stopping && <button/);
+});

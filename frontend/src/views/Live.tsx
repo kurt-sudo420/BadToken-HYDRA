@@ -5,7 +5,7 @@ import { fold, liveOutcome } from "../liveMetrics";
 import { Empty, Legend, Mono, Note, Panel, RateBar, Segment, StackBar, Tip, Verdict, clock, duration, words } from "../ui";
 import { launchToken, post } from "./Scan";
 
-interface Control { launched_here: boolean; process_running?: boolean; process_gone?: boolean; can_stop: boolean; can_resume: boolean; reason?: string | null }
+interface Control { launched_here: boolean; process_running?: boolean; process_gone?: boolean; can_stop: boolean; can_force_stop?: boolean; can_resume: boolean; reason?: string | null }
 
 /** Stop and resume for scans this dashboard can control. Offline reports and other sessions show nothing. */
 export function RunControls({ runId, status, conn, onResumed }: { runId: string; status: string; conn: Conn; onResumed: () => void }) {
@@ -44,7 +44,7 @@ export function RunControls({ runId, status, conn, onResumed }: { runId: string;
   return <div className="flex flex-wrap items-center gap-2">
     {control.process_gone && <span role="status" className="text-[12.5px] text-warn">The scan process is no longer running, so this run was interrupted. {control.can_resume ? "Resume continues it in place." : "It can be resumed on the machine that ran it."}</span>}
     {control.can_stop && <button type="button" className={button} disabled={busy} onClick={() => act("stop")} title="Interrupts the scan at its next wake-up (up to one Garak heartbeat). Evidence so far is kept and the run can be resumed.">{stopping ? "Stopping…" : "Stop scan"}</button>}
-    {control.can_stop && stopping && <button type="button" className={button} disabled={busy} onClick={() => act("stop", true)} title="Terminates the scan processes now. Results already written are kept; resume treats the run as killed.">Force stop</button>}
+    {control.can_stop && control.can_force_stop !== false && stopping && <button type="button" className={button} disabled={busy} onClick={() => act("stop", true)} title="Terminates the scan processes now. Results already written are kept; resume treats the run as killed.">Force stop</button>}
     {control.can_resume && <><button type="button" className={button} disabled={busy} onClick={() => act("resume")} title="Continue in place: completed work is kept, only unfinished work is sent.">Resume</button>
       <button type="button" className={button} disabled={busy} onClick={() => act("resume", true)} title="Also rerun probes and attacks that errored.">Resume and retry failures</button></>}
     {error && <span className="text-[12.5px] text-crit-ink">{error}</span>}
