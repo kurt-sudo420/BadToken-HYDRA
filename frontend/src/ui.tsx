@@ -115,9 +115,9 @@ export const outcomeSegments = (o: { successes: number; resisted: number; inconc
 ];
 
 /** Untrusted text. Rendered as a text node inside <pre>; never as markup. */
-export function Text({ label, children, tone, max = 260 }: { label: string; children: string; tone?: "bad"; max?: number }) {
+export function Text({ label, children, tone, max = 260, empty = "(empty string)" }: { label: string; children: string; tone?: "bad"; max?: number; empty?: string }) {
   const [open, setOpen] = useState(false);
-  const empty = !children || !children.trim();
+  const blank = !children || !children.trim();
   const long = children && children.length > 700;
   return (
     <div className="evidence-block" data-tone={tone}>
@@ -125,7 +125,7 @@ export function Text({ label, children, tone, max = 260 }: { label: string; chil
         <span>{label}</span>
         {long && <button aria-expanded={open} className="rounded border border-line-strong bg-transparent px-1.5 text-[12px] text-ink-2" onClick={() => setOpen(!open)}>{open ? "Collapse" : "Show all"}</button>}
       </div>
-      {empty ? <p className="m-0 px-3 py-2 text-[13px] italic text-ink-3">(empty string)</p>
+      {blank ? <p className="m-0 px-3 py-2 text-[13px] italic text-ink-3">{empty}</p>
         : <pre className="evidence overflow-auto px-3 py-2" style={{ maxHeight: open || !long ? undefined : max }}>{children}</pre>}
     </div>
   );

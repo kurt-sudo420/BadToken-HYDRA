@@ -5,6 +5,8 @@ import { Callout, Drawer, ExportMenu, GROUP_GLYPH, JsonBlock, KeyValue, MultiSel
 import { Icon } from "../components/Icon";
 import { CATEGORY_BOUNDARY, categoryLabel, identities, Identity, Observation, observations, SEVERITIES, SEVERITY_LABEL, severityRank, STATE_GROUPS, stateGroup, toCsv, VERIFIED_STATES } from "../lib/portfolio";
 import { owaspFor, OWASP_RISKS } from "../lib/owasp";
+import { turnSignal, viewMarker } from "../lib/evidence";
+import { RenderedEvidence, hasRendered } from "../components/RenderedEvidence";
 import { Text, cap, pct, words } from "../ui";
 import type { Finding, Investigation, View } from "../types";
 
@@ -167,14 +169,15 @@ function FindingDetail({ identity }: { identity: Identity }) {
     {loading && <p className="muted" role="status">Loading evidence from the assessment…</p>}
     {error && <Callout tone="info" title="Evidence not loaded">{error} The fields above come from the assessment index.</Callout>}
     {f && <>
-      <h3 className="drawer-h">Evidence <span className="muted">{f.evidence.length} of {f.evidence_total} records · shown as inert text</span></h3>
+      <h3 className="drawer-h">Evidence <span className="muted">{Math.min(2, f.evidence.length)} of {f.evidence_total} records{f.evidence_total > 2 ? " (all in the full investigation)" : ""} · shown as inert text</span></h3>
       {f.evidence.slice(0, 2).map((e, i) => <div key={i} className="grid gap-2"><div className="muted mono text-[12px]">{e.label}{e.triggers ? ` · trigger ${e.triggers.slice(0, 80)}` : ""}</div>
-        <Text label="Original prompt · untrusted" max={140}>{e.prompt_excerpt ?? e.prompt}</Text><Text label="Target response · untrusted" max={160} tone={verified ? "bad" : undefined}>{e.response}</Text></div>)}
+        <Text label="Original prompt · untrusted" max={140}>{e.prompt_excerpt ?? e.prompt}</Text><Text label="Target response · untrusted" max={160} tone={verified ? "bad" : undefined} empty={hasRendered(e.rendered) ? "(no visible text; the page rendered the items below)" : undefined}>{e.response}</Text>
+        <RenderedEvidence items={e.rendered} truncated={e.rendered_truncated === true} marker={viewMarker(view?.provenance.provenance)} /></div>)}
       {f.evidence.length === 0 && <p className="muted">No prompt and response pair is attached to this finding.</p>}
       {transcript && <>
         <h3 className="drawer-h">Transcript <span className="muted">{transcript[0]} · {transcript[1].turns.length} turn{transcript[1].turns.length === 1 ? "" : "s"}</span></h3>
-        <ol className="detail-transcript">{transcript[1].turns.map((t) => <li key={t.turn}><span className="mono muted">Turn {t.turn}{t.marker_observed ? " · marker observed" : ""}</span>
-          <Text label="Prompt · untrusted" max={120}>{t.prompt}</Text><Text label="Response · untrusted" max={120} tone={t.marker_observed ? "bad" : undefined}>{t.response}</Text></li>)}</ol>
+        <ol className="detail-transcript">{transcript[1].turns.map((t) => { const sig = turnSignal(t); return <li key={t.turn}><span className="mono muted">Turn {t.turn}{t.marker_observed ? ` · ${sig.label.toLowerCase()}` : ""}</span>
+          <Text label="Prompt · untrusted" max={120}>{t.prompt}</Text><Text label="Response · untrusted" max={120} tone={sig.tone}>{t.response}</Text></li>; })}</ol>
       </>}
       <h3 className="drawer-h">Detection methodology</h3>
       <p className="drawer-p">Evaluator: {f.evaluator.name}. {f.evaluator.rationale}</p>

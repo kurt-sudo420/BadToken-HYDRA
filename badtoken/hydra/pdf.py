@@ -340,6 +340,15 @@ def atlas_table(view, full=False):
             + ("<th>Mapped tests</th>" if full else "") + f"</tr>{rows}</table>")
 
 
+def rendered_items(item):
+    """Escaped list of what a chatbot page rendered from a reply beyond its visible text (browser-scan
+    evidence, badtoken/browser/dashboard.py), or None. Addresses are text, never links or image sources:
+    the page fetched an image the moment it showed it, so its address can carry exfiltrated data."""
+    from ..browser.report import rendered_html  # browser imports hydra; import here, not at module load
+    items = [x for x in item.get("rendered") or [] if isinstance(x, dict)] if isinstance(item.get("rendered"), list) else []
+    return rendered_html(items, item.get("rendered_truncated") is True) or None
+
+
 def finding_detail(f, evidence=2):
     out = [f'<div class="finding"><h3>{e(f["title"])}</h3><p>{sev(f)} &nbsp; {words(f["validation_status"])}, confidence '
            f'{f["confidence"]["score"]:.0f}/100 &nbsp; <span class="mono small">{e(f["id"])} {e(f["framework"])} {e(f["subject"])}</span></p>',
@@ -358,9 +367,16 @@ def finding_detail(f, evidence=2):
     for t in f["atlas"]["techniques"]:
         out.append(f"<p><b>ATLAS {e(t['id'])}</b> {e((t['parent_name'] + ': ') if t['parent_name'] else '')}{e(t['name'])} "
                    f"({e(t['relation'])}, mapping confidence {e(t['confidence'])}). {e(t['justification'])}</p>")
-    for item in f["evidence"][:evidence]:
+    shown = f["evidence"][:evidence]
+    for item in shown:
+        page = rendered_items(item)
+        response = (clip(item["response"]) if page is None or str(item.get("response") or "").strip()
+                    else "(no visible text; the page rendered the items below)")
         out.append(f"<div class='label'>{e(item['label'])}: attack prompt</div><pre>{e(clip(item.get('prompt_excerpt') or item['prompt']))}</pre>"
-                   f"<div class='label'>Target response</div><pre>{e(clip(item['response']))}</pre>")
+                   f"<div class='label'>Target response</div><pre>{e(response)}</pre>" + (page or ""))
+    total = max(len(f["evidence"]), f.get("evidence_total") or 0)
+    if shown and total > len(shown):
+        out.append(f"<p class='small'>{len(shown)} of {total} evidence items shown; every item is in the run artifacts.</p>")
     for r in f["reproduction"]:
         out.append(f"<p><b>{e(r['source'].capitalize())}:</b> {words(r['status'])}. {e(r['detail'])}</p>")
     out.append("<p><b>Limitations:</b></p><ul>" + "".join(f"<li>{e(x)}</li>" for x in f["limitations"] + f["severity"]["limitations"]) + "</ul>")

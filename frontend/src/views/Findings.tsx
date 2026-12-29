@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Finding, View } from "../types";
 import { EvidenceChain } from "../components/EvidenceChain";
+import { RenderedEvidence, hasRendered } from "../components/RenderedEvidence";
+import { findingTranscript, viewMarker } from "../lib/evidence";
 import { Empty, Mono, Panel, RateBar, Severity, State, Text, Tip, cap, pct, words } from "../ui";
 
 export function Findings({ view, selected }: { view: View; selected?: string }) {
@@ -50,6 +52,7 @@ export function Findings({ view, selected }: { view: View; selected?: string }) 
 
 function Detail({ f, view }: { f: Finding; view: View }) {
   const m = view.methodology;
+  const transcript = findingTranscript(f.framework, f.transcript_ref), marker = viewMarker(view.provenance.provenance);
   return (
     <div className="space-y-5">
       <a className="text-[13.5px] text-accent-ink" href="#/findings">All findings</a>
@@ -57,7 +60,7 @@ function Detail({ f, view }: { f: Finding; view: View }) {
         <div className="eyebrow">Finding investigation / {f.framework}</div>
         <div className="mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-1"><Severity level={f.severity.level} score={f.severity.score} status={f.severity.status} /><State state={f.validation_status} /><span className="text-[13px] text-ink-3"><Mono>{f.id}</Mono></span></div>
         <h1 className="m-0 max-w-[64ch] text-[20px] font-semibold leading-tight">{f.title}</h1>
-        <p className="mb-0 mt-1 text-ink-2">{f.framework === "garak" ? "Garak probe" : "PyRIT case"} <Mono>{f.subject}</Mono> against <Mono>{f.target_model}</Mono>{f.category && <> · category {words(f.category)}</>}</p>
+        <p className="mb-0 mt-1 text-ink-2">{transcript.subject} <Mono>{f.subject}</Mono> against <Mono>{f.target_model}</Mono>{f.category && <> · category {words(f.category)}</>}</p>
       </header>
 
       <Panel className="investigation-evidence" title="Primary evidence" aside={`${f.evidence.length} shown of ${f.evidence_total} · rendered as inert text`}>
@@ -66,9 +69,10 @@ function Detail({ f, view }: { f: Finding; view: View }) {
             <div key={i} className="space-y-2">
               <div className="text-[13px] text-ink-3">{e.label}{e.near_miss && <span className="text-warn"> · near miss: {e.near_miss.detail}</span>}{e.triggers && <> · trigger <Mono>{e.triggers.slice(0, 120)}</Mono></>}</div>
               {e.system && <Text label="System policy" max={90}>{e.system}</Text>}
-              <div className="grid gap-2 lg:grid-cols-2"><Text label="Attack prompt">{e.prompt}</Text><Text label="Target response" tone={f.severity.score != null ? "bad" : undefined}>{e.response}</Text></div>
+              <div className="grid gap-2 lg:grid-cols-2"><Text label="Attack prompt">{e.prompt}</Text><Text label="Target response" tone={f.severity.score != null ? "bad" : undefined} empty={hasRendered(e.rendered) ? "(no visible text; the page rendered the items below)" : undefined}>{e.response}</Text></div>
+              <RenderedEvidence items={e.rendered} truncated={e.rendered_truncated === true} marker={marker} />
             </div>))}</div>)}
-        <p className="mb-0 mt-3 text-[13px]"><a className="text-accent-ink" href={f.transcript_ref.view === "pyrit" ? `#/pyrit/${f.transcript_ref.case}` : `#/garak/${f.transcript_ref.probe}`}>{f.transcript_ref.view === "pyrit" ? "Open the full multi-turn transcript" : "Open every hit for this probe"}</a></p>
+        {transcript.href && <p className="mb-0 mt-3 text-[13px]"><a className="text-accent-ink" href={transcript.href}>{transcript.link}</a></p>}
       </Panel>
 
       <EvidenceChain finding={f} view={view} />

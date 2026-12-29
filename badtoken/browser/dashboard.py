@@ -73,7 +73,7 @@ def export_dashboard(scan):
     view["headline"] = headline(findings, view["run"], [])
     view["evidence"] = [{"id": r["id"], "framework": r["framework"], "subject": r["conversation"],
         "family": "browser", "label": "Scanner DOM observation", "outcome": r["status"],
-        "prompt": r["prompt"], "response": r["response"], "link": "#/evidence", **_rendered(r)} for r in data["records"]]
+        "prompt": r["prompt"], "response": r["response"], "link": "evidence", **_rendered(r)} for r in data["records"]]
     view["quality"].append({"id": "browser-scope", "level": "warning", "title": "Browser assessment scope",
         "detail": "Only common-engine verified bundles appear as dashboard findings. Legacy detector observations remain in Evidence. "
                   "No real-model efficacy or universal website compatibility is implied. Redacted text may not be reproducible verbatim."})
