@@ -9,9 +9,9 @@ on loopback.
 | Suite | Install | Command | Notes |
 | --- | --- | --- | --- |
 | Offline (default) | `pip install -e ".[test]"` | `python scripts/run_tests.py` | What CI runs on 3.10–3.14 (Linux) and 3.10, 3.11, 3.14 (Windows) |
-| Offline, no extras | `pip install -e .` | `python scripts/run_tests.py` | Checks the core package alone; ~68 dependency skips are expected |
-| Integration | `pip install -e ".[scan,redteam,images,dashboard]" httpx` (CPU PyTorch first) | `BADTOKEN_TEST_INTEGRATIONS=1 python scripts/run_tests.py` | Real Garak and PyRIT against the mock target |
-| One test module | any | `python scripts/run_tests.py -k test_portability` | `-k` matches part of a test id |
+| Offline, no extras | `pip install -e .` | `python scripts/run_tests.py` | Checks the core package alone; every dashboard, browser and framework test skips as a dependency skip |
+| Integration | `pip install -e ".[scan,redteam,images,dashboard]" httpx` (CPU PyTorch first) | `BADTOKEN_TEST_INTEGRATIONS=1 python scripts/run_tests.py` | Real Garak and PyRIT against the mock target; CI fails the job if any test skips as an integration test |
+| One test module | any, or none | `python scripts/run_tests.py -k test_portability` | `-k` matches part of a test id. Without an installed badtoken the runner imports this checkout |
 
 `python -m unittest discover -s tests -v` still works; `scripts/run_tests.py` runs the same discovery
 and adds:
@@ -24,12 +24,15 @@ and adds:
 - `--json PATH` for a machine-readable record, and a Markdown table in the GitHub job summary;
 - `--max-skips CATEGORY=N`, which fails the run if a category grows. CI sets `dependency=5`,
   `platform=1` and `other=0` with the test extra installed, so a dependency that silently stops
-  installing, or a new platform skip, fails the job instead of hiding in the skip count.
+  installing, or a new platform skip, fails the job instead of hiding in the skip count. The
+  integration jobs set `integration=0`, `dependency=2` (the jsonschema tests), `platform=1` and
+  `other=0`.
 
-With the test extra installed, the expected skips are 5 dependency skips (Garak and PyRIT, which
-need the heavy `scan`/`redteam` extras), 22 integration skips, up to 5 browser skips when no Chrome or
-Edge is installed, and 1 platform skip (on Linux the Windows-only standard-input test; on Windows the
-SIGTERM test).
+With the test extra installed, the expected skips are at most 5 dependency skips (Garak and PyRIT,
+which need the heavy `scan`/`redteam` extras), every integration test (opt-in), browser skips when no
+Chrome or Edge is installed, and 1 platform skip (on Linux the Windows-only standard-input test; on
+Windows the SIGTERM test). The runner prints the count for each category and, with `--json`, every
+reason, so the current numbers are always in its output rather than here.
 
 ## Browser-based tests
 
@@ -40,13 +43,15 @@ own process group, is killed with its children on timeout, and reports one of fo
 document*. Without a browser these tests skip with a **browser** category reason.
 
 The extension's Playwright tests (`npm run test:browser` in `browser-extension/`) run in the
-"Browser extension" workflow on pull requests and pushes to `main`.
+"Browser extension" workflow on pushes to `main` and on pull requests into `main` and `engineering/**`
+branches.
 
 ## Frontend and extension
 
 ```sh
 (cd frontend && npm ci && npm run test:research && npm run build)
 (cd browser-extension && npm ci && npm test && npm run build)
+node --test javascript-chat-check/runner.test.cjs   # no dependencies; CI runs it in the frontend job
 ```
 
 `npm ci` fails when `package-lock.json` does not match `package.json`, which is the lockfile

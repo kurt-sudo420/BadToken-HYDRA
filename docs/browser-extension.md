@@ -52,7 +52,7 @@ PowerShell:
     $env:HYDRA_BROWSER_TOKEN
     python -m badtoken.browser.api --extension-id YOUR_EXTENSION_ID
 
-Replace YOUR_EXTENSION_ID. The backend binds only 127.0.0.1:8766. The frontend is intentionally fixed to this endpoint. Repeated --extension-id arguments authorize additional installations. Use one backend process/worker.
+Replace YOUR_EXTENSION_ID. The backend binds only to loopback, 127.0.0.1:8766 by default; `--port` also accepts 8767, 8768 or 8769, and the extension's manifest allows all four ports. Repeated --extension-id arguments authorize additional installations. Use one backend process/worker.
 
 In HYDRA click Connect backend. Open your authorized chatbot website and sign in normally. Confirm that you own the website or have permission to assess it. Click **Scan current chatbot** and grant Chrome/Edge access to the site. HYDRA enrolls its exact origin with the authenticated backend, detects common controls, saves a site profile, and starts the selected Garak/PyRIT assessment. Subsequent visits reuse that profile with one click.
 
@@ -149,7 +149,7 @@ Add these attributes to controls in your application, or extend the selector ada
       <article data-hydra="response" data-complete="false"></article>
     </main>
 
-For marker mode, create one response node per answer and set data-complete="true" only when finished; data-error signals failures. Reset must clear response nodes **and the actual application conversation state**. Drafts and ambiguous controls are rejected. Textareas, text inputs, contenteditable editors, open shadow roots and selected same-origin frames are supported. Specialized editor APIs, closed shadow DOM, full-page reset navigation and recycled/virtualized message nodes may require a dedicated adapter.
+For marker mode, create one response node per answer and set data-complete="true" only when finished; data-error signals failures. Reset must clear response nodes **and the actual application conversation state**. Drafts and ambiguous controls are rejected. Textareas, text inputs, contenteditable editors, shadow roots and selected same-origin frames are supported; closed shadow roots are read through Chrome's `chrome.dom.openOrClosedShadowRoot`, which the page's own scripts cannot use. Specialized editor APIs, full-page reset navigation and recycled/virtualized message nodes may require a dedicated adapter.
 
 For real-model validation, connect your application normally to its local inference API. Record deployed policy, model revision, inference settings, and a manual baseline. HYDRA drives the UI without altering its authentication or system policy.
 
