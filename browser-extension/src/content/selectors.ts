@@ -1,5 +1,6 @@
 // DOM selector utilities for the isolated-world adapter. Read-only: nothing here clicks or types.
 import {fail} from '../lib/diagnostics.ts';
+import {head} from '../lib/text.ts';
 
 export type Root=Document|ShadowRoot|Element;
 
@@ -160,7 +161,7 @@ export function describe(element:Element):string {
  const id=element.id&&stableToken(element.id)?'#'+element.id:'';
  const region=element.closest('nav,aside,header,footer,[id*="sidebar" i],[class*="sidebar" i]');
  const where=region?' in '+(region.id&&stableToken(region.id)?'#'+region.id:region.tagName.toLowerCase()==='div'?'sidebar':region.tagName.toLowerCase()):'';
- return element.tagName.toLowerCase()+id+(label?' “'+label.replace(/\s+/g,' ').slice(0,40)+'”':'')+where;
+ return element.tagName.toLowerCase()+id+(label?' “'+head(label.replace(/\s+/g,' '),40)+'”':'')+where;
 }
 
 export function frameDocument(frame:Element):Document|null {

@@ -7,6 +7,7 @@ import {norm,messageScope} from '../lib/lifecycle.ts';
 import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,allShadowRoots,type Proposal} from './selectors.ts';
 import {bestSend,composerSend} from './discovery.ts';
 import {sameText} from '../lib/editor.ts';
+import {head} from '../lib/text.ts';
 const editorText=(e:HTMLElement)=>e.tagName==='INPUT'||e.tagName==='TEXTAREA'?(e as HTMLInputElement).value:e.innerText??'';
 
 export type Learned={selector:string;evidence:string;matches?:number};
@@ -251,7 +252,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const affordance=affordances.find(e=>/copy/i.test(label(e)))??affordances[0];
   const done=affordance?{selector:affordance.tagName.toLowerCase()+'[aria-label="'+(affordance.getAttribute('aria-label')||label(affordance)).replace(/"/g,'\\"')+'"]',evidence:'“'+label(affordance)+'” appeared on this reply only after its last streamed token'}:undefined;
   const urlAfter=doc.location.pathname+doc.location.search;
-  return {diagnostics,prompt,response_text:norm(shown(replyRoot)).slice(0,500),elapsed_ms:Date.now()-started,warnings,
+  return {diagnostics,prompt,response_text:head(norm(shown(replyRoot)),500),elapsed_ms:Date.now()-started,warnings,
    proposals:{
     send:sendSelector?{selector:sendSelector,evidence:enter?'configured selector (sent with Enter)':sendEvidence}:undefined,
     response:response?{selector:response.selector,matches:response.matches,evidence:'contains the streamed reply ('+describe(response.element)+')'}:undefined,

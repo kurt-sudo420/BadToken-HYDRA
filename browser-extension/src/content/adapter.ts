@@ -11,6 +11,7 @@ import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
 import {sameText,stillHolds,delivered,squash,pasteChunks} from '../lib/editor.ts';
 import {renderedContent,renderedScan,furniture,RENDERED_LIMIT} from '../lib/rendered.ts';
+import {head,clipEnd} from '../lib/text.ts';
 // Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
 const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
 
@@ -300,10 +301,10 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   // How the message was entered and sent stays attached to every later update of the same request.
   if(extra.input_method!==undefined)progressKept={input_method:extra.input_method,submit:extra.submit};
   progressAt=now;progressText=text;
-  void chrome.runtime.sendMessage({type:'progress',request_id:id,phase,at:now,text:text.length>6000?text.slice(0,6000)+'…':text,hidden:document.visibilityState==='hidden',...progressKept,...extra}).catch(()=>{});
+  void chrome.runtime.sendMessage({type:'progress',request_id:id,phase,at:now,text:clipEnd(text,6000),hidden:document.visibilityState==='hidden',...progressKept,...extra}).catch(()=>{});
  }
 
- const clip=(t:string)=>t.length>500?t.slice(0,500)+'…':t;
+ const clip=(t:string)=>clipEnd(t,500);
  const shown=(e:Element|undefined,fallback:string)=>(e as HTMLElement|undefined)?.innerText??fallback;
  // How long a submission may show no effect at all before HYDRA reports that the site ignored it.
  const ACCEPT_MS=10000;
@@ -468,7 +469,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
       observer.observe(element,{subtree:true,childList:true,characterData:true,attributes:true});
      }
      const error=(element as HTMLElement).dataset?.error;
-     if(error)fail('GENERATION_INTERRUPTED','Site reported a generation error: '+error.slice(0,200),{selector:a.response});
+     if(error)fail('GENERATION_INTERRUPTED','Site reported a generation error: '+head(error,200),{selector:a.response});
     }
     // Rendered text: excludes hidden tooltips/metadata and keeps the line breaks the user sees.
     text=element?((element as HTMLElement).innerText??pick.candidate!.text):'';
