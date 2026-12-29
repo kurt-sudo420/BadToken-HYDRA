@@ -453,7 +453,7 @@ def remaining_probes(directory, retry_failed=False, interrupted=False):
     if not coverage["available"]:
         raise StageError("This Garak report records no probe queue, so the unfinished part cannot be determined; "
                          "start a new run instead of resuming", summary)
-    last = len(summary["segments"])
+    last = summary["segments"][-1]["segment"]
     owed = []
     for gap in coverage["not_evaluated"]:
         in_flight = interrupted and gap["status"] == "stopped" and gap.get("segment") == last

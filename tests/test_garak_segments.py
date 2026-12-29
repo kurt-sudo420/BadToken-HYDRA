@@ -215,6 +215,16 @@ class SegmentNumberingTests(unittest.TestCase):
             self.assertEqual(summary["resumed"]["from_segment"], 3)
             self.assertEqual(summary["coverage"]["evaluated"], 3)
 
+    def test_in_flight_probe_after_a_numbering_gap_is_owed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = Path(tmp)
+            write(g / "scan.report.jsonl", setup("r1") + [ev("a.A", "d.A", 0)])
+            (g / "console.log").write_text("garak output\n")
+            (g / "console.part2.log").write_text("connection refused\n")
+            write(g / "scan.part3.report.jsonl", setup("r3", ("b.B", "c.C")))
+            (g / "console.part3.log").write_text("garak output\n")
+            self.assertEqual(remaining_probes(g, interrupted=True)[0], ["b.B", "c.C"])
+
     def test_fresh_start_keeps_the_log_of_an_attempt_that_wrote_no_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = Path(tmp)
