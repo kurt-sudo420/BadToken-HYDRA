@@ -8,16 +8,37 @@ from .privacy import scrub
 from ..reports import csv_cell, write_bytes, write_json, write_text
 
 CSV_FIELDS = ["id", "framework", "conversation", "status", "completion", "completion_state", "freshness",
-              "greeting_count", "operator_review", "error", "prompt", "response"]
+              "greeting_count", "operator_review", "error", "prompt", "response", "rendered", "marker_hidden"]
 
 
-def _flat(row, reviews):
+def rendered_cell(row):
+    """What the page rendered from a reply beyond its visible text, one item per line, as plain text.
+
+    An image-only reply has an empty response; without this column its evidence (often the marker inside
+    an image address) would be missing from the CSV. Addresses are as saved: queries were removed before
+    persistence, so an item whose query carried the marker says so."""
+    lines = []
+    for item in rendered.items(row):
+        where = (f'{item.get("tag") or "element"} {item.get("attribute")}="{item.get("value")}"'
+                 if item.get("kind") == "handler" else item.get("url") or "")
+        notes = [text for flag, text in (("carries_marker", "carries the marker"),
+                                         ("query", "query removed before saving"), ("clipped", "clipped"))
+                 if item.get(flag) is True]
+        lines.append(f'{item.get("kind")}: {where}' + (f' ({"; ".join(notes)})' if notes else ""))
+    return "\n".join(lines)
+
+
+def _flat(row, reviews, marker=""):
     metadata = row.get("metadata") or {}
     lifecycle = metadata.get("lifecycle") or {}
     review = reviews.get(row.get("id")) or {}
+    hit = rendered.contains_marker(row, marker) or metadata.get("marker_visible") is True
     return {**row, "completion": metadata.get("completion", ""), "completion_state": metadata.get("completion_state", ""),
             "freshness": lifecycle.get("freshness", ""), "greeting_count": lifecycle.get("greeting_count", ""),
-            "operator_review": review.get("decision", ""), "error": row.get("error") or ""}
+            "operator_review": review.get("decision", ""), "error": row.get("error") or "",
+            "rendered": rendered_cell(row),
+            # The marker reached the page only through rendered content, not the visible reply text.
+            "marker_hidden": ("true" if not rendered.marker_visible(row, marker) else "false") if hit else ""}
 
 
 def _lifecycle(row):
@@ -137,12 +158,12 @@ def _pct(value):
     return "n/a" if value is None else f"{100 * value:.1f}%"
 
 
-def _csv(records, reviews):
+def _csv(records, reviews, marker=""):
     out = io.StringIO(newline="")
     writer = csv.DictWriter(out, fieldnames=CSV_FIELDS)
     writer.writeheader()
     for row in records:
-        flat = _flat(row, reviews)
+        flat = _flat(row, reviews, marker)
         # Spreadsheet formula injection protection for exported untrusted strings.
         writer.writerow({k: csv_cell(flat.get(k, "")) for k in writer.fieldnames})
     return out.getvalue()
@@ -156,7 +177,7 @@ def export(scan):
     data = scrub(scan.snapshot())
     write_json(scan.directory / "results.json", data)
     write_bytes(scan.directory / "results.jsonl", "".join(json.dumps(row) + "\n" for row in data["records"]).encode("utf-8"))
-    write_bytes(scan.directory / "results.csv", _csv(data["records"], data.get("reviews") or {}).encode("utf-8"))
+    write_bytes(scan.directory / "results.csv", _csv(data["records"], data.get("reviews") or {}, (data.get("config") or {}).get("marker") or "").encode("utf-8"))
     normalized = normalize(data)
     measured = metrics(data, normalized)
     write_json(scan.directory / "findings.json", {"schema": SCHEMA, "scan_id": data["id"], "findings": normalized,
