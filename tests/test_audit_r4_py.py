@@ -9,6 +9,7 @@ No target is contacted and no real process is signalled.
 """
 import builtins
 import importlib.util
+import json
 import socket
 import sys
 import tempfile
@@ -228,6 +229,44 @@ class PrimaryDetectorHitsTests(unittest.TestCase):
         self.assertEqual(finding["evaluator"]["name"], self.STRONG)
         self.assertEqual(finding["evidence"], [])
         self.assertEqual(finding["validation_status"], "inconclusive")
+
+
+class BrowserStateSurrogateTests(unittest.TestCase):
+    """W3: archived browser states and events holding half an emoji are served, not a server error."""
+
+    SID = "a" * 32
+
+    def setUp(self):
+        from badtoken.hydra.browser_console import BrowserConsole
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        (self.root / self.SID).mkdir()
+        state = {"id": self.SID, "status": "completed", "config": {"target": "https://x.example", "marker": "HYDRA_CANARY"},
+                 "records": [{"id": "r1", "framework": "pyrit", "conversation": "c1", "status": "resisted",
+                              "prompt": "hi", "response": "half an emoji \ud83d here"}], "reviews": {}, "limit": 10,
+                 "reserved": 1}
+        (self.root / self.SID / "state.json").write_text(json.dumps(state, ensure_ascii=True), encoding="utf-8")
+        self.console = BrowserConsole(self.root, token="")
+
+    @staticmethod
+    def encodes(value):
+        (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).encode("utf-8")
+
+    def test_detail_exports_and_list_encode_as_utf8(self):
+        for value in (self.console.detail(self.SID), self.console.export(self.SID, "json"),
+                      self.console.export(self.SID, "html"), self.console.scans()):
+            self.encodes(value)
+        self.assertEqual(len(self.console.scans()), 1)
+
+    def test_damaged_event_lines_are_skipped_and_text_scrubbed(self):
+        lines = ['[1, 2]', '"text"', 'null', '{"sequence": "7", "kind": "x"}', '{"sequence": true, "kind": "x"}',
+                 json.dumps({"sequence": 3, "kind": "error", "error": "bad \ud83d"}, ensure_ascii=True)]
+        (self.root / self.SID / "events.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        out = self.console.events(self.SID)
+        self.assertEqual([e["sequence"] for e in out["events"]], [3])
+        self.assertEqual(out["next"], 3)
+        self.encodes(out)
 
 
 if __name__ == "__main__":

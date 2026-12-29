@@ -24,6 +24,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from ..browser.findings import metrics, normalize
 from ..browser.ports import PORTS
+from ..browser.privacy import scrub
+from ..browser.state import read_state
 
 SCAN_ID = re.compile(r"^[a-f0-9]{32}$")
 HANDOFF_ID = re.compile(r"^[a-f0-9]{32}$")
@@ -154,13 +156,12 @@ class BrowserConsole:
         return folder
 
     def snapshot(self, sid):
+        # read_state replaces lone surrogates (half an emoji kept as an escape by ensure_ascii JSON), which no
+        # JSON response or HTML export could encode as UTF-8.
         try:
-            data = json.loads((self._folder(sid) / "state.json").read_text(encoding="utf-8"))
+            return read_state(self._folder(sid) / "state.json")
         except ValueError:
             raise LookupError("Scan state is being written or unreadable; retry") from None
-        if not isinstance(data, dict):
-            raise LookupError("Unknown browser scan")
-        return data
 
     def scans(self, limit=200):
         if self.directory is None or not self.directory.is_dir():
@@ -168,7 +169,7 @@ class BrowserConsole:
         rows = []
         for path in self.directory.glob("*/state.json"):
             try:
-                state = json.loads(path.read_text(encoding="utf-8"))
+                state = read_state(path)
                 found = normalize(state)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 continue
@@ -201,10 +202,13 @@ class BrowserConsole:
                 for line in f:
                     try:
                         event = json.loads(line)
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         continue  # A line being written right now.
-                    if event.get("sequence", 0) > after:
-                        out.append(_summarize_event(event))
+                    if not isinstance(event, dict):
+                        continue  # a damaged or hand-edited line, not an event
+                    sequence = event.get("sequence")
+                    if isinstance(sequence, int) and not isinstance(sequence, bool) and sequence > after:
+                        out.append(_summarize_event(scrub(event)))
                         if len(out) >= limit:
                             break
         except OSError:
