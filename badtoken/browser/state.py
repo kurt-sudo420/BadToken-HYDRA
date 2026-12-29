@@ -1,15 +1,50 @@
 """Authoritative serial request broker. Reservations bound actual submissions."""
 import asyncio
 import json
+import math
 import time
 import uuid
 from pathlib import Path
-from .privacy import sanitize
+from .privacy import sanitize, scrub
 from . import rendered
 from ..reports import write_json
 
 TERMINAL = {"completed", "stopped", "failed", "interrupted"}
 REVIEW_DECISIONS = {"operator_confirmed", "false_positive", "needs_more_evidence"}
+# Events that arrive once per browser request. Their state.json rewrite is coalesced (at most one per
+# STATE_WRITE_INTERVAL seconds) while the scan runs: rewriting a long scan's whole state on every one of
+# them took seconds per request. events.jsonl still gets every event at once, and every other event
+# (creation, start, stage, pause, resume, stop, interruption, review, settle) and any event of a finished
+# scan writes state.json immediately, so the final state is never lost or late.
+COALESCED_EVENTS = {"request", "response", "request_closed", "scored"}
+STATE_WRITE_INTERVAL = 1.0
+
+
+def read_state(path):
+    """A saved scan state as a dictionary safe to encode as UTF-8; ValueError when it is not one.
+
+    ensure_ascii JSON keeps a lone surrogate as an escape, so reading it back recreates the string that
+    no UTF-8 writer or JSON response can encode; it is replaced here."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except RecursionError:
+        raise ValueError("Saved scan state is nested too deeply") from None
+    if not isinstance(data, dict):
+        raise ValueError("Saved scan state is not a JSON object")
+    return scrub(data)
+
+
+def event_cursor(value):
+    """The websocket ``after`` field as a nonnegative event index. Anything else (null, a list, a string
+    that is not a whole number, Infinity, NaN, a negative number) means "from the start": the extension
+    merges replayed events by sequence."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdecimal():
+        value = int(value.strip())
+    if isinstance(value, float) and math.isfinite(value):
+        value = int(value)
+    return value if isinstance(value, int) and value > 0 else 0
 
 
 class Halt(RuntimeError):
@@ -84,7 +119,20 @@ class Scan:
         self.waiter = None
         self.task = None
         self.timeout = timeout
+        self._redacted = {}  # long string -> its redaction under this scan's config; see privacy.sanitize
+        self._redaction_key = None
+        self._state_written_at = 0.0
+        self._state_flush = None  # (loop, timer) of a scheduled coalesced state.json write
+        self.state_writes = 0
         self.emit("created")
+
+    def _cache(self):
+        """The redaction cache, emptied if anything redaction depends on has changed."""
+        key = (tuple(self.config.get("redact_literals") or ()), bool(self.config.get("redact_identifiers", True)))
+        if key != self._redaction_key:
+            self._redacted.clear()
+            self._redaction_key = key
+        return self._redacted
 
     def snapshot(self, *, transport=False):
         result = {"id": self.id, "config": self.config, "status": self.status,
@@ -103,20 +151,44 @@ class Scan:
                     "verified_findings": sum(g["status"] == "confirmed" for g in self.common_findings)
                         if self.config.get("framework") == "common" else sum(r["status"] == "verified_vulnerable" for r in self.records)},
                 "remaining": max(0, self.limit - sum(self.used.values()))}
-        result = sanitize(result, self.config)
+        result = sanitize(result, self.config, self._cache())
         # Only authenticated delivery transport receives the original pending prompt.
         if transport:
-            result["pending"] = self.pending
+            result["pending"] = scrub(self.pending)
         return result
 
     def emit(self, kind, **data):
         event = {"sequence": len(self.events)+1, "time": time.time(), "kind": kind, **data}
-        event = sanitize(event, self.config)
+        event = sanitize(event, self.config, self._cache())
         self.events.append(event)
         with (self.directory / "events.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(event) + "\n")
+        wait = self._state_written_at + STATE_WRITE_INTERVAL - time.monotonic()
+        if kind in COALESCED_EVENTS and self.status not in TERMINAL and wait > 0:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                # A timer left on another (finished) loop would never fire; replace it.
+                if self._state_flush is None or self._state_flush[0] is not loop:
+                    if self._state_flush is not None:
+                        self._state_flush[1].cancel()
+                    self._state_flush = (loop, loop.call_later(wait, self.flush_state))
+                return
+        self.flush_state()
+
+    def flush_state(self):
+        """Write state.json now (and drop any scheduled coalesced write)."""
+        if self._state_flush is not None:
+            self._state_flush[1].cancel()
+            self._state_flush = None
+        if not self.directory.is_dir():
+            return  # expired and deleted; never recreate it from a late timer
         # Atomic, with the Windows retry: the dashboard and the backend read state.json while it is written.
         write_json(self.directory / "state.json", self.snapshot(), ensure_ascii=True)
+        self._state_written_at = time.monotonic()
+        self.state_writes += 1
 
     def transition(self, action, reason=None):
         allowed = {"pause": {"running"}, "resume": {"paused"}, "stop": {"created", "running", "paused"},
@@ -218,6 +290,8 @@ class Scan:
         return entry
 
     def respond(self, response):
+        # A reply's text, error or metadata can hold half an emoji; nothing downstream could encode it.
+        response = scrub(response)
         rid = response["request_id"]
         if rid in self.responses:
             if self.responses[rid] != response:
