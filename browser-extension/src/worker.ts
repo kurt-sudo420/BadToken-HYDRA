@@ -265,7 +265,7 @@ chrome.tabs.onUpdated.addListener((id,change)=>{
 // accepted from the bound frame of the bound tab (the page itself, or the approved chat frame), on its approved
 // origin, for the request this worker is delivering, and is never forwarded to the backend. The captured response
 // remains the only evidence.
-const PHASES=['reset','typing','submitted','streaming','completed','failed'];
+const PHASES=['waiting','reset','typing','submitted','streaming','completed','failed'];
 function acceptProgress(message:any,sender:chrome.runtime.MessageSender){
  if(sender.id!==chrome.runtime.id||!sender.tab||!binding||sender.tab.id!==binding.tab||(sender.frameId??0)!==(binding.frameId??0))return undefined;
  if(!inflight||message?.request_id!==inflight||!PHASES.includes(message.phase))return undefined;

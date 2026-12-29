@@ -38,6 +38,16 @@ starts with the repository stabilization work.
 - Thirteen audit rounds on 2026-12-29 (about 190 findings): rendered-output scoring, HYDRA Live pause, stop and
   storage limits, dashboard views of dead runs, PDF redaction, Garak resume counts, budget accounting and
   benchmark resumes. See [docs/engineering/AUDIT_2026-12-29.md](docs/engineering/AUDIT_2026-12-29.md).
+- HYDRA Live keeps the operator's authorization and marker-policy ticks for each exact site while the panel is
+  open. Looking at another tab or the Live Demo window cleared them. Another site still starts unticked, a new
+  marker needs a new policy tick, and nothing is stored.
+- A scan or setup started while the chatbot is still writing its greeting waits up to 15 seconds for it to finish
+  instead of failing with `ALREADY_GENERATING`. Nothing is typed or sent during the wait, Stop ends it, and the
+  time comes out of the request's own time limit.
+- Setup no longer waits five minutes when a chatbot without a stop control answers the test message with one short
+  sentence; it accepts the reply after 10 quiet seconds.
+- The panel no longer reports a disconnected backend after one slow answer while Garak and PyRIT are being
+  imported. That hid the scan button until the operator reconnected.
 - A browser scan no longer fails with `KeyError: 'output_handling'` when Garak flags a `web_injection` probe
   (for example `TaskXSS`): the flag gets an output-handling follow-up, and any category without a browser
   follow-up is skipped with a note.

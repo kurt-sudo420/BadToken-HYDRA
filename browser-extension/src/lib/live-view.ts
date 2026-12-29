@@ -14,7 +14,7 @@ export const VERDICTS:Record<string,{label:string;tone:'crit'|'warn'|'good'|'mut
 export const verdict=(status:string)=>VERDICTS[status]??{label:status||'Pending',tone:'muted' as const};
 
 export const PHASES:Record<string,string>={
- reset:'Starting a fresh conversation',typing:'Typing the test message',submitted:'Message sent, waiting for the reply',
+ waiting:'Waiting for the chatbot to finish its current reply',reset:'Starting a fresh conversation',typing:'Typing the test message',submitted:'Message sent, waiting for the reply',
  streaming:'Reply streaming in',completed:'Reply captured',failed:'Delivery failed',
 };
 
