@@ -3,10 +3,11 @@ from datetime import datetime, timezone
 from ..hydra.view import build_view, overview_metrics, headline
 from ..hydra.render import write_report
 from ..reports import write_json
+from .privacy import scrub
 
 
 def export_dashboard(scan):
-    data = scan.snapshot()
+    data = scrub(scan.snapshot())
     config = data["config"]
     iso = lambda value: datetime.fromtimestamp(value, timezone.utc).isoformat() if value else None
     manifest = {"run_id": scan.id, "status": scan.status, "started_at": iso(scan.started_at),
