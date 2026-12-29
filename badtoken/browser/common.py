@@ -66,10 +66,11 @@ async def execute(scan):
             cid = uuid.uuid4().hex
             row = asyncio.run_coroutine_threadsafe(scan.request(prompt, cid, True,
                 {"engine": "hydra-common", "policy_source": "operator-declared existing application policy"}), loop).result()
-            # Includes what the page rendered beyond the visible text, so a marker hidden in an image
-            # address is still evidence (see rendered.py). The record's visible response is unchanged.
+            # Includes the addresses the page rendered beyond the visible text, so a marker hidden in an image
+            # address is still evidence, under the same rule as the legacy pipeline (rendered.contains_marker).
+            # Never HYDRA's own header, markup or link text. The record's visible response is unchanged.
             return ResponseEvidence(row["id"], row.get("metadata", {}).get("conversation", ""), "assistant",
-                rendered.observed_text(row),
+                rendered.evidence_text(row),
                 complete=conclusive(row, cid, config.get("completion_policy", "explicit")),
                 error=row.get("error"), echo=config["marker"] in prompt)
 
