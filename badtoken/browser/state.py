@@ -8,6 +8,7 @@ from pathlib import Path
 from .privacy import sanitize, scrub
 from . import rendered
 from .findings import legacy_progress
+from .. import runfiles
 from ..reports import write_json
 
 TERMINAL = {"completed", "stopped", "failed", "interrupted"}
@@ -139,7 +140,8 @@ class Scan:
         self.id = uuid.uuid4().hex
         self.config = config
         self.directory = Path(directory) / self.id
-        self.directory.mkdir(mode=0o700, parents=True)  # private: the scan's evidence, state and event log
+        # Private (0o700) when the browser directory is shared: the scan's evidence, state and event log.
+        runfiles.make_dir(self.directory, parents=True)
         self.status = "created"
         self.created_at = time.time()
         self.started_at = None

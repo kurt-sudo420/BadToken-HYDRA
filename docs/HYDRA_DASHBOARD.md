@@ -106,9 +106,13 @@ sent to, so the resume the dashboard starts
 such a run, check its `manifest.json` and continue it from a shell with `badtoken resume <run>`, which prints a
 warning and continues. On filesystems that have no permission model of their own (WSL's `/mnt/c`, SMB/CIFS
 shares, FAT/exFAT, NTFS) every file reports the same owner and mode 777, so there owners and modes are not used
-to refuse a resume; links still are. The runs directory and the `.hydra-launch`, `.hydra-engine` and `.hydra`
-folders that the dashboard creates, and every new run folder, are private to your account (mode 700); existing
-ones keep their permissions.
+to refuse a resume; links still are. The runs directory and the `.hydra-launch` folder that the dashboard
+creates are private to your account (mode 700). A new run, engine-run, browser-scan or assessment folder, and the
+`.hydra-engine` and `.hydra` folders, are made private (mode 700) when the folder they are made in can be written
+by its group or by other accounts (shared project space, `/tmp`); anywhere else they follow your umask, so another
+account you share runs with on purpose (Docker running as root into a bind mount, lab members reading a project
+space) can still read them. Existing folders keep their permissions. On Windows new folders inherit the access
+list of the folder they are made in.
 
 To just read a finished run, copy `hydra.html` down. It is one file and needs
 no server or network.

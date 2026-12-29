@@ -29,6 +29,7 @@ from .process import run_logged, tail, _group_options, kill_tree
 from .reports import render_report, run_history, write_json
 from .results import consolidate, write_results
 from . import provenance
+from . import runfiles
 from .hydra import events
 
 log = logging.getLogger("badtoken")
@@ -544,7 +545,6 @@ def resume_run(path, retry_failed=False, force=False, require_trusted=False):
     require_trusted (`--require-trusted`, passed by the dashboard) refuses a run that another account owns or
     can change (runfiles.untrusted) instead of warning about it.
     """
-    from . import runfiles
     path = Path(path)
     manifest_path = path / "manifest.json" if path.is_dir() else path
     directory = manifest_path.parent.resolve()
@@ -625,9 +625,10 @@ def run_pipeline(config, resume=None, run_id=None):
     # Index earlier runs once; the dashboard's history view links to their reports.
     history = run_history(c["output"], exclude=run_id, relative_to=directory)
     if not resume:
-        # Private from the start (0o700): in a group-writable runs directory (setgid, umask 002) a run folder
-        # made with the default mode would let the group plant links or FIFOs in it or edit its manifest.
-        directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+        # Private from the start (0o700) in a runs directory others can write to (setgid, umask 002), where a run
+        # folder made with the umask's mode would let the group plant links or FIFOs in it or edit its manifest;
+        # elsewhere it follows the umask, so another account (Docker's root, a lab member) can still read it.
+        runfiles.make_dir(directory, parents=True, exist_ok=False)
     handler = logging.FileHandler(directory / "badtoken.log", encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)

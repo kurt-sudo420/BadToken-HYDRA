@@ -135,8 +135,41 @@ def open_update(path):
         raise
 
 
+def shared_parent(parent):
+    """Whether a folder made in parent should be made private (0o700) instead of following the umask (POSIX).
+
+    Only where parent is writable by its group or by other accounts (group-writable project space, setgid with
+    umask 002, or a sticky /tmp): there a folder made with the umask's mode would let those accounts plant links
+    or FIFOs in it or edit its files. Elsewhere a new folder follows the umask as any other program's would, so a
+    run stays readable as the umask allows (Docker running as root into a bind mount read by the host account,
+    lab members sharing a project space on purpose). Windows has no such mode bits (a new folder inherits its
+    parent's access list instead), so there it is never forced. A parent that cannot be checked counts as
+    shared.
+    """
+    if os.name == "nt":
+        return False
+    try:
+        return bool(os.stat(parent).st_mode & 0o022)
+    except OSError:
+        return True
+
+
+def make_dir(path, parents=False, exist_ok=False):
+    """Path.mkdir for a run, scan or assessment folder: private (0o700) when its parent is shared (see
+    shared_parent), else made with the umask's mode. Missing parents are made with the umask's mode, as
+    Path.mkdir(parents=True) makes them."""
+    path = Path(path)
+    if parents:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    if shared_parent(path.parent):
+        path.mkdir(mode=0o700, exist_ok=exist_ok)
+    else:
+        path.mkdir(exist_ok=exist_ok)
+    return path
+
+
 def own_dir(root, *parts):
-    """root/parts as a real folder, each missing part created readable by this account only.
+    """root/parts as a real folder, each missing part created as make_dir does (private in a shared parent).
 
     An existing part is kept as it is, but must be a real directory: a symbolic link (or junction) planted at
     the name of a folder the dashboard writes into would send its files elsewhere. Raises UnsafeFile.
@@ -145,7 +178,7 @@ def own_dir(root, *parts):
     for piece in _parts(parts):
         path = path / piece
         try:
-            path.mkdir(mode=0o700)
+            make_dir(path)
         except FileExistsError:
             pass
         info = os.lstat(path)

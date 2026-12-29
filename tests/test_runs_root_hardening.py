@@ -166,10 +166,12 @@ class ScannerStateTests(Runs):
 
     @unittest.skipUnless(POSIX, "mode bits are POSIX")
     def test_the_state_folder_is_created_private(self):
+        os.chmod(self.root, 0o775)  # shared (F13-2: in a private runs directory the umask decides)
         with umask(0o002):
             scanner.audit(self.root, "test")
+        os.chmod(self.root, 0o755)
         self.assertEqual(mode(self.root / ".hydra"), 0o700)
-        self.assertEqual(mode(self.root / ".hydra" / "scanner"), 0o700)
+        # .hydra/scanner is made inside the private .hydra, which no other account can enter.
         self.assertEqual(scanner.audit_log(self.root)[0]["action"], "test")
 
     def test_the_run_index_is_not_kept_through_a_linked_folder(self):
@@ -194,6 +196,8 @@ class LauncherFolderTests(Runs):
                 return 0
 
         launcher = Launcher(self.root)
+        os.chmod(self.root, 0o775)  # shared (F13-2: in a private runs directory the umask decides)
+        self.addCleanup(os.chmod, self.root, 0o755)
         with umask(0o002), patch.object(launcher, "_spawn", return_value=(Done(), self.root / "x.log")), \
                 patch("badtoken.hydra.scanner.implementation_versions", return_value={}):
             launcher.start_engine({"spec": 1}, {"authorization": {}}, wait=0)
@@ -282,6 +286,7 @@ class BrowserEvidenceTests(Runs):
     @unittest.skipUnless(POSIX, "mode bits are POSIX")
     def test_a_new_browser_scan_folder_is_private(self):
         from badtoken.browser.state import Scan
+        os.chmod(self.browser, 0o775)  # shared (F13-2: in a private folder the umask decides)
         with umask(0o002):
             scan = Scan({"profile": "custom", "limit": 1, "framework": "garak", "target": "http://127.0.0.1:3000",
                          "marker": "BT_X", "redact_literals": [], "retention_days": 1}, self.browser)
@@ -334,12 +339,14 @@ class EventLogWriteTests(Runs):
 
 @unittest.skipUnless(POSIX, "mode bits are POSIX")
 class PrivateRunFolderTests(unittest.TestCase):
-    """F12-3: run folders are created readable by this account only, whatever the umask."""
+    """F12-3: run folders in a shared runs directory are created readable by this account only, whatever the umask
+    (F13-2: in a private one the umask decides; see test_runs_root_r13)."""
 
     def test_a_pipeline_run_folder_is_private(self):
         from badtoken.config import validate_config
         from badtoken.pipeline import run_pipeline
         with tempfile.TemporaryDirectory() as directory, umask(0o002):
+            os.chmod(directory, 0o775)
             config = validate_config({"target": {"model": "fixture"}, "garak": {"enabled": False},
                                       "pyrit": {"adaptive": False}, "output": directory})
             with patch("badtoken.pipeline.preflight", return_value={}), \
@@ -352,6 +359,7 @@ class PrivateRunFolderTests(unittest.TestCase):
         from badtoken.assessment import Assessment
         from test_identity_grouping import WeakPromptTarget, pool
         with tempfile.TemporaryDirectory() as root, umask(0o002):
+            os.chmod(root, 0o775)
             Assessment(pool(), WeakPromptTarget(), Path(root) / "a", request_budget=6, policy="fixed").run()
             self.assertEqual(mode(Path(root) / "a"), 0o700)
 
