@@ -365,6 +365,27 @@ test('ATLAS across runs: flagged only for candidate or review states, and sub-te
   assert.doesNotMatch(page, /t\.findings \? <span/);
 });
 
+test('a run selected right after launch retries its view and stream with a bounded backoff', () => {
+  assert.equal(RQ.runRetryDelay(404, 0), RQ.RUN_RETRY_DELAYS[0]);
+  assert.equal(RQ.runRetryDelay(404, RQ.RUN_RETRY_DELAYS.length - 1), RQ.RUN_RETRY_DELAYS.at(-1));
+  assert.equal(RQ.runRetryDelay(404, RQ.RUN_RETRY_DELAYS.length), null, 'bounded');
+  assert.equal(RQ.runRetryDelay(500, 0), null, 'only a run not found yet is retried');
+  assert.equal(RQ.runRetryDelay(null, 0), null);
+  assert.ok(RQ.RUN_RETRY_DELAYS.every((d, i, all) => d > 0 && (i === 0 || d >= all[i - 1])));
+  assert.ok(RQ.RUN_POLL_RETRIES > 0 && RQ.RUN_POLL_RETRIES <= 30);
+  const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
+  const loadView = app.slice(app.indexOf('const loadView'), app.indexOf('const loadRuns'));
+  assert.match(loadView, /runRetryDelay\(r\.status, state\.view\)/);
+  const loadRuns = app.slice(app.indexOf('const loadRuns'), app.indexOf('const loadHistory'));
+  assert.match(loadRuns, /state\.poll < RUN_POLL_RETRIES && list\.some\(\(r\) => r\.run_id === state\.run\)/);
+  assert.match(app, /source\.readyState !== EventSource\.CLOSED/);
+  assert.match(app, /setStreamKey\(\(k\) => k \+ 1\)/);
+  assert.match(app, /state\.timers\.forEach\(clearTimeout\)/);
+  assert.match(app, /setConn\("unavailable"\)/);
+  const live = fs.readFileSync(path.join(__dirname, '../src/views/Live.tsx'), 'utf8');
+  assert.match(live, /unavailable: "/);
+});
+
 test('candidate findings are the three not-yet-confirmed states; rejected and inconclusive are neither', () => {
   eq(SP.findingCounts(['candidate', 'automatically_detected', 'requires_review', 'reproduced', 'independently_confirmed', 'rejected', 'inconclusive']),
     { verified: 2, candidates: 3, rejected: 2 });

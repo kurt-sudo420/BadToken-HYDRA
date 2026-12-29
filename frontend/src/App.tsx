@@ -6,7 +6,7 @@ import { filterRuns, observations, parseFilters, serializeFilters, summarizeView
 import type { ResearchIndex, Study } from "./lib/research";
 import type { PanelState } from "./components/charts";
 import { usePrefs } from "./lib/prefs";
-import { newestOnly, runsFrom } from "./lib/requests";
+import { RUN_POLL_RETRIES, RUN_RETRY_DELAYS, newestOnly, runRetryDelay, runsFrom } from "./lib/requests";
 import { RunWorkspace, RUN_TABS } from "./pages/RunWorkspace";
 import { Overview } from "./pages/Overview";
 import { Assessments } from "./pages/Assessments";
@@ -86,6 +86,9 @@ export default function App() {
   const lastSeq = useRef(0);
   // Only the newest view request may answer: a slow view for run A never replaces run B's.
   const viewRequest = useRef(newestOnly());
+  // Retries for a run whose manifest or event log does not exist yet (just launched): per selected run.
+  const retry = useRef<{ run: string | null; view: number; stream: number; poll: number; viewMissing: boolean; streamClosed: boolean; timers: ReturnType<typeof setTimeout>[] }>(
+    { run: null, view: 0, stream: 0, poll: 0, viewMissing: false, streamClosed: false, timers: [] });
 
   useEffect(() => { const d = document.documentElement.dataset; d.theme = prefs.theme; d.density = prefs.density; d.motion = prefs.reducedMotion ? "reduced" : "full"; }, [prefs.theme, prefs.density, prefs.reducedMotion]);
   useEffect(() => { setMenuOpen(false); mainRef.current?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, [path]);
@@ -95,9 +98,18 @@ export default function App() {
     const newest = viewRequest.current();
     try {
       const r = await fetch(`/api/runs/${encodeURIComponent(id)}/view`);
-      if (!r.ok) throw new Error(`The server returned ${r.status} for this run.`);
+      if (!r.ok) {
+        const state = retry.current;
+        if (r.status === 404 && newest() && state.run === id) {
+          state.viewMissing = true;
+          const delay = runRetryDelay(r.status, state.view);
+          // Just launched: the run is listed before its manifest is written. Keep "Loading" and try again.
+          if (delay != null) { state.view += 1; state.timers.push(setTimeout(() => { if (retry.current.run === id) loadView(id); }, delay)); return; }
+        }
+        throw new Error(`The server returned ${r.status} for this run.`);
+      }
       const body: View = await r.json();
-      if (newest()) { setView(body); setViewError(null); }
+      if (newest()) { setView(body); setViewError(null); if (retry.current.run === id) retry.current.viewMissing = false; }
     } catch (e) { if (newest()) setViewError(e instanceof Error ? e.message : String(e)); }
   }, []);
   const loadRuns = useCallback(async () => {
@@ -108,10 +120,19 @@ export default function App() {
       if ("error" in listed) { setViewError(listed.error); return; }
       const list = listed.runs;
       setRuns(list);
+      // A run whose view or stream was not found yet, and whose backoff is spent: retry while the list still has it.
+      const state = retry.current;
+      const spent = (n: number) => n >= RUN_RETRY_DELAYS.length;
+      const stream = state.streamClosed && spent(state.stream), viewOnly = state.viewMissing && spent(state.view);
+      if (state.run && (stream || viewOnly) && state.poll < RUN_POLL_RETRIES && list.some((r) => r.run_id === state.run)) {
+        state.poll += 1;
+        if (stream) setStreamKey((k) => k + 1);  // reopens the stream and reloads the view
+        else loadView(state.run);
+      }
       setRunId((current) => current ?? list[0]?.run_id ?? null);
       if (!list.length) setViewError("No assessments in this runs directory yet. Start one with New scan, or with: badtoken run <config>");
     } catch { setBackend("unreachable"); setViewError("Cannot reach the dashboard server. Is `badtoken dashboard` still running?"); }
-  }, []);
+  }, [loadView]);
   const loadHistory = useCallback(async () => {
     try {
       const r = await fetch("/api/history");
@@ -152,12 +173,24 @@ export default function App() {
 
   useEffect(() => {
     if (report || !runId) return;
-    setEvents([]); setView(null); lastSeq.current = 0; setConn("connecting");
+    setEvents([]); setView(null); setViewError(null); lastSeq.current = 0; setConn("connecting");
+    const state = retry.current;
+    if (state.run !== runId) Object.assign(state, { run: runId, view: 0, stream: 0, poll: 0 });
+    state.viewMissing = false; state.streamClosed = false;
     loadView(runId);
     // EventSource reconnects by itself and resends Last-Event-ID, so progress history survives a dropped tunnel.
+    // It gives up for good after a non-200 answer (a run listed before its event log exists answers 404):
+    // then this effect reopens it with a bounded backoff, and later only from the run-list poll.
     const source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);
-    source.addEventListener("open", () => setConn("live"));
-    source.addEventListener("error", () => setConn((c) => (c === "ended" ? c : "reconnecting")));
+    source.addEventListener("open", () => { setConn("live"); state.streamClosed = false; });
+    source.addEventListener("error", () => {
+      setConn((c) => (c === "ended" ? c : "reconnecting"));
+      if (source.readyState !== EventSource.CLOSED || state.run !== runId) return;
+      state.streamClosed = true;
+      const delay = runRetryDelay(404, state.stream);
+      if (delay != null) { state.stream += 1; state.timers.push(setTimeout(() => { if (retry.current.run === runId) setStreamKey((k) => k + 1); }, delay)); }
+      else if (state.poll >= RUN_POLL_RETRIES) setConn("unavailable");  // every retry spent: say so, never "reconnecting" forever
+    });
     source.addEventListener("hydra", (message) => {
       const event: HEvent = JSON.parse((message as MessageEvent).data);
       if (event.seq <= lastSeq.current) return;
@@ -166,7 +199,7 @@ export default function App() {
       if (event.type === "stage_finished" || event.type === "run_finished") loadView(runId);
     });
     source.addEventListener("end", () => { setConn("ended"); source.close(); loadView(runId); });
-    return () => source.close();
+    return () => { source.close(); state.timers.forEach(clearTimeout); state.timers = []; };
   }, [report, runId, loadView, streamKey]);
 
   const refresh = useCallback(async () => {
