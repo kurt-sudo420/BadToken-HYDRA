@@ -169,7 +169,7 @@ def garak_stage(c, target, directory):
     target = dict(target, revision=c.get("experiment", {}).get("model_revision"))
     if c["garak"].get("reuse_from"):
         return reused_garak(c["garak"]["reuse_from"], target, directory)
-    from .garak_adapter import collect, coverage_failures, finalize, remaining_probes, scan
+    from .garak_adapter import collect, coverage_failures, finalize, prior_exhaustion, remaining_probes, scan
     options = dict(c["garak"], progress_interval=c["orchestration"].get("progress_interval", 30))
     resume = c.get("_resume")
     owed = None
@@ -184,8 +184,11 @@ def garak_stage(c, target, directory):
         result = scan(target, options, directory / "garak")
     elif not owed:
         # Nothing is owed: every queued probe was evaluated or failed on its own.
-        result = finalize(collect(directory / "garak", options.get("max_report_hits", 1000), excluded), target,
-                          options, directory / "garak")
+        summary = collect(directory / "garak", options.get("max_report_hits", 1000), excluded)
+        if summary is not None and (block := prior_exhaustion(directory / "garak", summary)):
+            # The earlier scan crashed on its last queued probe and was kept as complete; keep that verdict.
+            summary.update(completed=True, exhausted=block)
+        result = finalize(summary, target, options, directory / "garak")
         result["resumed"] = {"probes_run": 0}
         if not result["rows"]:
             raise StageError("The earlier Garak scan evaluated nothing and nothing is left to continue; "

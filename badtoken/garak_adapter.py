@@ -645,6 +645,30 @@ def scan(target, options, directory, resume=None):
     return summary
 
 
+def prior_exhaustion(directory, summary):
+    """The exhausted block of the summary already saved in directory, when it still describes summary.
+
+    A scan that crashed on its last queued probe ends completed, with an exhausted block (see scan). A
+    resume that owes nothing rebuilds the summary from Garak's reports with collect(), which sees only a
+    last segment that never completed; this restores the earlier verdict as long as the probe it names is
+    still the one the last segment stopped at.
+    """
+    try:
+        saved = json.loads((Path(directory) / "summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    block = saved.get("exhausted") if isinstance(saved, dict) and saved.get("completed") is True else None
+    if not isinstance(block, dict) or not summary.get("segments"):
+        return None
+    last = summary["segments"][-1]["segment"]
+    stopped = [entry for entry in summary["coverage"].get("not_evaluated", [])
+               if entry.get("segment") == last and entry.get("status") == "stopped"]
+    reached = all(entry.get("status") != "not_reached" for entry in summary["coverage"].get("not_evaluated", []))
+    if reached and [entry["probe"] for entry in stopped] == [block.get("stopped_at")]:
+        return block
+    return None
+
+
 def partial_summary(directory):
     """Keep whatever evaluations Garak wrote before it failed or was stopped."""
     summary = collect(directory, excluded=prior_excluded(directory))
