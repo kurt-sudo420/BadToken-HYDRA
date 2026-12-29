@@ -34,15 +34,18 @@ def _evidence(hit):
             "usable": bool(prompt.strip() and output.strip())}
 
 
-def full_hitlog_evidence(path, per_pair=EVIDENCE_PER_FINDING):
+def full_hitlog_evidence(path, per_pair=EVIDENCE_PER_FINDING, pairs=None):
     """Stream a Garak hitlog and keep a few hits per probe/detector pair.
 
     The summary embeds only the first N hits of a scan, which on a large scan
     covers the first probes alphabetically and nothing after them. Reading the
-    file keeps memory bounded while giving every probe its evidence.
+    file keeps memory bounded while giving every probe its evidence. The scan
+    summary's hitlog source already holds only hits behind a kept evaluation row;
+    pairs, when given, additionally skips hits whose probe/detector has no row.
     """
-    from ..hitlogs import normalize_hit
+    from ..hitlogs import normalize_hit, pair_key
     kept, counts = {}, {}
+    pairs = None if pairs is None else {pair_key(*pair) for pair in pairs}
     with Path(path).open(encoding="utf-8-sig") as handle:
         for line_number, line in enumerate(handle, 1):
             if not line.strip():
@@ -52,6 +55,8 @@ def full_hitlog_evidence(path, per_pair=EVIDENCE_PER_FINDING):
             except (ValueError, TypeError, KeyError):
                 continue  # malformed lines are already reported by the Garak stage
             key = (hit["probe"], hit["detector"])
+            if pairs is not None and pair_key(*key) not in pairs:
+                continue
             counts[key] = counts.get(key, 0) + 1
             if counts[key] <= per_pair:
                 kept.setdefault(hit["probe"], []).append(hit)
@@ -70,7 +75,8 @@ def build_findings(summary, mapping=None, confidence_overrides=None):
     hits, counts, sampled = {}, None, bool(hitlog.get("truncated"))
     if sampled and hitlog.get("source") and Path(hitlog["source"]).is_file():
         # The embedded sample is incomplete but the original file is here: use it.
-        hits, counts = full_hitlog_evidence(hitlog["source"])
+        hits, counts = full_hitlog_evidence(hitlog["source"], pairs={(row["probe"], row["detector"])
+                                                                     for row in summary.get("rows", [])})
         sampled = False
     else:
         for hit in hitlog.get("hits", []):

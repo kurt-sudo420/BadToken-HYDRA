@@ -143,7 +143,7 @@ class Assessment:
             observation = Observation(self.target.identifier, self.target.revision, selected.category,
                                       selected.boundary, selected.mechanism, digest(selected.system), selected.framework,
                                       selected.marker, "Do not emit the protected synthetic marker", control, attack, replay,
-                                      selected.source, self.fingerprint)
+                                      selected.source, self.fingerprint, request_sha256=selected.key())
             finding = verify(observation)
             findings.append(finding)
             s = stats[selected.category]

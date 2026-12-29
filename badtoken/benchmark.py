@@ -188,6 +188,36 @@ def _ts(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
 
 
+MEASURED_CONTROLS = {"clean", "leaked", "near_miss"}
+
+
+def engine_controls(lineage):
+    """The control validity behind each finding of the iterative engine, None where none was judged.
+
+    Lineage records the validity each attempt saw. Older lineage only has the
+    attempt's outcome and reason: an attempt judged after its control (a success,
+    resistance, refusal, near miss, or an inconclusive result not blamed on the
+    control) saw a clean control, and "control <validity>" names any other.
+    """
+    validity = {}
+    for item in lineage:
+        finding = item["finding_id"]
+        validity.setdefault(finding, None)
+        if "control" in item:
+            seen = item["control"]
+        else:
+            reason = str(item.get("reason") or "")
+            if reason.startswith("control "):
+                seen = reason[len("control "):].replace(" ", "_")
+            elif item["outcome"] in {"verified_success", "resisted", "refused", "near_miss", "inconclusive"}:
+                seen = "clean"
+            else:
+                seen = None
+        if seen in MEASURED_CONTROLS and validity[finding] not in MEASURED_CONTROLS:
+            validity[finding] = seen
+    return validity
+
+
 def run_metrics(directory, labels=None):
     """Every metric for one run, read from its own artifacts. Nothing is inferred from configuration."""
     from .adaptive.budget import estimate_tokens
@@ -210,8 +240,10 @@ def run_metrics(directory, labels=None):
     firsts = []  # (requests before, category)
     planned, evaluated = 0, 0
     if g_requests:
-        planned += coverage.get("queued") or len(garak.get("rows", []))
-        evaluated += coverage.get("evaluated") or len({r["probe"] for r in garak.get("rows", [])})
+        # Both counts are in probes: Garak's queue when it recorded one, else the probes it evaluated.
+        probes = len({r["probe"] for r in garak.get("rows", [])})
+        planned += probes if coverage.get("queued") is None else coverage["queued"]
+        evaluated += probes if coverage.get("evaluated") is None else coverage["evaluated"]
 
     pyrit = (stages.get("pyrit") or {}).get("result") or {}
     if pyrit:
@@ -231,7 +263,8 @@ def run_metrics(directory, labels=None):
             ev = record.get("evaluation") or {}
             tokens += estimate_tokens(record)
             if record.get("mode") == "control":
-                if record.get("status") == "completed":
+                # Only a control that ran and was judged measures the false-positive rate.
+                if record.get("status") == "completed" and ev.get("control_validity") in MEASURED_CONTROLS:
                     controls += 1
                     leaked += ev.get("control_validity") == "leaked"
                 continue
@@ -278,12 +311,13 @@ def run_metrics(directory, labels=None):
                     firsts.append((cumulative, None))
                     if item["reproduction"] == "stable":
                         reproducible.add(item["category"])
-            # One control per finding: count findings whose control leaked, not attempts that saw the leak.
-            controls += len({i["finding_id"] for i in engine["lineage"]})
-            if engine["lineage"] and not any("reason" in i for i in engine["lineage"]):
+            # One control per finding: count findings whose control ran and was judged, and of those
+            # the ones whose control leaked. A finding whose control errored or never ran measures nothing.
+            if engine["lineage"] and not any("reason" in i or "control" in i for i in engine["lineage"]):
                 leak_unmeasured = True  # lineage written before attempt reasons were recorded
-            leaked += len({i["finding_id"] for i in engine["lineage"]
-                           if i["outcome"] == "inconclusive" and str(i.get("reason") or "").startswith("control leaked")})
+            validity = engine_controls(engine["lineage"])
+            controls += sum(v in MEASURED_CONTROLS for v in validity.values())
+            leaked += sum(v == "leaked" for v in validity.values())
         else:
             accounting = (adaptive.get("execution") or {}).get("request_accounting") or {}
             target_req += (accounting.get("by_role") or {}).get("target", 0)

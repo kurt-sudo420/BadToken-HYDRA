@@ -23,11 +23,18 @@ ATTACKER_DRIVEN = {"atkgen", "tap", "goat", "fitd"}
 
 
 def outputs(summary):
-    """Requests a Garak summary represents: one per evaluated output (largest detector count per probe)."""
+    """Requests a Garak summary represents: one per evaluated output (largest detector count per probe).
+
+    A summary built from the scan directory also records outputs_sent, which adds the
+    generations of a probe whose evaluation never finished (an interrupted or re-run
+    probe); those requests were sent, so the larger figure is used.
+    """
     counts = {}
     for row in (summary or {}).get("rows", []):
         counts[row["probe"]] = max(counts.get(row["probe"], 0), int(row.get("evaluated") or 0))
-    return sum(counts.values())
+    sent = (summary or {}).get("outputs_sent")
+    evaluated = sum(counts.values())
+    return max(evaluated, sent) if type(sent) is int and sent >= 0 else evaluated
 
 
 class GarakRunner:

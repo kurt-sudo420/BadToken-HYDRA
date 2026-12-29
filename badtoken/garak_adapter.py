@@ -15,13 +15,14 @@ import socket
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from .config import api_key
 from .console import duration, last_line
 from .errors import StageError
 from .process import run_logged, tail
 from .reports import GarakEvalTail, summarize_garak, write_json
-from .hitlogs import attach_hitlog
+from .hitlogs import attach_hitlog, iter_hitlog, pair_key
 from .hydra import events
 
 
@@ -82,6 +83,8 @@ LOAD_FAILED = re.compile(r"failed to load probe (?:probes\.)?(\S+)")
 DETECTOR_FAILED = re.compile(r"detector load failed: ([\w.]+)")
 EXCEPTION = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt)\b[^\r\n]*)$", re.M)
 STOPPED = {"stopped", "load_failed", "not_reached"}
+PART = re.compile(r"scan\.part(\d+)\.report\.jsonl")
+PART_LOG = re.compile(r"(?:console|command)\.part(\d+)\.(?:log|json)")
 REASONS = {
     "inactive": ("Garak marks every probe in this family inactive, and it stops the whole scan when a family "
                  "selects nothing. Name a probe in full (for example {clause}.<ClassName>) to run it."),
@@ -103,14 +106,28 @@ def short_name(probe):
     return probe[len("probes."):] if probe.startswith("probes.") else probe
 
 
+def detector_name(name):
+    """Compare detector names whether or not a Garak version prefixes them."""
+    return pair_key("", name)[1]
+
+
 def read_segment(report):
-    """What one Garak process queued and what it evaluated, from its native report."""
+    """What one Garak process queued and what it evaluated, from its native report.
+
+    Garak writes a probe's scored attempts (status 2, carrying every detector's
+    results) before its evaluation rows, one row per detector. In a process that
+    did not finish, the last probe with rows counts as evaluated only when every
+    detector its scored attempts name has a row; otherwise it is listed in
+    "partial" (its evaluation stopped between detectors). When a report records
+    no scored attempts, any evaluation row counts, as before.
+    """
     state = {"report": str(report), "exists": Path(report).is_file(), "completed": False, "queue": None,
-             "evaluated": [], "run_id": None}
+             "evaluated": [], "partial": {}, "run_id": None, "outputs": {}}
     if not state["exists"]:
         return state
+    rows, expected, order, attempts = {}, {}, [], {}
     with Path(report).open(encoding="utf-8") as handle:
-        for line in handle:
+        for line_number, line in enumerate(handle, 1):
             try:
                 item = json.loads(line)
             except ValueError:
@@ -122,10 +139,31 @@ def read_segment(report):
                 state["run_id"] = item.get("run")
             elif kind == "start_run setup" and isinstance(item.get("transient.active_probes"), list):
                 state["queue"] = [short_name(str(name)) for name in item["transient.active_probes"]]
-            elif kind == "eval" and isinstance(item.get("probe"), str) and item["probe"] not in state["evaluated"]:
-                state["evaluated"].append(item["probe"])
+            elif kind == "attempt" and isinstance(item.get("probe_classname"), str):
+                probe = short_name(item["probe_classname"])
+                outputs = item.get("outputs")
+                if isinstance(outputs, list):
+                    # Status-1 and status-2 entries describe one attempt; count its outputs once.
+                    key = (probe, str(item.get("uuid") or f"line-{line_number}"))
+                    attempts[key] = max(attempts.get(key, 0), len(outputs))
+                if item.get("status") == 2 and isinstance(item.get("detector_results"), dict):
+                    expected.setdefault(probe, set()).update(detector_name(d) for d in item["detector_results"])
+            elif kind == "eval" and isinstance(item.get("probe"), str):
+                if item["probe"] not in rows:
+                    order.append(item["probe"])
+                rows.setdefault(item["probe"], set()).add(detector_name(item.get("detector")))
             elif kind == "completion":
                 state["completed"] = True
+    for probe in order:
+        missing = sorted(expected.get(short_name(probe), set()) - rows[probe])
+        # Garak stops a whole process when an evaluation raises, so only the last probe an
+        # unfinished process wrote rows for can have stopped between detectors.
+        if missing and not state["completed"] and probe == order[-1]:
+            state["partial"][probe] = {"evaluated": sorted(rows[probe]), "missing": missing}
+        else:
+            state["evaluated"].append(probe)
+    for (probe, _), count in attempts.items():
+        state["outputs"][probe] = state["outputs"].get(probe, 0) + count
     return state
 
 
@@ -161,7 +199,13 @@ def segment_gaps(state, text, log, finished):
         if probe in remaining:
             continue
         if probe == stopped_at:
-            entries.append({"probe": probe, "status": "stopped", "reason": stop_reason(text, log)})
+            reason = stop_reason(text, log)
+            partial = state.get("partial", {}).get(probe)
+            if partial:
+                reason += (f" Its evaluation stopped after {len(partial['evaluated'])} of "
+                           f"{len(partial['evaluated']) + len(partial['missing'])} detectors "
+                           f"(missing: {', '.join(partial['missing'])}).")
+            entries.append({"probe": probe, "status": "stopped", "reason": reason})
         elif probe in load_failed:
             entries.append({"probe": probe, "status": "load_failed", "reason": REASONS["load_failed"].format(log=log)})
         else:
@@ -183,37 +227,110 @@ def drop_inactive(spec, text):
 
 
 def merge_hitlogs(directory, parts, limit):
-    """One hitlog view over every segment; each segment is still checked against its own Garak run."""
+    """One hitlog view over every segment, holding only hits behind a kept evaluation row.
+
+    Each segment's hitlog was read with a filter that accepts a hit only when its
+    probe/detector has an evaluation row kept from that segment. Garak writes a
+    detector's hits before its evaluation row, so hits of an interrupted probe
+    (or of an earlier attempt at a probe a later segment re-ran) are excluded and
+    counted as unevaluated_hits. When more than one segment wrote a hitlog, or a
+    hit was excluded, the accepted lines are written to scan.combined.hitlog.jsonl;
+    Garak's own files are never changed.
+    """
     logs = [part for part in parts if part.get("hitlog")]
     if not logs:
         return None
-    if len(logs) == 1:
-        return logs[0]["hitlog"]
-    combined = Path(directory) / "scan.combined.hitlog.jsonl"
-    with combined.open("w", encoding="utf-8") as out:
-        for part in logs:
-            text = Path(part["hitlog"]["source"]).read_text(encoding="utf-8-sig")
-            out.write(text if text.endswith("\n") or not text else text + "\n")
-    hits = [hit for part in logs for hit in part["hitlog"]["hits"]][:limit]
-    total = sum(part["hitlog"]["total_hits"] for part in logs)
-    first = logs[0]["hitlog"]
-    return dict(first, source=str(combined.resolve()), sources=[part["hitlog"]["source"] for part in logs],
-                hits=hits, total_hits=total, embedded_hits=len(hits), truncated=total > len(hits),
-                run_ids=sorted({run for part in logs for run in part["hitlog"]["run_ids"]}),
-                parse_errors=[error for part in logs for error in part["hitlog"]["parse_errors"]],
-                unidentified_hits=sum(part["hitlog"]["unidentified_hits"] for part in logs),
-                identity_verified=all(part["hitlog"].get("identity_verified") for part in logs))
+    mismatches = []
+    for part in parts:
+        found = part.get("accepted_counts", Counter())
+        for row in part["rows"]:
+            if found[pair_key(row["probe"], row["detector"])] != row["failed"]:
+                mismatches.append({"probe": row["probe"], "detector": row["detector"], "segment": part["number"],
+                                   "error": "Hitlog hit count differs from recorded evaluation",
+                                   "expected": row["failed"], "found": found[pair_key(row["probe"], row["detector"])]})
+    filtered = any(part["hitlog"].get("unevaluated_hits") for part in logs)
+    if len(logs) == 1 and not filtered:
+        hitlog = dict(logs[0]["hitlog"])
+    else:
+        combined = Path(directory) / "scan.combined.hitlog.jsonl"
+        with combined.open("w", encoding="utf-8") as out:
+            for part in logs:
+                for _, line, hit, _ in iter_hitlog(part["hitlog"]["source"]):
+                    if hit is not None and pair_key(hit["probe"], hit["detector"]) in part["kept_pairs"]:
+                        out.write(line if line.endswith("\n") else line + "\n")
+        hits = [hit for part in logs for hit in part["hitlog"]["hits"]][:limit]
+        total = sum(part["hitlog"]["total_hits"] for part in logs)
+        hitlog = dict(logs[0]["hitlog"], source=str(combined.resolve()),
+                      sources=[part["hitlog"]["source"] for part in logs],
+                      hits=hits, total_hits=total, embedded_hits=len(hits), truncated=total > len(hits),
+                      run_ids=sorted({run for part in logs for run in part["hitlog"]["run_ids"]}),
+                      parse_errors=[dict(error, segment=part["number"]) if len(parts) > 1 else error
+                                    for part in logs for error in part["hitlog"]["parse_errors"]],
+                      unidentified_hits=sum(part["hitlog"]["unidentified_hits"] for part in logs),
+                      identity_verified=all(part["hitlog"].get("identity_verified") for part in logs))
+    hitlog["unevaluated_hits"] = sum(part["hitlog"].get("unevaluated_hits", 0) for part in logs)
+    hitlog["unevaluated_by_pair"] = [dict(entry, segment=part["number"]) for part in logs
+                                     for entry in part["hitlog"].get("unevaluated_by_pair", [])]
+    for key in ("unevaluated_run_ids", "unevaluated_unidentified"):
+        hitlog.pop(key, None)
+    hitlog["parse_errors"] = list(hitlog["parse_errors"]) + mismatches
+    hitlog["counts_verified"] = not hitlog["parse_errors"]
+    if hitlog["unevaluated_hits"]:
+        hitlog["note"] += (f" {hitlog['unevaluated_hits']} hit(s) are excluded because their probe/detector has no "
+                           "evaluation row kept from the same segment: the evaluation did not finish there, or a "
+                           "later segment re-ran the probe (see unevaluated_by_pair).")
+    return hitlog
+
+
+def segment_number(prefix):
+    return 1 if prefix == "scan" else int(prefix[len("scan.part"):])
 
 
 def segment_files(directory):
-    """Native report prefixes in run order: scan, scan.part2, scan.part3, ..."""
+    """Native report prefixes in run order: scan, scan.part2, scan.part3, ...
+
+    A segment that wrote no report (Garak failed before starting) leaves a gap
+    in the numbering; the segments around it are still listed.
+    """
     directory = Path(directory)
     names = ["scan"] if (directory / "scan.report.jsonl").is_file() else []
-    index = 2
-    while (directory / f"scan.part{index}.report.jsonl").is_file():
-        names.append(f"scan.part{index}")
-        index += 1
-    return names
+    numbers = sorted(int(match.group(1)) for path in directory.glob("scan.part*.report.jsonl")
+                     if (match := PART.fullmatch(path.name)) and int(match.group(1)) >= 2)
+    return names + [f"scan.part{number}" for number in numbers]
+
+
+def next_segment_number(directory):
+    """The first segment number no earlier attempt has used for a report, log or command."""
+    directory = Path(directory)
+    used = [0]
+    if any((directory / name).exists() for name in ("scan.report.jsonl", "console.log", "command.json")):
+        used.append(1)
+    for path in directory.iterdir() if directory.is_dir() else ():
+        match = PART.fullmatch(path.name) or PART_LOG.fullmatch(path.name)
+        if match:
+            used.append(int(match.group(1)))
+    return max(used) + 1
+
+
+def set_aside_failed_start(directory):
+    """Keep the log and command of an earlier attempt that wrote no report before starting again.
+
+    Scanning from the start writes console.log and command.json; an earlier
+    attempt that failed before Garak wrote its report left its only record there.
+    """
+    directory = Path(directory)
+    if (directory / "scan.report.jsonl").exists():
+        return
+    old = [name for name in ("console.log", "command.json") if (directory / name).exists()]
+    if not old:
+        return
+    attempt = 1
+    while any((directory / f"{stem}.attempt{attempt}{suffix}").exists()
+              for stem, suffix in (("console", ".log"), ("command", ".json"))):
+        attempt += 1
+    for name in old:
+        stem, suffix = name.split(".", 1)
+        (directory / name).replace(directory / f"{stem}.attempt{attempt}.{suffix}")
 
 
 def collect(directory, limit=1000, excluded=(), outcome=None):
@@ -227,17 +344,12 @@ def collect(directory, limit=1000, excluded=(), outcome=None):
     if not prefixes:
         return None
     parts, gaps, queued = [], [], []
-    for number, prefix in enumerate(prefixes, 1):
+    for index, prefix in enumerate(prefixes):
+        number = segment_number(prefix)
         report = directory / f"{prefix}.report.jsonl"
         log = directory / ("console.log" if number == 1 else f"console.part{number}.log")
         state, part = read_segment(report), summarize_garak(report)
-        hitlog = directory / f"{prefix}.hitlog.jsonl"
-        if hitlog.is_file():
-            try:
-                attach_hitlog(part, hitlog, limit)
-            except (OSError, ValueError) as exc:
-                part.setdefault("parse_errors", []).append({"hitlog": str(hitlog), "error": str(exc)})
-        last = number == len(prefixes)
+        last = index == len(prefixes) - 1
         entries, remaining = segment_gaps(state, console_text(log), log.name, state["completed"])
         if last and remaining:
             cause = (outcome or {}).get("cause") or "the scan was interrupted or stopped"
@@ -245,32 +357,78 @@ def collect(directory, limit=1000, excluded=(), outcome=None):
                         for probe in remaining]
         gaps += [dict(entry, segment=number) for entry in entries]
         queued += [probe for probe in state["queue"] or [] if probe not in queued]
-        parts.append(dict(part, state=state, console=str(log)))
-    summary = {key: value for key, value in parts[0].items() if key not in {"state", "console", "hitlog"}}
+        parts.append(dict(part, state=state, console=str(log), number=number, prefix=prefix))
+    # A probe re-run in a later segment is described by the latest segment that evaluated it, so
+    # each probe/detector has one row (garak_compare and the views index rows by that pair).
+    latest = {}
+    for index, part in enumerate(parts):
+        for row in part["rows"]:
+            latest[row["probe"]] = index
+    superseded = 0
+    for index, part in enumerate(parts):
+        kept = [row for row in part["rows"] if latest[row["probe"]] == index]
+        superseded += len(part["rows"]) - len(kept)
+        part["all_rows"], part["rows"] = part["rows"], kept
+        part["kept_pairs"] = {pair_key(row["probe"], row["detector"]) for row in kept}
+        hitlog = directory / f"{part['prefix']}.hitlog.jsonl"
+        if hitlog.is_file():
+            counts = part["accepted_counts"] = Counter()
+
+            def accept(hit, pairs=part["kept_pairs"], counts=counts):
+                pair = pair_key(hit["probe"], hit["detector"])
+                if pair in pairs:
+                    counts[pair] += 1
+                    return True
+                return False
+            try:
+                attach_hitlog(part, hitlog, limit, accept)
+            except (OSError, ValueError) as exc:
+                part.pop("accepted_counts", None)
+                part.setdefault("parse_errors", []).append({"hitlog": str(hitlog), "error": str(exc)})
+    summary = {key: value for key, value in parts[0].items()
+               if key not in {"state", "console", "hitlog", "number", "prefix", "kept_pairs", "accepted_counts",
+                              "all_rows"}}
     summary["rows"] = [row for part in parts for row in part["rows"]]
-    summary["parse_errors"] = [dict(error, segment=number) if len(parts) > 1 else error
-                               for number, part in enumerate(parts, 1) for error in part.get("parse_errors", [])]
+    summary["parse_errors"] = [dict(error, segment=part["number"]) if len(parts) > 1 else error
+                               for part in parts for error in part.get("parse_errors", [])]
     summary["completed"] = parts[-1]["state"]["completed"]
     hitlog = merge_hitlogs(directory, parts, limit)
     if hitlog:
         summary["hitlog"] = hitlog
     known = all(part["state"]["queue"] is not None for part in parts)
-    evaluated = {row["probe"] for row in summary["rows"]}
+    # Evaluated means every detector of the probe has a row in the latest segment that evaluated it.
+    evaluated = {probe for probe, index in latest.items() if probe in parts[index]["state"]["evaluated"]}
+    partial = [{"probe": probe, "segment": parts[index]["number"], **parts[index]["state"]["partial"][probe]}
+               for probe, index in latest.items() if probe in parts[index]["state"]["partial"]]
     # A probe retried in a later segment is described by its latest outcome only.
-    latest = {entry["probe"]: entry for entry in gaps if entry["probe"] not in evaluated}
-    gaps = [entry for entry in gaps if latest.get(entry["probe"]) is entry]
-    summary["segments"] = [{"segment": number, "report": part["state"]["report"], "console": part["console"],
+    final = {entry["probe"]: entry for entry in gaps if entry["probe"] not in evaluated}
+    gaps = [entry for entry in gaps if final.get(entry["probe"]) is entry]
+    summary["segments"] = [{"segment": part["number"], "report": part["state"]["report"], "console": part["console"],
                             "garak_run_id": part["state"]["run_id"], "completed": part["state"]["completed"],
                             "queued": len(part["state"]["queue"] or []), "evaluated": len(part["state"]["evaluated"])}
-                           for number, part in enumerate(parts, 1)]
+                           for part in parts]
+    # Requests sent, including generations of a probe whose evaluation never finished: per segment
+    # and probe, the larger of the outputs in its recorded attempts and its evaluated outputs.
+    sent = 0
+    for part in parts:
+        by_probe = dict(part["state"]["outputs"])
+        for row in part["all_rows"]:
+            probe = short_name(row["probe"])
+            by_probe[probe] = max(by_probe.get(probe, 0), int(row.get("evaluated") or 0))
+        sent += sum(by_probe.values())
+    summary["outputs_sent"] = sent
+    if superseded:
+        summary["superseded_rows"] = superseded
     # Coverage compares Garak's own resolved queue with its evaluation rows. Reports that
     # do not record a queue (imports, other versions) get no coverage claim at all.
     summary["coverage"] = {"available": known, "queued": len(queued) if known else None,
                            "evaluated": len(evaluated & set(queued)) if known else len(evaluated),
                            "not_evaluated": gaps if known else [], "excluded": list(excluded),
+                           "partially_evaluated": partial if known else [],
                            "restarts": len(parts) - 1,
                            "note": ("Queued probes are the ones Garak resolved from the selection. A probe that is "
-                                    "not evaluated was never tested; it is not evidence of resistance.")}
+                                    "not evaluated was never tested; it is not evidence of resistance. A partially "
+                                    "evaluated probe has rows for some of its detectors only.")}
     return summary
 
 
@@ -296,7 +454,7 @@ def remaining_probes(directory, retry_failed=False, interrupted=False):
     if not coverage["available"]:
         raise StageError("This Garak report records no probe queue, so the unfinished part cannot be determined; "
                          "start a new run instead of resuming", summary)
-    last = len(summary["segments"])
+    last = summary["segments"][-1]["segment"]
     owed = []
     for gap in coverage["not_evaluated"]:
         in_flight = interrupted and gap["status"] == "stopped" and gap.get("segment") == last
@@ -374,7 +532,9 @@ def scan(target, options, directory, resume=None):
     spec, number, excluded, outcome = selection_spec(options), 1, [], {}
     if resume:
         spec = ",".join("probes." + probe for probe in resume["probes"])
-        number, excluded = len(segment_files(directory)) + 1, list(resume.get("excluded") or [])
+        number, excluded = next_segment_number(directory), list(resume.get("excluded") or [])
+    else:
+        set_aside_failed_start(directory)
     first = number
 
     def finish(message):

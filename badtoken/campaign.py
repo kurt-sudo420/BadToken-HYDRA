@@ -20,7 +20,7 @@ import json
 from pathlib import Path
 
 from .reports import write_json
-from .unified import wilson
+from .unified import pyrit_attack_rows, wilson
 
 SCHEMA = "badtoken.campaign/v1"
 INDEX_COLUMNS = ("run_id", "status", "started_at", "experiment_id", "model_family", "model_size", "model_role",
@@ -48,7 +48,7 @@ def index_run(manifest_path):
     target = m.get("effective_target") or (m.get("config") or {}).get("target") or {}
     rows = _rows(manifest_path.parent)
     garak = [r for r in rows if r.get("framework") == "garak"]
-    pyrit = [r for r in rows if r.get("framework") == "pyrit" and r.get("verdict") != "baseline"]
+    pyrit = pyrit_attack_rows(rows)
     adaptive = m.get("adaptive") or {}
     summary = adaptive.get("summary") or {}
     reproduction = summary.get("reproduction") or {}
