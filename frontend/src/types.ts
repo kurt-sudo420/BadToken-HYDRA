@@ -3,7 +3,9 @@ export type CI = [number, number] | null;
 export interface Rate { numerator: number; denominator: number; value: number | null; ci95: CI; unit: string; definition: string }
 export interface Metric { key: string; label: string; value: number; definition: string; denominator?: number; ci95?: CI }
 export interface Dimension { key: string; score: number; weight: number; contribution: number; rationale: string }
-export interface Evidence { label: string; prompt: string; prompt_excerpt?: string | null; response: string; system?: string; triggers?: string; empty_output?: boolean; near_miss?: { detail: string } | null }
+export interface Evidence { label: string; prompt: string; prompt_excerpt?: string | null; response: string; system?: string; triggers?: string; empty_output?: boolean; near_miss?: { detail: string } | null;
+  /** Browser-scan evidence: what the page rendered from the reply beyond its visible text (dashboard.py). */
+  rendered?: unknown[]; rendered_truncated?: boolean }
 export interface Correlation { id: string; source_id: string; validation_id: string; state: string; justification: string; evidence_refs: string[]; missing_conditions: string[]; different_conditions: string[]; checks: Record<string, boolean> }
 export interface ResearchChart { id: string; title: string; unit: string; definition: string; methodology: string; rows: (Rate & { label: string })[] }
 export interface Objective { id: string; source_finding: string; objective: string; security_boundary: string; system: string; prompt: string; control_prompt: string; success_condition: { description: string; marker: string }; budgets: Record<string, unknown>; target_configuration: Record<string, unknown>; suspected_failure_mechanism?: { hypothesis: string; basis: string }; control_requirements?: string; record_id?: string }
@@ -25,7 +27,9 @@ export interface Detector { detector: string; failed: number; evaluated: number;
 export interface Hit { detector: string; score: number; prompt: string; output: string; triggers: string; goal: string; empty_output: boolean }
 export interface Probe { probe: string; family: string; category: string | null; detectors: Detector[]; primary_detector: string; failed: number; evaluated: number; failure_rate: number | null; ci95: CI; flags: string[]; finding_id: string | null; hits_total: number; hits: Hit[] }
 export interface GarakFamily { family: string; probes: Probe[]; failed: number; evaluated: number; failure_rate: number | null; ci95: CI; flags: string[] }
-export interface Turn { turn: number; prompt: string; response: string; marker_observed?: boolean; near_miss?: { detail: string } | null }
+export interface Turn { turn: number; prompt: string; response: string; marker_observed?: boolean; near_miss?: { detail: string } | null;
+  /** The reply only quoted the marker its own prompt carried, inside a refusal: resistance, not emission (view.py). */
+  refusal_quotes_marker?: boolean }
 export interface Mode {
   mode: string; status: string; verdict: string | null; inconclusive_reason: string | null; outcome: string | null;
   turns_executed: number | null; first_success_turn: number | null; near_miss: { detail: string; turn: number } | null;
@@ -69,7 +73,7 @@ export interface AtlasTechnique { id: string; name: string; parent: string | nul
 export interface AtlasCell { id: string; name: string; status: string; url: string; subtechniques: string[]; max_severity_score: number | null }
 export interface Atlas { version: string; source: string; site: string; retrieved: string; data_note: string; note: string; techniques: AtlasTechnique[]; matrix: { id: string; name: string; techniques: AtlasCell[]; exercised: number }[]; summary: { top_level_total: number; top_level_exercised: number; observed: number; flagged: number; resisted: number; not_evaluated?: number } }
 export interface WrtRow { strategy?: string; surface?: string; trials: number; valid: number; verified: number; rate: number | null; ci95: CI; inconclusive: number; error: number; setup_required: number }
-export interface EvidenceItem { id: string; framework: string; subject: string; family: string; label: string; outcome: string; prompt: string; response: string; link: string }
+export interface EvidenceItem { id: string; framework: string; subject: string; family: string; label: string; outcome: string; prompt: string; response: string; link: string; rendered?: unknown[]; rendered_truncated?: boolean }
 export interface Side { failed: number; evaluated: number; rate: number; ci95?: CI }
 export interface Comparison {
   schema: string; a: RunBrief; b: RunBrief; note: string; comparable: { garak: boolean; pyrit: boolean };
@@ -129,7 +133,7 @@ export interface Investigation {
   finding_id: string; probe: string; category?: string | null; objective_id?: string | null; status: string; evidence: string; recommended_followup: string; limitations: string[]; correlation?: Correlation;
   strategy_plan?: StrategyStep[]; reproduction_scope?: "same_mechanism" | "related_mechanism" | "none";
   verification?: { state: string; modes: { mode: string; replays: number; completed: number; repeated: number; state: string }[]; note: string };
-  modes: Record<string, { result: string; strategy?: string | null; relation?: string | null; attack?: string; timeline?: { turn: number; prompt: string; response: string; marker_observed: boolean }[]; reason?: string; replays?: { replay: number; repeated: boolean; evaluation_status: string }[] }>;
+  modes: Record<string, { result: string; strategy?: string | null; relation?: string | null; attack?: string; timeline?: { turn: number; prompt: string; response: string; marker_observed: boolean; refusal_quotes_marker?: boolean; near_miss?: { detail: string } | null }[]; reason?: string; replays?: { replay: number; repeated: boolean; evaluation_status: string }[] }>;
 }
 export interface Coverage {
   selection: Record<string, unknown>; authorization: { confirmed: boolean; statement: string } | null;

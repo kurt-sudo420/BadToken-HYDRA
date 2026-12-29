@@ -45,7 +45,7 @@ export function Reports() {
           { key: "status", label: "Run status", render: (r) => <Verdict value={r.status ?? null} /> },
           { key: "exp", label: "Export", render: (r) => live ? <span className="flex flex-wrap gap-1.5">
             <a className="tool-btn" href={link(r, "html")} title="Self-contained HTML report (404 if the run has not written one yet)">HTML</a><a className="tool-btn" href={link(r, "json")}>JSON</a><a className="tool-btn" href={link(r, "csv")}>CSV</a></span>
-            : r.run_id === d.view?.run.id ? <span className="flex gap-1.5">{(["json", "csv", "html"] as const).map((f) => <button key={f} type="button" className="tool-btn" onClick={() => exportFindings(d.view!, f, false)}>{f.toUpperCase()}</button>)}</span> : <span className="muted">not embedded</span> },
+            : r.run_id === d.view?.run.id ? <span className="flex gap-1.5">{(["json", "csv", "html"] as const).map((f) => <button key={f} type="button" className="tool-btn" onClick={() => void exportFindings(d.view!, f, false)}>{f.toUpperCase()}</button>)}</span> : <span className="muted">not embedded</span> },
         ]} />
       <footer className="card-foot">Exports escape spreadsheet formulas and render evidence as inert text. Reports render on desktop and mobile; print styles hide navigation.</footer></section>
   </Page>;

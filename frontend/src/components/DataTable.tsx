@@ -76,7 +76,7 @@ export function DataTable<T>({ rows, columns, rowKey, onRowClick, pageSize: page
             {shown.map((r) => {
               const key = rowKey(r);
               return <tr key={key} className={`${onRowClick ? "clickable" : ""} ${activeKey === key ? "is-active" : ""}`} onClick={onRowClick ? () => onRowClick(r) : undefined}
-                tabIndex={onRowClick ? 0 : undefined} onKeyDown={onRowClick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowClick(r); } } : undefined}>
+                tabIndex={onRowClick ? 0 : undefined} onKeyDown={onRowClick ? (e) => { if (e.target !== e.currentTarget) return; /* a checkbox, link or button in the row handles its own keys */ if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowClick(r); } } : undefined}>
                 {selectable && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${key}`} checked={!!selected?.has(key)} onChange={() => toggle(key)} /></td>}
                 {cols.map((c) => <td key={c.key} className={c.align === "right" ? "num text-right" : ""}>{c.render(r)}</td>)}
               </tr>;

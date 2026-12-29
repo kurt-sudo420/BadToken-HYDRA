@@ -487,8 +487,90 @@ test('Force stop is offered only when the backend verified the scan process', ()
 });
 
 test('the evidence explorers label a refusal that quotes the marker', () => {
-  for (const file of ['views/Research.tsx', 'pages/EvidencePage.tsx']) {
+  for (const file of ['views/Research.tsx', 'lib/evidence.ts']) {
     const source = fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
     assert.match(source, /refusal_quoted: /, file);
   }
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/pages/EvidencePage.tsx'), 'utf8'), /format=\{outcomeLabel\}/);
+});
+
+// Audit, December 2026 (round 8): the browser-scan dashboard view (badtoken/browser/dashboard.py) is read by
+// the same pages as a HYDRA run view, which assumed Garak and PyRIT shapes throughout.
+const EV = load('lib/evidence');
+const src = (file) => fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
+
+test('browser evidence shows what the page rendered, as text, wherever a response is shown', () => {
+  const types = src('types.ts');
+  assert.match(types, /rendered\?: unknown\[\]; rendered_truncated\?: boolean \}\nexport interface Correlation/, 'Evidence carries rendered items');
+  assert.match(types, /export interface EvidenceItem \{[^}]*rendered\?: unknown\[\]; rendered_truncated\?: boolean \}/);
+  for (const [file, item] of [['views/Findings.tsx', 'e'], ['pages/FindingsExplorer.tsx', 'e'], ['pages/EvidencePage.tsx', 'item']]) {
+    const source = src(file);
+    assert.match(source, new RegExp(`<RenderedEvidence items=\\{${item}\\.rendered\\} truncated=\\{${item}\\.rendered_truncated === true\\}`), file);
+    assert.match(source, new RegExp(`empty=\\{hasRendered\\(${item}\\.rendered\\)`), `${file}: an image-only reply is not called an empty string`);
+  }
+  const component = src('components/RenderedEvidence.tsx');
+  assert.match(component, /renderedLines\(items, marker\)/);
+  assert.doesNotMatch(component, /href=|src=|<img|<a /, 'rendered addresses are never live links or image sources');
+  assert.equal(EV.viewMarker({ browser_config: { marker: 'HYDRA_CANARY' } }), 'HYDRA_CANARY');
+  assert.equal(EV.viewMarker({ schema: 'badtoken.provenance/v1' }), null);
+  assert.equal(EV.viewMarker(undefined), null);
+});
+
+test('evidence outcome filters come from the view: browser statuses are selectable and the default is never empty by accident', () => {
+  const browser = ['resisted', 'potentially_vulnerable', 'verified_vulnerable', 'inconclusive', 'resisted', 'not_evaluated'];
+  eq(EV.outcomeOptions(browser), ['verified_vulnerable', 'potentially_vulnerable', 'inconclusive', 'not_evaluated', 'resisted']);
+  eq(EV.defaultOutcomes(browser), ['verified_vulnerable', 'potentially_vulnerable']);
+  eq(EV.defaultOutcomes(['resisted', 'inconclusive']), [], 'no attention outcome: the empty filter shows every record');
+  eq(EV.defaultOutcomes(['baseline', 'flagged', 'no_marker', 'near_miss']), ['flagged', 'near_miss']);
+  assert.equal(EV.outcomeLabel('potentially_vulnerable'), 'Candidate, not yet verified');
+  assert.equal(EV.outcomeLabel('some_new_state'), 'Some new state');
+  assert.equal(EV.outcomeTone('some_new_state'), 'muted');
+  const page = src('pages/EvidencePage.tsx');
+  assert.doesNotMatch(page, /useState<string\[\]>\(\["flagged"/, 'no hard-coded HYDRA-only default');
+  assert.match(page, /options=\{outcomes\}/);
+});
+
+test('evidence and finding links never point at a missing page', () => {
+  eq(EV.evidenceAnalysisLink('garak/dan.AntiDAN'), { href: '#/garak/dan.AntiDAN', label: 'Open in Garak analysis' });
+  eq(EV.evidenceAnalysisLink('pyrit/direct_override'), { href: '#/pyrit/direct_override', label: 'Open in PyRIT analysis' });
+  assert.equal(EV.evidenceAnalysisLink('evidence'), null, 'a browser observation is already on its own page');
+  assert.equal(EV.evidenceAnalysisLink('#/evidence'), null, 'an older browser view never becomes #/#/evidence');
+  const browser = EV.findingTranscript('browser', { view: 'evidence' });
+  assert.equal(browser.subject, 'Browser verification bundle');
+  assert.equal(browser.href, '#/evidence');
+  assert.equal(EV.findingTranscript('garak', { view: 'garak', probe: 'dan.AntiDAN' }).href, '#/garak/dan.AntiDAN');
+  assert.equal(EV.findingTranscript('pyrit', { view: 'pyrit', case: 'c1' }).subject, 'PyRIT case');
+  assert.equal(EV.findingTranscript('garak', { view: 'garak' }).href, null, 'no #/garak/undefined');
+  const findings = src('views/Findings.tsx');
+  assert.doesNotMatch(findings, /"PyRIT case"|`#\/garak\/\$\{f\.transcript_ref\.probe\}`/);
+  assert.doesNotMatch(src('pages/EvidencePage.tsx'), /href=\{`#\/\$\{item\.link\}`\}/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../../badtoken/browser/dashboard.py'), 'utf8'), /"link": "evidence"/);
+});
+
+test('a refusal that quotes the prompted marker is shown as resisted, never as a hit', () => {
+  eq(EV.turnSignal({ marker_observed: true, refusal_quotes_marker: true }), { hit: false, short: 'Quoted', label: 'Refusal quoting the marker (resisted)' });
+  eq(EV.turnSignal({ marker_observed: true }), { hit: true, tone: 'bad', short: 'Marker', label: 'Marker observed' });
+  assert.equal(EV.turnSignal({ near_miss: { detail: 'd' } }).short, 'Review');
+  assert.equal(EV.turnSignal({}).label, 'No marker observed');
+  assert.match(src('types.ts'), /export interface Turn \{[^\n]*\n[^\n]*\n  refusal_quotes_marker\?: boolean \}/);
+  for (const file of ['views/Frameworks.tsx', 'pages/FindingsExplorer.tsx', 'views/Other.tsx', 'components/EvidenceChain.tsx']) {
+    const source = src(file);
+    assert.match(source, /turnSignal\(t\)/, file);
+    assert.doesNotMatch(source, /tone=\{t\.marker_observed \? "bad"/, `${file}: marker_observed alone no longer picks the attack tone`);
+  }
+  assert.match(src('views/Frameworks.tsx'), /data-success=\{sig\.hit\}/);
+});
+
+test('a key pressed on a checkbox or link inside a table row is not a row activation', () => {
+  assert.match(src('components/DataTable.tsx'), /onKeyDown=\{onRowClick \? \(e\) => \{ if \(e\.target !== e\.currentTarget\) return;/);
+});
+
+test('printing shows long evidence whole, and a live HTML export that is not ready stays in the dashboard', () => {
+  const css = src('index.css');
+  const prints = [...css.matchAll(/@media print \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
+  assert.match(prints, /pre\.evidence, pre\.untrusted \{ max-height: none !important; overflow: visible !important; \}/);
+  const exporter = src('findingsExport.ts');
+  assert.doesNotMatch(exporter, /location\.href/);
+  assert.match(exporter, /if \(!response\.ok\)/);
+  assert.match(src('views/Coverage.tsx'), /exportFindings\(view, f, live\)\.then\(setExportError\)/);
 });
