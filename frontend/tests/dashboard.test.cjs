@@ -343,10 +343,51 @@ test('rendered evidence becomes plain text lines; malformed entries are dropped 
   assert.doesNotMatch(rendered, /href=|src=|<img|<a /, 'rendered addresses are never live links or image sources');
 });
 
+test('ATLAS across runs: flagged only for candidate or review states, and sub-techniques count toward their parent', () => {
+  assert.equal(P.atlasParent('AML.T0051.000'), 'AML.T0051');
+  assert.equal(P.atlasParent('AML.T0051'), 'AML.T0051');
+  const atlasRuns = [
+    run({ run_id: 'x1', started_at: '2026-12-01T00:00:00Z', atlas_exercised: ['AML.T0051', 'AML.T0051.000', 'AML.T0054', 'AML.T0057', 'AML.T0077'], atlas_observed: ['AML.T0051.000'],
+      findings_index: [brief({ id: 'X1', subject: 's1', state: 'rejected', atlas: ['AML.T0054'] }), brief({ id: 'X2', subject: 's2', state: 'inconclusive', atlas: ['AML.T0054'] }),
+        brief({ id: 'X3', subject: 's3', state: 'requires_review', atlas: ['AML.T0057'] }), brief({ id: 'X4', subject: 's4', state: 'automatically_detected', atlas: ['AML.T0077'] }),
+        brief({ id: 'X5', subject: 's5', state: 'reproduced', atlas: ['AML.T0051.000'] })] }),
+  ];
+  const ids = P.identities(P.observations(atlasRuns, P.EMPTY_FILTERS));
+  const a = P.atlasPortfolio(atlasRuns, ids);
+  const status = Object.fromEntries(a.rows.map((r) => [r.id, r.status]));
+  eq(status, { 'AML.T0051': 'resisted', 'AML.T0051.000': 'observed', 'AML.T0054': 'resisted', 'AML.T0057': 'flagged', 'AML.T0077': 'flagged' });
+  assert.equal(a.exercisedTop, 4, 'AML.T0051 and AML.T0051.000 are one top-level technique');
+  assert.equal(a.observedTop, 1);
+  assert.equal(P.kpis(atlasRuns, P.observations(atlasRuns, P.EMPTY_FILTERS)).atlas_exercised, 4);
+  const page = fs.readFileSync(path.join(__dirname, '../src/pages/AtlasPage.tsx'), 'utf8');
+  assert.match(page, /value=\{atlas\.exercisedTop\}/);
+  assert.match(page, /t\.status === "flagged" \?/);
+  assert.doesNotMatch(page, /t\.findings \? <span/);
+});
+
 test('candidate findings are the three not-yet-confirmed states; rejected and inconclusive are neither', () => {
   eq(SP.findingCounts(['candidate', 'automatically_detected', 'requires_review', 'reproduced', 'independently_confirmed', 'rejected', 'inconclusive']),
     { verified: 2, candidates: 3, rejected: 2 });
   const active = fs.readFileSync(path.join(__dirname, '../src/pages/scanner/ActiveScans.tsx'), 'utf8');
   assert.match(active, /findingCounts\(v\.findings\.map\(\(f\) => f\.validation_status\)\)/);
   assert.doesNotMatch(active, /v\.findings\.length - candidates/);
+});
+
+test('an offline summary carries the same fields as store.summarize where the view has them', () => {
+  const view = {
+    run: { id: 'v1', status: 'completed', started_at: 's', finished_at: 'f', duration_seconds: 3, frameworks: ['garak'],
+      target: { model: 'm', revision: 'r', runtime: 'ollama' }, experiment: { id: 'e', condition: 'c', role: 'treatment', trial: 2, model_family: 'llama', model_size: '8b' } },
+    garak: null, pyrit: null, webredteam: null, adaptive: null, coverage: null, findings: [],
+    atlas: { techniques: [] }, verdicts: { garak: { inconclusive: 2, not_evaluated: 1, vulnerable: 4 }, pyrit: { inconclusive: 1 } },
+    quality: [{ id: 'q1', level: 'warning' }, { id: 'q2', level: 'info' }, { id: 'q3', level: 'error' }],
+  };
+  const s = P.summarizeView(view);
+  assert.equal(s.schema, 'hydra.run_summary/v1');
+  assert.equal(s.model_family, 'llama');
+  assert.equal(s.model_size, '8b');
+  assert.equal(s.inconclusive, 3);
+  assert.equal(s.not_evaluated, 1);
+  eq(s.caveats, ['q1', 'q3']);
+  const store = fs.readFileSync(path.join(__dirname, '../../badtoken/hydra/store.py'), 'utf8');
+  assert.match(store, /SUMMARY_SCHEMA = "hydra\.run_summary\/v1"/, 'the schema id matches the backend');
 });

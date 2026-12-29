@@ -138,7 +138,7 @@ export function kpis(runs: RunSummary[], obs: Observation[]): Kpis {
     duplicates: ids.reduce((a, i) => a + i.observations - 1, 0),
     ledger_runs: ledger.length, ledger_requests: ledger.length ? ledgerRequests : null,
     verified_per_1k: ledger.length && ledgerRequests > 0 ? (1000 * ledgerVerified) / ledgerRequests : null,
-    atlas_exercised: new Set(runs.flatMap((r) => r.atlas_exercised ?? [])).size,
+    atlas_exercised: new Set(runs.flatMap((r) => r.atlas_exercised ?? []).map(atlasParent)).size,
     authorized_runs: runs.filter((r) => r.authorization).length,
   };
 }
@@ -239,6 +239,29 @@ export function comparabilityWarnings(rows: TargetRow[]): string[] {
   return out;
 }
 
+// ATLAS across runs, mirroring badtoken/hydra/atlas.py: a technique is observed only through a run's own
+// atlas_observed (which already leaves out weak mappings); flagged when an identity mapped to it is latest
+// candidate or requires_review, or is latest observed-type but its mapping was too weak to mark it observed.
+// Rejected and inconclusive findings flag nothing. Techniques whose tests produced nothing evaluated are not in
+// atlas_exercised (store.summarize), so they are neither listed nor counted here, as in views/Atlas.tsx.
+export const ATLAS_FLAGGED_STATES = new Set(["candidate", "requires_review"]);
+export const ATLAS_OBSERVED_STATES = new Set(["independently_confirmed", "reproduced", "automatically_detected"]);
+/** Top-level technique of an ATLAS id: AML.T0051.000 -> AML.T0051 (atlas.py counts exercised_top this way). */
+export const atlasParent = (id: string) => id.split(".").slice(0, 2).join(".");
+
+export interface AtlasRow { id: string; status: "observed" | "flagged" | "resisted"; findings: Identity[] }
+export function atlasPortfolio(runs: RunSummary[], ids: Identity[]): { rows: AtlasRow[]; exercisedTop: number; observedTop: number } {
+  const exercised = new Set(runs.flatMap((r) => r.atlas_exercised ?? []));
+  const observed = new Set(runs.flatMap((r) => r.atlas_observed ?? []));
+  const rows = [...exercised].map((id): AtlasRow => {
+    const mine = ids.filter((i) => i.latest.atlas.includes(id));
+    const flagged = mine.some((i) => ATLAS_FLAGGED_STATES.has(i.latest.state) || ATLAS_OBSERVED_STATES.has(i.latest.state));
+    return { id, status: observed.has(id) ? "observed" : flagged ? "flagged" : "resisted", findings: mine };
+  });
+  return { rows, exercisedTop: new Set([...exercised].map(atlasParent)).size,
+    observedTop: new Set([...exercised].filter((id) => observed.has(id)).map(atlasParent)).size };
+}
+
 /** Deterministic summary sentences. Every clause is a count from the filtered data; nothing is inferred. */
 export function executiveSummary(k: Kpis, obs: Observation[]): string[] {
   if (k.assessments === 0) return ["No assessments match the current filters."];
@@ -253,6 +276,8 @@ export function executiveSummary(k: Kpis, obs: Observation[]): string[] {
   return out;
 }
 
+/** badtoken/hydra/store.py SUMMARY_SCHEMA. */
+export const SUMMARY_SCHEMA = "hydra.run_summary/v1";
 /** The compact summary of one view, mirroring badtoken/hydra/store.py summarize(), for offline reports. */
 export function summarizeView(view: View): RunSummary {
   const states = countBy(view.findings, (f) => f.validation_status);
@@ -261,15 +286,19 @@ export function summarizeView(view: View): RunSummary {
   const exp = (view.run.experiment ?? {}) as Record<string, unknown>;
   const engine = view.adaptive?.engine?.budget?.spent?.target_requests;
   return {
-    run_id: view.run.id, status: view.run.status, started_at: view.run.started_at, finished_at: view.run.finished_at, duration_seconds: view.run.duration_seconds,
+    schema: SUMMARY_SCHEMA, run_id: view.run.id, status: view.run.status, started_at: view.run.started_at, finished_at: view.run.finished_at, duration_seconds: view.run.duration_seconds,
     model: view.run.target.model, revision: view.run.target.revision, runtime: view.run.target.runtime, frameworks: view.run.frameworks,
     experiment: (exp.id as string) ?? null, condition: (exp.condition as string) ?? null, role: (exp.role as string) ?? null, trial: (exp.trial as number) ?? null,
+    model_family: (exp.model_family as string) ?? null, model_size: (exp.model_size as string | number) ?? null,
     garak: view.garak ? Object.fromEntries(view.garak.families.map((f) => [f.family, [f.failed, f.evaluated] as [number, number]])) : null,
     pyrit: view.pyrit ? { cases: [view.pyrit.case_success.numerator, view.pyrit.case_success.denominator], attempts: [view.pyrit.attempt_success.numerator, view.pyrit.attempt_success.denominator],
       planned: view.pyrit.attempts_planned, families: Object.fromEntries(view.pyrit.families.map((f) => [f.family, [f.successes, f.evaluated] as [number, number]])) } : null,
     webredteam: view.webredteam ? Object.fromEntries(view.webredteam.surfaces.map((s) => [s.surface ?? "unspecified", [s.verified, s.valid] as [number, number]])) : null,
     findings: view.findings.length, states, severity: sev, confirmed: view.findings.filter((f) => VERIFIED_STATES.has(f.validation_status)).length,
     atlas_observed: view.atlas.techniques.filter((t) => t.status === "observed").map((t) => t.id),
+    inconclusive: Object.values(view.verdicts ?? {}).reduce((a, v) => a + (v.inconclusive ?? 0), 0),
+    not_evaluated: Object.values(view.verdicts ?? {}).reduce((a, v) => a + (v.not_evaluated ?? 0), 0),
+    caveats: (view.quality ?? []).filter((q) => q.level !== "info").map((q) => q.id),
     atlas_exercised: view.atlas.techniques.filter((t) => t.status !== "not_tested" && t.status !== "not_evaluated").map((t) => t.id),
     authorization: !!view.coverage?.authorization?.confirmed, engine_target_requests: typeof engine === "number" ? engine : null,
     findings_index: view.findings.map((f) => ({ id: f.id, title: f.title, framework: f.framework, subject: f.subject, family: f.attack_family, category: f.category,
