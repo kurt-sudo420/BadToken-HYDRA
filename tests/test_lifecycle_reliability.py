@@ -6,6 +6,7 @@ import _thread
 import json
 import os
 import subprocess
+import signal
 import sys
 import tempfile
 import textwrap
@@ -87,6 +88,11 @@ class ProcessTreeTests(unittest.TestCase):
 
     def test_a_wait_without_progress_can_be_interrupted(self):
         """The prepare stage waits without a progress callback; a stop request must still land promptly."""
+        # interrupt_main runs whatever SIGINT handler is installed; an earlier test or an imported library
+        # may have replaced Python's default one, which made this test wait out the child on Windows.
+        previous = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
         with tempfile.TemporaryDirectory() as directory:
             started = []
             timer = threading.Timer(1.0, _thread.interrupt_main)
@@ -97,7 +103,7 @@ class ProcessTreeTests(unittest.TestCase):
                     run_logged(SLEEPER, Path(directory) / "log.txt", timeout=120, on_start=started.append)
             finally:
                 timer.cancel()
-            self.assertLess(time.monotonic() - clock, 15)
+            self.assertLess(time.monotonic() - clock, 15, f"SIGINT handler before the test: {previous!r}")
             self.assertTrue(gone(started[0]), "the child is killed when the wait is interrupted")
 
 
