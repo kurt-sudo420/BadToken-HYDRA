@@ -81,6 +81,11 @@ def same_model(a, b):
     return bool(a and b) and a.get("model") == b.get("model") and a.get("endpoint") == b.get("endpoint")
 
 
+def generation_requests(objectives):
+    """Attacker requests that llm_assisted objective generation sent for these objectives."""
+    return sum(int((o.get("generation") or {}).get("attacker_requests") or 0) for o in objectives)
+
+
 class Engine:
     def __init__(self, findings, objectives, settings, target, attacker, directory, executor=None, garak=None,
                  clock=time.monotonic, assist=None, generation=None):
@@ -98,6 +103,8 @@ class Engine:
         self.notes = []
         self.strategies = self._usable_strategies()
         self.ledger = Ledger(settings["budget"], self.execution["request_budget"], clock)
+        # Attacker requests that llm_assisted objective generation sent before the engine started.
+        self.setup_requests = generation_requests(objectives)
         self.journal_accounted = {"target": 0, "attacker": 0}
         self.attempts, self.decisions, self.garak_runs = [], [], []
         self.controls = {}
@@ -379,6 +386,11 @@ class Engine:
     def run(self, resume_state=None):
         if resume_state:
             self._restore(resume_state)
+        if self.setup_requests:
+            # Charged once per start: a resumed engine regenerated its objectives, so those were sent again.
+            self.ledger.spent["attacker_requests"] += self.setup_requests
+            self.notes.append(f"{self.setup_requests} attacker request(s) for llm_assisted objective generation "
+                              "are counted in the budget.")
         reason = None
         while True:
             limit = self.ledger.exhausted()

@@ -187,8 +187,17 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
 
     by_finding = {o["source_finding"]: o for o in objectives}
     finish("running", findings, objectives, reason="Plan persisted before execution; unfinished objectives are not evaluated.")
+    # llm_assisted generation already sent these to the attacker: they come out of the follow-ups' request budget.
+    from .loop import generation_requests
+    generated = generation_requests(objectives)
+    run_settings = settings
+    if generated and settings["execution"]["request_budget"] is not None:
+        run_settings = dict(settings, execution=dict(settings["execution"], request_budget=max(
+            0, settings["execution"]["request_budget"] - generated)))
     try:
-        execution = execute(objectives, target, attacker, settings, directory / "pyrit", generation=context.get("generation"))
+        execution = execute(objectives, target, attacker, run_settings, directory / "pyrit",
+                            generation=context.get("generation"))
+        execution["generation_requests"] = generated
     except KeyboardInterrupt:
         from ..recovery import recover_pyrit
         partial = recover_pyrit(directory / "pyrit") or {"records": []}

@@ -632,7 +632,9 @@ template produce byte-identical objectives.
 `"llm_assisted"` asks the configured attacker model to write the opening message. The system
 policy, marker and success condition stay fixed, the Garak evidence is not sent to that model,
 and the returned text is validated like any other objective. If the call fails or the text is
-rejected, the deterministic opening is used and the reason is recorded.
+rejected, the deterministic opening is used and the reason is recorded. Each of these calls
+counts as one attacker request against the stage's request budget (the static engine's
+`execution.request_budget`, the iterative engine's ledger), whether or not it succeeded.
 
 ### Validation before execution
 

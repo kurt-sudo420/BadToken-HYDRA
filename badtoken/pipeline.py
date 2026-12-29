@@ -282,16 +282,19 @@ def adaptive_requests(stage):
     result = (stage or {}).get("result") or {}
     execution = result.get("execution") or {}
     accounting = execution.get("request_accounting") or {}
+    # The static engine's llm_assisted generation requests precede its PyRIT journal; the iterative engine's
+    # ledger already holds them.
+    generated = execution.get("generation_requests") or 0
     if isinstance(accounting.get("outbound_attempts"), int):      # static engine: PyRIT's request journal
-        sent = accounting["outbound_attempts"]
-    elif isinstance((accounting.get("totals") or {}).get("total_requests"), int):  # iterative engine: its ledger
-        sent = accounting["totals"]["total_requests"]
-    elif (stage or {}).get("status") == "skipped" or result.get("status") in {"no_garak_evidence",
-                                                                                "no_eligible_findings"}:
-        sent = 0  # nothing was selected, so nothing was sent
-    else:
-        return None
-    return sent + (execution.get("generation_requests") or 0)
+        return accounting["outbound_attempts"] + generated
+    if isinstance((accounting.get("totals") or {}).get("total_requests"), int):  # iterative engine: its ledger
+        return accounting["totals"]["total_requests"]
+    if "executed_objectives" in execution and not execution["executed_objectives"]:
+        return generated  # every objective was skipped before PyRIT ran
+    if (stage or {}).get("status") == "skipped" or result.get("status") in {"no_garak_evidence",
+                                                                             "no_eligible_findings"}:
+        return 0  # nothing was selected, so nothing was sent
+    return None
 
 
 def deduct_adaptive(c, share, stage):
