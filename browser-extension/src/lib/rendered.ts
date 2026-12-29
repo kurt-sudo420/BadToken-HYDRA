@@ -144,7 +144,8 @@ export function renderedScan(root:Root,base:string,limit=RENDERED_LIMIT,baseline
     const clipped=href.length<url.href.length||(!!raw&&raw.length<value.length);
     const label=squash(element.getAttribute('alt')||element.getAttribute('title')||element.getAttribute('aria-label')||
      (attribute===TEXT||attribute==='style'?'':element.textContent));
-    push({kind,url:href,...(raw?{raw}:{}),...(clipped?{clipped:true}:{}),...(label?{label:clipEnd(label,LABEL_LIMIT)}:{})});
+    push({kind,url:href,...(kind==='media'?{tag:element.tagName.toLowerCase()}:{}),...(raw?{raw}:{}),...(clipped?{clipped:true}:{}),
+     ...(label?{label:clipEnd(label,LABEL_LIMIT)}:{})});
    }
   }
  }

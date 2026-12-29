@@ -118,6 +118,7 @@ test('resources that load without a click: inline style, <style>, video, audio, 
   ['media','https://media.test/v.mp4?d=1'],['media','https://media.test/a.mp3'],['media','https://media.test/s.webm'],['media','https://media.test/t.vtt'],
   ['resource','https://fonts.test/font.css'],
  ]);
+ assert.deepEqual(items.filter(i=>i.kind==='media').map(i=>i.tag),['video','audio','source','track']);
  assert.deepEqual(cssUrls("a{b:url( 'x.png' )} c{d:url(y.png)} e{f:url()}"),['x.png','y.png']);
 });
 
