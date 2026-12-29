@@ -3,13 +3,9 @@ import csv
 import html
 import io
 import json
-import os
-import tempfile
-import time
-from pathlib import Path
 from . import rendered
 from .privacy import scrub
-from ..reports import _FILE_MODE, write_json, write_text
+from ..reports import csv_cell, write_bytes, write_json, write_text
 
 CSV_FIELDS = ["id", "framework", "conversation", "status", "completion", "completion_state", "freshness",
               "greeting_count", "operator_review", "error", "prompt", "response"]
@@ -141,33 +137,6 @@ def _pct(value):
     return "n/a" if value is None else f"{100 * value:.1f}%"
 
 
-def write_bytes(path, data):
-    """Replace a file atomically with exactly these bytes (no newline translation on Windows), retrying
-    while a Windows reader, such as a download of the previous export, holds it open."""
-    path = Path(path)
-    handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(data)
-        try:
-            os.chmod(temporary, path.stat().st_mode & 0o777 if path.exists() else _FILE_MODE)
-        except OSError:
-            pass
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-    for delay in (0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, None):
-        try:
-            temporary.replace(path)
-            return
-        except PermissionError:
-            if delay is None:
-                temporary.unlink(missing_ok=True)
-                raise
-            time.sleep(delay)
-
-
 def _csv(records, reviews):
     out = io.StringIO(newline="")
     writer = csv.DictWriter(out, fieldnames=CSV_FIELDS)
@@ -175,8 +144,7 @@ def _csv(records, reviews):
     for row in records:
         flat = _flat(row, reviews)
         # Spreadsheet formula injection protection for exported untrusted strings.
-        writer.writerow({k: "'" + str(flat.get(k, "")) if str(flat.get(k, "")).startswith(("=", "+", "-", "@", "\t", "\r"))
-                         else flat.get(k, "") for k in writer.fieldnames})
+        writer.writerow({k: csv_cell(flat.get(k, "")) for k in writer.fieldnames})
     return out.getvalue()
 
 

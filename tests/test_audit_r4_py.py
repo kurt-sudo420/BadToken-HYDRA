@@ -11,6 +11,7 @@ import builtins
 import importlib.util
 import json
 import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -267,6 +268,77 @@ class BrowserStateSurrogateTests(unittest.TestCase):
         self.assertEqual([e["sequence"] for e in out["events"]], [3])
         self.assertEqual(out["next"], 3)
         self.encodes(out)
+
+
+class ResultFilesTests(unittest.TestCase):
+    """results.jsonl and results.csv are replaced with the Windows retry, and the CSV escapes formulas."""
+
+    ROW = {"run_id": "r", "framework": "garak", "test_id": "=HYPERLINK(\"http://evil.example\")", "attack_family": "@x",
+           "verdict": "resisted", "status": "completed",
+           "metric": {"name": "garak.detector_failure_rate", "value": 0.0, "numerator": 0, "denominator": 3}}
+
+    def test_text_cells_are_escaped_and_numbers_are_not(self):
+        from badtoken.results import csv_row
+        flat = csv_row(self.ROW)
+        self.assertEqual((flat["test_id"][:2], flat["attack_family"]), ("'=", "'@x"))
+        self.assertEqual((flat["metric_numerator"], flat["metric_denominator"], flat["metric_value"]), (0, 3, 0.0))
+
+    def test_files_are_replaced_while_a_reader_briefly_holds_them(self):
+        from badtoken.results import write_results
+        real = Path.replace
+        refused = []
+
+        def replace(self, target):
+            if Path(target).name in ("results.jsonl", "results.csv") and Path(target).name not in refused:
+                refused.append(Path(target).name)
+                raise PermissionError("Access is denied")
+            return real(self, target)
+        consolidated = {"run_id": "r", "target_model": "m", "frameworks": {}, "note": "", "results": [self.ROW]}
+        with tempfile.TemporaryDirectory() as directory, patch.object(Path, "replace", replace):
+            write_results(directory, consolidated)
+            self.assertEqual(sorted(refused), ["results.csv", "results.jsonl"])
+            data = (Path(directory) / "results.csv").read_bytes()
+            self.assertEqual(data.count(b"\r\n"), 2)
+            self.assertNotIn(b"\r\r\n", data)
+            self.assertEqual(json.loads((Path(directory) / "results.jsonl").read_text(encoding="utf-8"))["test_id"],
+                             self.ROW["test_id"])
+            self.assertEqual([p.name for p in Path(directory).iterdir() if p.suffix == ".tmp"], [])
+
+
+@unittest.skipUnless(HAVE_API, "dashboard optional dependencies")
+class RouteTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        (self.root / RUN_ID).mkdir()
+
+    def test_a_damaged_manifest_is_a_422_in_export_and_compare(self):
+        from fastapi.testclient import TestClient
+        from badtoken.hydra.api import create_app
+        (self.root / RUN_ID / "manifest.json").write_text("{damaged", encoding="utf-8")
+        client = TestClient(create_app(self.root, launch=False), base_url="http://127.0.0.1:8765")
+        self.assertEqual(client.get(f"/api/runs/{RUN_ID}/export/json").status_code, 422)
+        self.assertEqual(client.get(f"/api/runs/{RUN_ID}/export/csv").status_code, 422)
+        self.assertEqual(client.get("/api/compare", params={"a": RUN_ID, "b": RUN_ID}).status_code, 422)
+
+    def test_force_stop_of_an_uninspectable_process_is_a_409(self):
+        from fastapi.testclient import TestClient
+        from badtoken.hydra import api
+        from badtoken.hydra.launcher import LAUNCH_DIR
+        write_json(self.root / RUN_ID / "manifest.json", {"run_id": RUN_ID, "status": "running", "stages": [],
+                                                          "process": here()})
+        app = api.create_app(self.root)
+        write_json(self.root / LAUNCH_DIR / f"{RUN_ID}.json", {"run_id": RUN_ID, "events": [], "process": here()})
+        client = TestClient(app, base_url="http://127.0.0.1:8765")
+        page = client.get(app.state.access_path).text
+        token = page.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
+        with patch.object(liveness, "alive", return_value=None), \
+                patch.object(subprocess, "run", side_effect=AssertionError("no taskkill")):
+            response = client.post(f"/api/runs/{RUN_ID}/stop", params={"force": "true"},
+                                   headers={"X-HYDRA-Token": token})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("cannot be inspected", response.json()["detail"])
 
 
 if __name__ == "__main__":
