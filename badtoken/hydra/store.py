@@ -166,8 +166,27 @@ def history(root, limit=500):
             connection.commit()
         finally:
             connection.close()
+    for summary in out:
+        _apply_liveness(root, summary)
     out.sort(key=lambda s: (s.get("started_at") or "", s["run_id"]))
     return {"schema": "hydra.history/v1", "runs": out, "groups": variability(out)}
+
+
+def _apply_liveness(root, summary):
+    """Read a cached "running" summary as "interrupted" when its process is known to be gone, as /api/runs does.
+
+    Done on every request, after the cache lookup: liveness is not a property of the manifest, so it is never cached.
+    """
+    if summary.get("status") != "running":
+        return
+    from ..liveness import alive
+    try:
+        manifest = json.loads((Path(root) / summary["run_id"] / "manifest.json").read_text(encoding="utf-8"))
+        process = manifest.get("process")
+    except (OSError, ValueError, AttributeError):
+        return
+    if alive(process) is False:
+        summary.update(status="interrupted", recorded_status="running", process_gone=True)
 
 
 def variability(summaries):

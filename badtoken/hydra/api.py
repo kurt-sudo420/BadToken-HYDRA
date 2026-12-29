@@ -282,7 +282,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         directory = locate(run_id)
         try:
             manifest, _ = load_run(directory)
-            return JSONResponse(build_view(manifest, directory), headers=headers)
+            return JSONResponse(build_view(manifest, directory, live=True), headers=headers)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=f"Run could not be read: {type(exc).__name__}") from exc
 
@@ -297,7 +297,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         views = []
         for run_id in (a, b):
             manifest, directory = load_run(locate(run_id))
-            views.append(build_view(manifest, directory))
+            views.append(build_view(manifest, directory, live=True))
         return JSONResponse(compare_views(views[0], views[1], include_adaptive=adaptive), headers=headers)
 
     @app.get("/api/research")
@@ -724,7 +724,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         if fmt not in {"json", "csv"}:
             raise HTTPException(status_code=404, detail="Export formats: json, csv, html")
         manifest, _ = load_run(directory)
-        view = build_view(manifest, directory)
+        view = build_view(manifest, directory, live=True)
         disposition = {"Content-Disposition": f'attachment; filename="hydra-findings-{run_id}.{fmt}"'}
         if fmt == "json":
             return JSONResponse(findings_export(view), headers=dict(headers, **disposition))

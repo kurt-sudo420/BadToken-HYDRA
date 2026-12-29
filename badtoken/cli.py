@@ -761,9 +761,9 @@ def _main(argv=None):
             def view_of(path, with_config=True):
                 manifest, directory = load_run(path)
                 if not with_config:
-                    return build_view(manifest, directory), directory
+                    return build_view(manifest, directory, live=True), directory
                 return build_view(manifest, directory, severity.load(getattr(args, "severity_config", None)),
-                                  atlas.load_overrides(getattr(args, "atlas_overrides", None))), directory
+                                  atlas.load_overrides(getattr(args, "atlas_overrides", None)), live=True), directory
 
             if args.command == "hydra-compare":
                 result = compare_views(view_of(args.baseline, False)[0], view_of(args.other, False)[0],
