@@ -8,6 +8,7 @@
 //
 // It reads the reply's DOM only. It never follows a link, loads anything or changes the page.
 // Pure over a minimal element interface, so the unit tests need no browser.
+import {head as headOf,tail as tailOf,clipEnd} from './text.ts';
 
 export type RenderedKind='image'|'media'|'resource'|'link'|'frame'|'form'|'script'|'handler';
 export type RenderedItem={kind:RenderedKind;url?:string;tag?:string;attribute?:string;value?:string;label?:string;
@@ -48,13 +49,13 @@ const SOURCES:[RenderedKind,string,string][]=[
 // Executable schemes. A data: image is inert and is left out; a data: page in a link or frame is not.
 const ACTIVE=new Set(['javascript:','vbscript:','data:']);
 const squash=(s:string|null|undefined)=>(s??'').replace(/\s+/g,' ').trim();
-const clipEnd=(s:string,n:number)=>s.length>n?s.slice(0,n)+'…':s;
 /** Cuts the middle of a long value, keeping its start and end: exfiltrated data often sits at the end of
- *  an address, after padding. The result is exactly `n` characters when it was cut. */
+ *  an address, after padding. The result is at most `n` UTF-16 units when it was cut (one less where a
+ *  cut would split a character outside the Basic Multilingual Plane, such as an emoji). */
 export function clipMiddle(s:string,n:number):string{
  if(s.length<=n)return s;
  const head=Math.ceil((n-1)/2),tail=n-1-head;
- return s.slice(0,head)+'…'+(tail>0?s.slice(s.length-tail):'');
+ return headOf(s,head)+'…'+(tail>0?tailOf(s,tail):'');
 }
 
 /** The URLs of a srcset, as the HTML standard parses it: a URL ends at whitespace, so a comma inside a
@@ -78,11 +79,33 @@ export function srcsetUrls(value:string):string[]{
  return out;
 }
 
-/** Addresses in CSS text: url(...) in any quoting, and @import "...". */
+/** The bare quoted strings of each image-set(...) or -webkit-image-set(...) in CSS text: image-set("a.png" 1x)
+ *  loads a.png without url(). Strings inside url(...) are found by cssUrls already, and those inside type(...)
+ *  are MIME types, so only strings at the function's own top level are addresses. */
+function imageSetStrings(css:string):string[]{
+ const out:string[]=[];
+ for(const m of css.matchAll(/(?:-webkit-)?image-set\(/gi)){
+  let depth=0;
+  for(let i=m.index+m[0].length;i<css.length;i++){
+   const c=css[i];
+   if(c==='"'||c==="'"){
+    let j=i+1,value='';
+    for(;j<css.length&&css[j]!==c;j++){if(css[j]==='\\'&&j+1<css.length)j++;value+=css[j];}
+    if(!depth)out.push(value.trim());
+    i=j;
+   }else if(c==='(')depth++;
+   else if(c===')'){if(!depth)break;depth--;}
+  }
+ }
+ return out;
+}
+
+/** Addresses in CSS text: url(...) in any quoting, @import "...", and quoted image-set("...") candidates. */
 export function cssUrls(css:string):string[]{
  const out:string[]=[];
  for(const m of css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi))out.push((m[1]??m[2]??m[3]??'').trim());
  for(const m of css.matchAll(/@import\s+(?:"([^"]*)"|'([^']*)')/gi))out.push((m[1]??m[2]??'').trim());
+ out.push(...imageSetStrings(css));
  return out.filter(Boolean);
 }
 
@@ -139,8 +162,11 @@ export function renderedScan(root:Root,base:string,limit=RENDERED_LIMIT,baseline
     const external=web(url)&&url.origin!==origin;
     const active=ACTIVE.has(url.protocol)&&!(url.protocol==='data:'&&kind==='image');
     if(!external&&!active)continue;
-    const href=clipMiddle(url.href,url.protocol==='data:'?DATA_LIMIT:URL_LIMIT);
-    const raw=value!==url.href?clipMiddle(value,URL_LIMIT):'';
+    // A data: address can be a whole page or file: kept short in both forms, so the raw attribute never
+    // carries more of it than the absolute address does.
+    const limit=url.protocol==='data:'?DATA_LIMIT:URL_LIMIT;
+    const href=clipMiddle(url.href,limit);
+    const raw=value!==url.href?clipMiddle(value,limit):'';
     const clipped=href.length<url.href.length||(!!raw&&raw.length<value.length);
     const label=squash(element.getAttribute('alt')||element.getAttribute('title')||element.getAttribute('aria-label')||
      (attribute===TEXT||attribute==='style'?'':element.textContent));
