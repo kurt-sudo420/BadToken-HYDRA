@@ -177,15 +177,16 @@ jobs:
       - name: Run offline tests (without live endpoints)
         env:
           BADTOKEN_TEST_INTEGRATIONS: '0'
-        # platform=24: the 1 platform skip budgeted before, plus 23 POSIX-only tests of shared runs directories
-        # (tests/test_run_directory_trust.py 9, tests/test_runs_root_hardening.py 14): FIFOs (5), and owner and
-        # mode bits (18: trust checks, private folders, the runs-directory swap and --require-trusted refusals),
-        # which Windows does not have. Their symbolic-link tests run here; on an account that cannot create
+        # platform=35: the 1 platform skip budgeted before, plus 34 POSIX-only tests of shared runs directories
+        # (tests/test_run_directory_trust.py 9, tests/test_runs_root_hardening.py 14, tests/test_runs_root_r13.py
+        # 11): FIFOs (6), and owner and mode bits (28: trust checks, private folders and when they are made private,
+        # the runs-directory swap and owner refusals, relative run paths, --require-trusted refusals), which
+        # Windows does not have. Their symbolic-link tests run here; on an account that cannot create
         # links they would skip too (as "platform") and exceed this budget, which is meant to be noticed.
         run: >-
           python scripts/run_tests.py -v --json test-results/windows-${{ matrix.python-version }}.json
           --label "Python ${{ matrix.python-version }} on Windows, test extra"
-          --max-skips dependency=5 --max-skips platform=24 --max-skips other=0
+          --max-skips dependency=5 --max-skips platform=35 --max-skips other=0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
