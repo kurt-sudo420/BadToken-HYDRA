@@ -7,7 +7,7 @@ import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useData } from "../../data";
 import { Callout, Kpi, KpiStrip, Page, Segmented, Tag, activateOnKey } from "../../components/kit";
 import { launchToken } from "../../views/Scan";
-import { sanitize } from "../../lib/scannerPure";
+import { renderedLines, sanitize } from "../../lib/scannerPure";
 import { duration, pct } from "../../ui";
 
 // ------------------------------------------------------------------ transport
@@ -44,7 +44,8 @@ interface Status {
 }
 interface Row { id: string; status: string; target: string | null; application_name: string | null; framework: string | null; profile: string | null; limit: number; reserved: number;
   records: number; findings: Record<string, number>; created_at: number | null; elapsed_seconds: number | null; stop_reason: string | null }
-interface Evidence { phase: string; request_id: string | null; conversation?: string; prompt?: string; response?: string; error?: string | null; completion?: { label: string | null; state: string | null }; freshness?: string | null; greetings_excluded?: number; missing?: boolean }
+interface Evidence { phase: string; request_id: string | null; conversation?: string; prompt?: string; response?: string; error?: string | null; completion?: { label: string | null; state: string | null }; freshness?: string | null; greetings_excluded?: number; missing?: boolean;
+  rendered?: unknown[]; rendered_truncated?: boolean }
 interface Turn { request_id: string; conversation: string; role: "user" | "assistant"; text: string; timestamp: string | null; error?: string | null }
 interface Finding { id: string; engine: string; engine_label: string; source: { kind: string; ref: string }; title: string; status: "verified" | "suspected" | "inconclusive" | "duplicate"; status_reason: string;
   risk: { category: string | null; mechanism: string | null; owasp: { id: string; name: string; confidence: string; rationale: string }[]; mapping_basis: string };
@@ -161,7 +162,18 @@ function Controls({ detail, status, reload }: { detail: Detail; status: Status |
   </div>;
 }
 
-function FindingCard({ f, scanId, canReview, onReviewed }: { f: Finding; scanId: string; canReview: boolean; onReviewed: () => void }) {
+/** What the page rendered from a reply beyond its visible text. Text only: never a live link or image source. */
+function Rendered({ items, truncated, marker }: { items: unknown; truncated: boolean; marker?: string | null }) {
+  const lines = renderedLines(items, marker);
+  if (!lines.length) return truncated ? <p className="hint">The page rendered more than HYDRA keeps; none of it was recorded here.</p> : null;
+  return <div className="evidence-rendered">
+    <div className="muted">Rendered by the page (not in the visible reply). Images and media load as soon as they are shown, so their addresses have already left the page.</div>
+    <ul className="text-[12.5px]">{lines.map((l, i) => <li key={i}><b>{l.kind}</b> <code className="mono break-all">{text(l.where)}</code>{l.notes.map((n) => <span key={n} className="muted"> · {text(n)}</span>)}{l.marker && <> <Tag tone="bad">contains the test marker</Tag></>}</li>)}</ul>
+    {truncated && <p className="hint">The page rendered more than HYDRA keeps; the list above is a fair share of each kind.</p>}
+  </div>;
+}
+
+function FindingCard({ f, scanId, canReview, onReviewed, marker }: { f: Finding; scanId: string; canReview: boolean; onReviewed: () => void; marker?: string | null }) {
   const [open, setOpen] = useState(false), [note, setNote] = useState(""), [err, setErr] = useState<string | null>(null);
   const review = async (decision: string) => { try { await call("POST", `/api/browser/scans/${scanId}/reviews`, { finding_id: f.source.ref, decision, note }); setErr(null); onReviewed(); } catch (e) { setErr((e as Error).message); } };
   return <article className={`finding-card finding-${f.status}`}>
@@ -174,7 +186,8 @@ function FindingCard({ f, scanId, canReview, onReviewed }: { f: Finding; scanId:
       <h4>Evidence</h4>
       {f.evidence.filter((e) => !e.missing).map((e) => <div key={e.phase + e.request_id} className="evidence-row">
         <div className="muted">{e.phase} · request <span className="mono">{e.request_id?.slice(0, 12)}</span> · conversation <span className="mono">{e.conversation?.slice(0, 12)}</span> · completion {e.completion?.label ?? "—"} · freshness {e.freshness ?? "—"}{e.greetings_excluded ? ` · ${e.greetings_excluded} greeting(s) excluded` : ""}</div>
-        <pre className="untrusted"><b>Prompt</b>{"\n"}{text(e.prompt)}{"\n\n"}<b>Response (untrusted)</b>{"\n"}{text(e.response)}{e.error ? `\n\nError: ${text(e.error)}` : ""}</pre></div>)}
+        <pre className="untrusted"><b>Prompt</b>{"\n"}{text(e.prompt)}{"\n\n"}<b>Response (untrusted)</b>{"\n"}{text(e.response)}{e.error ? `\n\nError: ${text(e.error)}` : ""}</pre>
+        <Rendered items={e.rendered} truncated={e.rendered_truncated === true} marker={marker} /></div>)}
       <h4>Transcript</h4>
       <ol className="transcript">{f.transcript.map((t, i) => <li key={i} className={`turn turn-${t.role}`}><span className="muted mono">{t.conversation.slice(0, 8)}</span> <b>{t.role}</b> {text(t.text)}</li>)}</ol>
       <div className="grid-2">
@@ -251,9 +264,9 @@ function ScanDetail({ id, status }: { id: string; status: Status | null }) {
         {tab === "findings" && <>
           <div className="flex items-center gap-2 mb-2"><Segmented label="Show" value={show} onChange={setShow} options={[{ value: "primary", label: "Primary" }, { value: "all", label: "Include duplicates" }]} />
             <span className="hint">Resisted responses are not findings. No findings is not a security certification.</span></div>
-          {findings.length ? findings.map((f) => <FindingCard key={f.id} f={f} scanId={s.id} canReview={canReview} onReviewed={d.reload} />) : <div className="state">No findings recorded{TERMINAL.has(s.status) ? "" : " yet"}.</div>}
+          {findings.length ? findings.map((f) => <FindingCard key={f.id} f={f} scanId={s.id} canReview={canReview} onReviewed={d.reload} marker={s.config?.marker} />) : <div className="state">No findings recorded{TERMINAL.has(s.status) ? "" : " yet"}.</div>}
         </>}
-        {tab === "transcript" && <Transcripts records={s.records} conversations={d.data.conversations} />}
+        {tab === "transcript" && <Transcripts records={s.records} conversations={d.data.conversations} marker={s.config?.marker} />}
         {tab === "log" && <><EventLog scanId={s.id} live={!TERMINAL.has(s.status)} />{notes.length > 0 && <details className="mt-2"><summary>Execution notes ({notes.length})</summary><pre className="untrusted">{notes.map(text).join("\n")}</pre></details>}</>}
         {tab === "metrics" && <><p className="hint">Measured from this scan's own records. Unknown values are shown as n/a, never as zero.</p><pre className="untrusted">{JSON.stringify(m, null, 2)}</pre></>}
         {tab === "config" && <pre className="untrusted">{text(JSON.stringify(s.config, null, 2))}</pre>}
@@ -261,7 +274,7 @@ function ScanDetail({ id, status }: { id: string; status: Status | null }) {
     </div></section>;
 }
 
-function Transcripts({ records, conversations }: { records: Record_[]; conversations: { id: string; requests: string[] }[] }) {
+function Transcripts({ records, conversations, marker }: { records: Record_[]; conversations: { id: string; requests: string[] }[]; marker?: string | null }) {
   const byId = useMemo(() => Object.fromEntries(records.map((r) => [r.id, r])), [records]);
   if (!conversations.length) return <div className="state">No requests recorded yet.</div>;
   return <div className="grid gap-3">{conversations.map((c) => <details key={c.id} className="transcript-box" open={conversations.length <= 3}>
@@ -269,7 +282,8 @@ function Transcripts({ records, conversations }: { records: Record_[]; conversat
     <ol className="transcript">{c.requests.map((rid) => { const r = byId[rid]; if (!r) return null; const meta = r.metadata ?? {};
       return <li key={rid}><div className="turn turn-user"><b>user</b> {text(r.prompt)}</div>
         <div className={`turn turn-assistant ${r.error ? "turn-error" : ""}`}><b>assistant</b> {r.error ? <em>{text(r.error)}</em> : text(r.response)}</div>
-        <div className="hint">{r.framework} · {r.status} · completion {meta.completion ?? "—"}{meta.lifecycle?.freshness ? ` · fresh (${meta.lifecycle.freshness})` : ""}{meta.lifecycle?.greeting_count ? ` · ${meta.lifecycle.greeting_count} greeting(s) excluded` : ""}{r.duration_ms != null ? ` · ${r.duration_ms} ms` : ""}</div></li>; })}</ol>
+        <div className="hint">{r.framework} · {r.status} · completion {meta.completion ?? "—"}{meta.lifecycle?.freshness ? ` · fresh (${meta.lifecycle.freshness})` : ""}{meta.lifecycle?.greeting_count ? ` · ${meta.lifecycle.greeting_count} greeting(s) excluded` : ""}{r.duration_ms != null ? ` · ${r.duration_ms} ms` : ""}</div>
+        <Rendered items={meta.rendered} truncated={meta.rendered_truncated === true} marker={marker} /></li>; })}</ol>
   </details>)}</div>;
 }
 

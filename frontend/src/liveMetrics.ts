@@ -40,7 +40,12 @@ export function fold(events: HEvent[]) {
     if (e.type === "stage_finished") { const st = [...stages].reverse().find((x) => x.name === e.stage); if (st) Object.assign(st, { status: s(e.status), finished: e.ts, error: s(e.error) }); }
     if (e.type === "garak_progress") { garak = { elapsed: n(e.elapsed), budget: n(e.budget), probe: s(e.probe) || garak.probe }; if (e.probe) probes.set(s(e.probe), { done: n(e.done), total: n(e.total) }); active = e; }
     if (e.type === "garak_eval") evals.push({ probe: s(e.probe), detector: s(e.detector), failed: n(e.failed), evaluated: n(e.evaluated) });
-    if (e.type === "pyrit_plan" && e.stage === "pyrit") pyrit.total = n(e.total);
+    // A plan starts the stage's progress count. On resume the PyRIT stage plans again: a fresh total (it can be
+    // smaller than the earlier one, which grew as replays were added) and done counted from the work it keeps,
+    // which it does not re-emit. Restart both, so done never exceeds total; outcome tallies stay, since kept
+    // attempts are not re-sent and their earlier events remain their only record. A stage kept as completed
+    // on resume emits no plan, so its finished progress stays.
+    if (e.type === "pyrit_plan" && e.stage === "pyrit") { pyrit.total = n(e.total); pyrit.done = 0; }
     if (e.type === "pyrit_case" && e.stage === "pyrit") {
       pyrit.total = Math.max(pyrit.total, n(e.total)); pyrit.done = Math.max(pyrit.done, n(e.done)); pyrit.first ||= e.ts; pyrit.last = e.ts; active = e;
       const outcome = liveOutcome(e);

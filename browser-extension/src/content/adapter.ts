@@ -10,7 +10,7 @@ import {discover} from './discovery.ts';
 import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
 import {sameText,stillHolds,delivered,squash,pasteChunks} from '../lib/editor.ts';
-import {renderedContent,renderedScan,renderedKey,furniture,RENDERED_LIMIT} from '../lib/rendered.ts';
+import {renderedContent,renderedScan,renderedKey,furniture,replyLike,RENDERED_LIMIT} from '../lib/rendered.ts';
 import {head,clipEnd} from '../lib/text.ts';
 // Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
 const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
@@ -428,6 +428,9 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    // instead. Taken once, by item and not by element, so a re-rendered bubble does not reset it.
    let firstSeen:Set<string>|undefined;
    const renderedKeys=(e:Element)=>{try{return new Set(renderedScan(e,baseOf(e),RENDERED_LIMIT*10,furnitureOf(e)).items.map(renderedKey));}catch{return new Set<string>();}};
+   // Reply-like content (see replyLike) whenever it appeared: completes a stable-mode reply that rendered only
+   // that, all at once, after the longer quiet period in lifecycle.ts.
+   const replyContent=(e:Element|undefined)=>!!e&&renderedScanOf(e).items.some(replyLike);
    const lateContent=(e:Element|undefined)=>{
     if(!e||!firstSeen)return false;
     try{return renderedScan(e,baseOf(e),RENDERED_LIMIT,new Set([...furnitureOf(e),...firstSeen])).items.length>0;}catch{return false;}
@@ -505,7 +508,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      }
     }
     const others=[...now.elements.values()];
-    const verdict=completion({mode:a.completion,text,content,lateContent:a.completion==='stable'&&lateContent(element),markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
+    const verdict=completion({mode:a.completion,text,content,lateContent:a.completion==='stable'&&lateContent(element),replyContent:a.completion==='stable'&&!text.trim()&&replyContent(element),markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
      sendHiddenSeen,sendVisibleNow:sendVisible,stableMs:Date.now()-Math.max(stableSince,lastMutation),idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
     verdictSignals=verdict.signals??[];
     if(verdict.complete){

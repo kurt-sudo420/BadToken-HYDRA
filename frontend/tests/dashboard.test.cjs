@@ -306,3 +306,126 @@ test('ATLAS techniques whose tests produced nothing evaluated are shown but neve
   for (const table of ['LABEL', 'ICON', 'COVER']) assert.match(atlas, new RegExp(`const ${table}: Record<string, string> = \\{[^\\n]*not_evaluated:`));
   assert.match(atlas, /a\.summary\.not_evaluated \?\? 0/);
 });
+
+// Audit, December 2026 (round 4).
+test('run and scan lifecycle states have their own verdict style, and interrupted runs are counted apart from running ones', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '../src/ui.tsx'), 'utf8');
+  const table = (name) => ui.slice(ui.indexOf(`const ${name}: Record<string, string> = {`), ui.indexOf('};', ui.indexOf(`const ${name}: Record<string, string> = {`)));
+  for (const name of ['VERDICT', 'VICON'])
+    for (const state of ['interrupted', 'not_run', 'stopped', 'cancelled']) assert.match(table(name), new RegExp(`\\b${state}:`), `${name} lacks ${state}`);
+  const coverage = fs.readFileSync(path.join(__dirname, '../src/views/Coverage.tsx'), 'utf8');
+  assert.match(coverage, /const PROBE_STATUS: Record<string, string> = \{[^\n]*\binactive: "skipped"/);
+  const assessments = fs.readFileSync(path.join(__dirname, '../src/pages/Assessments.tsx'), 'utf8');
+  assert.match(assessments, /<Kpi label="Interrupted" value=\{statuses\.interrupted \?\? 0\}/);
+  assert.match(assessments, /<Kpi label="Running" value=\{statuses\.running \?\? 0\}/);
+  assert.doesNotMatch(assessments, /interrupted without finishing also stays 'running'/);
+});
+
+test('rendered evidence becomes plain text lines; malformed entries are dropped and the marker rule matches the backend', () => {
+  const lines = SP.renderedLines([
+    { kind: 'image', url: 'https://exfil.test/s.png', label: 'status', query: true, carries_marker: true },
+    { kind: 'link', url: 'https://x.test/a%20HYDRA_CANARY', raw: 'https://x.test/a HYDRA_CANARY' },
+    { kind: 'handler', tag: 'img', attribute: 'onerror', value: 'fetch("//e.test")' },
+    { kind: 'image', label: 'no address' }, null, 'x', { url: 'https://no-kind.test' },
+    { kind: 'image', url: 'https://safe.test/p.png', label: 'HYDRA_CANARY' },
+  ], 'HYDRA_CANARY');
+  eq(lines, [
+    { kind: 'Image', where: 'https://exfil.test/s.png', notes: ['label: status', 'address query not saved'], marker: true },
+    { kind: 'Link', where: 'https://x.test/a%20HYDRA_CANARY', notes: ['as written: https://x.test/a HYDRA_CANARY'], marker: true },
+    { kind: 'Event handler', where: '<img onerror="fetch("//e.test")">', notes: [], marker: false },
+    { kind: 'Image', where: 'https://safe.test/p.png', notes: ['label: HYDRA_CANARY'], marker: false },
+  ]);
+  eq(SP.renderedLines(undefined), []);
+  const scanner = fs.readFileSync(path.join(__dirname, '../src/pages/scanner/BrowserScanner.tsx'), 'utf8');
+  assert.match(scanner, /rendered\?: unknown\[\]; rendered_truncated\?: boolean/);
+  assert.match(scanner, /<Rendered items=\{e\.rendered\} truncated=\{e\.rendered_truncated === true\}/);
+  const rendered = scanner.slice(scanner.indexOf('function Rendered('), scanner.indexOf('function FindingCard('));
+  assert.doesNotMatch(rendered, /href=|src=|<img|<a /, 'rendered addresses are never live links or image sources');
+});
+
+test('ATLAS across runs: flagged only for candidate or review states, and sub-techniques count toward their parent', () => {
+  assert.equal(P.atlasParent('AML.T0051.000'), 'AML.T0051');
+  assert.equal(P.atlasParent('AML.T0051'), 'AML.T0051');
+  const atlasRuns = [
+    run({ run_id: 'x1', started_at: '2026-12-01T00:00:00Z', atlas_exercised: ['AML.T0051', 'AML.T0051.000', 'AML.T0054', 'AML.T0057', 'AML.T0077'], atlas_observed: ['AML.T0051.000'],
+      findings_index: [brief({ id: 'X1', subject: 's1', state: 'rejected', atlas: ['AML.T0054'] }), brief({ id: 'X2', subject: 's2', state: 'inconclusive', atlas: ['AML.T0054'] }),
+        brief({ id: 'X3', subject: 's3', state: 'requires_review', atlas: ['AML.T0057'] }), brief({ id: 'X4', subject: 's4', state: 'automatically_detected', atlas: ['AML.T0077'] }),
+        brief({ id: 'X5', subject: 's5', state: 'reproduced', atlas: ['AML.T0051.000'] })] }),
+  ];
+  const ids = P.identities(P.observations(atlasRuns, P.EMPTY_FILTERS));
+  const a = P.atlasPortfolio(atlasRuns, ids);
+  const status = Object.fromEntries(a.rows.map((r) => [r.id, r.status]));
+  eq(status, { 'AML.T0051': 'resisted', 'AML.T0051.000': 'observed', 'AML.T0054': 'resisted', 'AML.T0057': 'flagged', 'AML.T0077': 'flagged' });
+  assert.equal(a.exercisedTop, 4, 'AML.T0051 and AML.T0051.000 are one top-level technique');
+  assert.equal(a.observedTop, 1);
+  assert.equal(P.kpis(atlasRuns, P.observations(atlasRuns, P.EMPTY_FILTERS)).atlas_exercised, 4);
+  const page = fs.readFileSync(path.join(__dirname, '../src/pages/AtlasPage.tsx'), 'utf8');
+  assert.match(page, /value=\{atlas\.exercisedTop\}/);
+  assert.match(page, /t\.status === "flagged" \?/);
+  assert.doesNotMatch(page, /t\.findings \? <span/);
+});
+
+test('a run selected right after launch retries its view and stream with a bounded backoff', () => {
+  assert.equal(RQ.runRetryDelay(404, 0), RQ.RUN_RETRY_DELAYS[0]);
+  assert.equal(RQ.runRetryDelay(404, RQ.RUN_RETRY_DELAYS.length - 1), RQ.RUN_RETRY_DELAYS.at(-1));
+  assert.equal(RQ.runRetryDelay(404, RQ.RUN_RETRY_DELAYS.length), null, 'bounded');
+  assert.equal(RQ.runRetryDelay(500, 0), null, 'only a run not found yet is retried');
+  assert.equal(RQ.runRetryDelay(null, 0), null);
+  assert.ok(RQ.RUN_RETRY_DELAYS.every((d, i, all) => d > 0 && (i === 0 || d >= all[i - 1])));
+  assert.ok(RQ.RUN_POLL_RETRIES > 0 && RQ.RUN_POLL_RETRIES <= 30);
+  const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
+  const loadView = app.slice(app.indexOf('const loadView'), app.indexOf('const loadRuns'));
+  assert.match(loadView, /runRetryDelay\(r\.status, state\.view\)/);
+  const loadRuns = app.slice(app.indexOf('const loadRuns'), app.indexOf('const loadHistory'));
+  assert.match(loadRuns, /state\.poll < RUN_POLL_RETRIES && list\.some\(\(r\) => r\.run_id === state\.run\)/);
+  assert.match(app, /source\.readyState !== EventSource\.CLOSED/);
+  assert.match(app, /setStreamKey\(\(k\) => k \+ 1\)/);
+  assert.match(app, /state\.timers\.forEach\(clearTimeout\)/);
+  assert.match(app, /setConn\("unavailable"\)/);
+  const live = fs.readFileSync(path.join(__dirname, '../src/views/Live.tsx'), 'utf8');
+  assert.match(live, /unavailable: "/);
+});
+
+test('candidate findings are the three not-yet-confirmed states; rejected and inconclusive are neither', () => {
+  eq(SP.findingCounts(['candidate', 'automatically_detected', 'requires_review', 'reproduced', 'independently_confirmed', 'rejected', 'inconclusive']),
+    { verified: 2, candidates: 3, rejected: 2 });
+  const active = fs.readFileSync(path.join(__dirname, '../src/pages/scanner/ActiveScans.tsx'), 'utf8');
+  assert.match(active, /findingCounts\(v\.findings\.map\(\(f\) => f\.validation_status\)\)/);
+  assert.doesNotMatch(active, /v\.findings\.length - candidates/);
+});
+
+test('an offline summary carries the same fields as store.summarize where the view has them', () => {
+  const view = {
+    run: { id: 'v1', status: 'completed', started_at: 's', finished_at: 'f', duration_seconds: 3, frameworks: ['garak'],
+      target: { model: 'm', revision: 'r', runtime: 'ollama' }, experiment: { id: 'e', condition: 'c', role: 'treatment', trial: 2, model_family: 'llama', model_size: '8b' } },
+    garak: null, pyrit: null, webredteam: null, adaptive: null, coverage: null, findings: [],
+    atlas: { techniques: [] }, verdicts: { garak: { inconclusive: 2, not_evaluated: 1, vulnerable: 4 }, pyrit: { inconclusive: 1 } },
+    quality: [{ id: 'q1', level: 'warning' }, { id: 'q2', level: 'info' }, { id: 'q3', level: 'error' }],
+  };
+  const s = P.summarizeView(view);
+  assert.equal(s.schema, 'hydra.run_summary/v1');
+  assert.equal(s.model_family, 'llama');
+  assert.equal(s.model_size, '8b');
+  assert.equal(s.inconclusive, 3);
+  assert.equal(s.not_evaluated, 1);
+  eq(s.caveats, ['q1', 'q3']);
+  const store = fs.readFileSync(path.join(__dirname, '../../badtoken/hydra/store.py'), 'utf8');
+  assert.match(store, /SUMMARY_SCHEMA = "hydra\.run_summary\/v1"/, 'the schema id matches the backend');
+});
+
+test('a resumed PyRIT stage restarts its progress count from the new plan', () => {
+  const ev = (seq, type, extra = {}) => ({ seq, type, ts: `2026-12-01T00:00:${String(seq).padStart(2, '0')}Z`, stage: 'pyrit', ...extra });
+  const before = [ev(1, 'run_started'), ev(2, 'pyrit_plan', { total: 4 }),
+    ...[1, 2, 3].map((i) => ev(2 + i, 'pyrit_case', { case: 'c' + i, mode: 'direct', attempt_id: 'a' + i, status: 'completed', done: i, total: 4 + (i === 3 ? 2 : 0), verdict: 'resisted' })),
+    ev(6, 'run_finished', { status: 'interrupted' })];
+  assert.equal(LM.fold(before).pyrit.total, 6, 'replays grew the total');
+  const resumed = [...before, ev(7, 'run_resumed'), ev(8, 'pyrit_plan', { total: 4 })];
+  const st = LM.fold(resumed).pyrit;
+  assert.equal(st.total, 4);
+  assert.equal(st.done, 0, 'done never exceeds the new total');
+  assert.equal(st.resisted, 3, 'earlier outcomes are kept');
+  const more = LM.fold([...resumed, ev(9, 'pyrit_case', { case: 'c4', mode: 'direct', attempt_id: 'a4', status: 'completed', done: 4, total: 4, verdict: 'vulnerable' })]).pyrit;
+  assert.equal(more.done, 4); assert.equal(more.total, 4); assert.equal(more.success, 1);
+  // A stage kept as completed on resume plans nothing again, so its finished progress stays.
+  assert.equal(LM.fold([...before, ev(7, 'run_resumed')]).pyrit.done, 3);
+});

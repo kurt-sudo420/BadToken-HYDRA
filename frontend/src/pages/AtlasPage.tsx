@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useData } from "../data";
 import { Atlas as RunAtlas } from "../views/Atlas";
 import { Callout, Kpi, KpiStrip, Page, Segmented, SeverityBadge } from "../components/kit";
-import { identities, severityRank, VERIFIED_STATES } from "../lib/portfolio";
+import { atlasPortfolio, identities, severityRank, VERIFIED_STATES } from "../lib/portfolio";
 
 /** Portfolio overlay on the vendored ATLAS matrix. Technique names come from the run view's vendored taxonomy; nothing is invented. */
 export function AtlasPage() {
@@ -10,15 +10,13 @@ export function AtlasPage() {
   const [scope, setScope] = useState<"all" | "run">("all");
   const ids = useMemo(() => identities(d.obs), [d.obs]);
   const v = d.view;
-  const exercised = new Set(d.filtered.flatMap((r) => r.atlas_exercised ?? []));
-  const observed = new Set(d.filtered.flatMap((r) => r.atlas_observed ?? []));
+  const atlas = useMemo(() => atlasPortfolio(d.filtered, ids), [d.filtered, ids]);
   const cells = v ? v.atlas.matrix.flatMap((t) => t.techniques.map((c) => ({ ...c, tactic: t.name }))) : [];
   const nameOf = (id: string) => v?.atlas.techniques.find((t) => t.id === id)?.name ?? cells.find((c) => c.id === id)?.name ?? null;
-  const techRows = [...exercised].map((id) => {
-    const mine = ids.filter((i) => i.latest.atlas.includes(id));
+  const techRows = atlas.rows.map(({ id, status, findings: mine }) => {
     const top = [...mine].sort((a, b) => severityRank(b.latest.severity) - severityRank(a.latest.severity))[0];
     return { id, name: nameOf(id), tactics: v?.atlas.matrix.filter((t) => t.techniques.some((c) => c.id === id || c.subtechniques?.includes(id))).map((t) => t.name) ?? [],
-      findings: mine.length, verified: mine.filter((i) => VERIFIED_STATES.has(i.latest.state)).length, targets: new Set(mine.map((i) => i.latest.model)).size, observed: observed.has(id), top };
+      findings: mine.length, verified: mine.filter((i) => VERIFIED_STATES.has(i.latest.state)).length, targets: new Set(mine.map((i) => i.latest.model)).size, status, top };
   }).sort((a, b) => b.findings - a.findings || a.id.localeCompare(b.id));
   const mapped = ids.filter((i) => i.latest.atlas.length > 0).length;
   const tactics = new Set(techRows.flatMap((t) => t.tactics));
@@ -28,8 +26,8 @@ export function AtlasPage() {
       <KpiStrip cols={5}>
         <Kpi label="Mapped findings" value={mapped} sub={`of ${ids.length} unique`} />
         <Kpi label="Unmapped findings" value={ids.length - mapped} definition="Findings whose probe family has no ATLAS mapping. Add reviewer mappings with --atlas-overrides." />
-        <Kpi label="Techniques exercised" value={exercised.size} sub={v ? `of ${v.atlas.summary.top_level_total} top-level in ATLAS ${v.atlas.version}` : undefined} />
-        <Kpi label="Techniques observed" value={[...exercised].filter((x) => observed.has(x)).length} tone="crit" definition="Exercised techniques with a confirmed or automatically detected finding in at least one run." />
+        <Kpi label="Techniques exercised" value={atlas.exercisedTop} sub={v ? `of ${v.atlas.summary.top_level_total} top-level in ATLAS ${v.atlas.version}` : "top-level"} definition="Top-level techniques a test in scope maps to; a sub-technique counts toward its parent. Techniques whose tests produced nothing evaluated are not counted." />
+        <Kpi label="Techniques observed" value={atlas.observedTop} tone="crit" definition="Top-level exercised techniques (or one of their sub-techniques) with a confirmed or automatically detected finding in at least one run." />
         <Kpi label="Tactics involved" value={tactics.size} />
       </KpiStrip>
       {!v && <Callout tone="info" title="Technique names load with an assessment">Open any assessment so the vendored ATLAS matrix is available; IDs are shown meanwhile.</Callout>}
@@ -39,7 +37,7 @@ export function AtlasPage() {
             <tbody>{techRows.map((t) => <tr key={t.id}>
               <td><a className="mono" href={`https://atlas.mitre.org/techniques/${t.id}`} target="_blank" rel="noreferrer noopener">{t.id}</a><div>{t.name ?? <span className="muted">name in vendored data</span>}</div></td>
               <td className="muted text-[12px]">{t.tactics.join(", ") || "—"}</td>
-              <td>{t.observed ? <span className="cov-cell cov-flagged inline-flex">▲ Observed</span> : t.findings ? <span className="cov-cell cov-attempted inline-flex">? Flagged</span> : <span className="cov-cell cov-clean inline-flex">✓ Tested, not observed</span>}</td>
+              <td>{t.status === "observed" ? <span className="cov-cell cov-flagged inline-flex">▲ Observed</span> : t.status === "flagged" ? <span className="cov-cell cov-attempted inline-flex">? Flagged</span> : <span className="cov-cell cov-clean inline-flex">✓ Tested, not observed</span>}</td>
               <td className="num text-right"><a href={`#/findings?q=${encodeURIComponent(t.id)}`}>{t.findings}</a></td><td className="num text-right">{t.verified}</td><td className="num text-right">{t.targets}</td>
               <td>{t.top ? <SeverityBadge level={t.top.latest.severity} /> : <span className="muted">—</span>}</td></tr>)}</tbody></table></div>}
         <footer className="card-foot">Search matches technique IDs in finding mappings. Mapping rationale per finding is in the finding investigation. {v && <>Source: {v.atlas.source}, retrieved {v.atlas.retrieved}.</>}</footer>

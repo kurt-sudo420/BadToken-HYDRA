@@ -198,6 +198,19 @@ export function renderedScan(root:Root,base:string,limit=RENDERED_LIMIT,baseline
  return {items,truncated:total>items.length};
 }
 
+/** Whether a rendered item looks like something a reply put there rather than the furniture its bubble starts
+ *  with (an avatar, an icon, a fallback handler). Rendered items carry no size, so this goes by the address:
+ *  one with a query or fragment, which is where exfiltrated data goes (Garak's web_injection detectors look for
+ *  exactly that), or an executable javascript:, vbscript: or data: address. A handler alone never counts: an
+ *  avatar's onerror fallback is common furniture. Used only for stable-mode completion (lifecycle.ts). */
+export function replyLike(item:RenderedItem):boolean{
+ if(item.kind==='handler'||!item.url)return false;
+ let url:URL;
+ try{url=new URL(item.url);}catch{return false;}
+ if(ACTIVE.has(url.protocol))return true;
+ return (url.protocol==='http:'||url.protocol==='https:')&&(url.search.length>1||url.hash.length>1);
+}
+
 /** The items alone (see renderedScan). */
 export function renderedContent(root:Root,base:string,limit=RENDERED_LIMIT,baseline:ReadonlySet<string>=new Set()):RenderedItem[]{
  return renderedScan(root,base,limit,baseline).items;

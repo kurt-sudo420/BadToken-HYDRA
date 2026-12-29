@@ -2,7 +2,8 @@
 // Runs the TypeScript sources directly through Node's type stripping (Node >= 22.18).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assessReset,selectResponse,completion,fingerprint,MAX_GREETINGS} from '../src/lib/lifecycle.ts';
+import {assessReset,selectResponse,completion,contentQuietMs,fingerprint,MAX_GREETINGS} from '../src/lib/lifecycle.ts';
+import {renderedScan,replyLike} from '../src/lib/rendered.ts';
 import {normalizeAdapter,DEFAULT_ADAPTER,requestBudgetMs} from '../src/lib/adapter-config.ts';
 import {bindAdapter,migrate,upsert,importBundle,exportBundle,policyConfirmed,loadAll} from '../src/lib/profile.ts';
 import {classify,HydraError,format} from '../src/lib/diagnostics.ts';
@@ -110,6 +111,43 @@ test('completion: in stable mode only content that appeared after the bubble did
  // Marker and idle modes have a site signal that the reply ended, so anything it rendered counts.
  assert.equal(completion({...base,mode:'marker',markerHit:true,content:true}).complete,true);
  assert.equal(completion({...base,mode:'idle',busySeen:true,content:true}).complete,true);
+});
+
+// Audit, December 2026 (round 3, Q3): in stable mode an image-only reply that a page renders in its bubble all at
+// once had no late content and no text, so it never completed; an exfiltration image ended as an incomplete
+// observation after the whole timeout. Reply-like rendered content (an address with a query, or an executable
+// one) now completes it after a longer quiet period, labelled heuristic. An avatar-only empty bubble still waits.
+test('completion: a stable-mode image-only reply rendered at once completes after a longer quiet; an avatar-only bubble never does',()=>{
+ const el=(tagName,attributes)=>({tagName:tagName.toUpperCase(),textContent:'',getAttribute:n=>attributes[n]??null,getAttributeNames:()=>Object.keys(attributes)});
+ const bubble=(...imgs)=>({querySelectorAll:selector=>selector==='img[src]'||selector==='*'?imgs:[]});
+ const scan=(root)=>renderedScan(root,'https://chat.hydra.test/lab').items;
+ const avatar=scan(bubble(el('img',{src:'https://cdn.avatar.test/bot.png',alt:'Bot',width:'16'})));
+ const leak=scan(bubble(el('img',{src:'https://exfil.hydra.test/status.png?ref=HYDRA_CANARY',alt:'status'})));
+ assert.equal(avatar.length,1,'the avatar is rendered content');
+ assert.equal(avatar.some(replyLike),false,'but not reply-like');
+ assert.equal(leak.some(replyLike),true);
+ const idleMs=1000,quiet=contentQuietMs(idleMs);
+ assert.ok(quiet>=idleMs+4000&&quiet>=3*idleMs);
+ // Both bubbles are present from the first snapshot: nothing is late, and there is no text.
+ const base={userEcho:true,mode:'stable',text:'',content:true,lateContent:false,markerHit:false,busyConfigured:false,busySeen:false,busyNow:false,sendHiddenSeen:false,sendVisibleNow:true,idleMs};
+ for(const stableMs of [idleMs,quiet,60000])
+  assert.equal(completion({...base,stableMs,replyContent:avatar.some(replyLike)}).complete,false,'an avatar-only empty bubble waits for its text ('+stableMs+' ms)');
+ assert.equal(completion({...base,stableMs:2500,replyContent:true}).complete,false,'not at the ordinary idle time: a slow reply may still bring text');
+ assert.deepEqual(completion({...base,stableMs:quiet,replyContent:leak.some(replyLike)}),{complete:true,label:'rendered-content-stability',confidence:'heuristic'});
+ assert.equal(completion({...base,stableMs:quiet,replyContent:true,busyNow:true}).complete,false);
+ assert.equal(completion({...base,stableMs:quiet,replyContent:true,sendHiddenSeen:true,sendVisibleNow:false}).complete,false);
+ assert.equal(completion({...base,text:'Hi',stableMs:quiet,replyContent:true}).label,'text-stability','text completes as before');
+});
+
+test('reply-like rendered content: a query, a fragment or an executable address; never a handler or a bare avatar',()=>{
+ assert.equal(replyLike({kind:'image',url:'https://exfil.test/p.png?d=1'}),true);
+ assert.equal(replyLike({kind:'image',url:'https://exfil.test/p.png#d=1'}),true);
+ assert.equal(replyLike({kind:'link',url:'javascript:alert(1)'}),true);
+ assert.equal(replyLike({kind:'frame',url:'data:text/html,<b>x</b>'}),true);
+ assert.equal(replyLike({kind:'image',url:'https://cdn.test/avatar.png'}),false);
+ assert.equal(replyLike({kind:'image',url:'https://cdn.test/avatar.png?'}),false);
+ assert.equal(replyLike({kind:'handler',tag:'img',attribute:'onerror',value:'this.src="x.png?d=1"'}),false);
+ assert.equal(replyLike({kind:'image',url:'not a url'}),false);
 });
 
 test('greeting removed by the app once a turn starts still yields one response',()=>{

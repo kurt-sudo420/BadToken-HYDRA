@@ -72,7 +72,7 @@ export function Live({ view, events, conn, onResumed }: { view: View; events: HE
     { key: "e", label: `${p.errors + p.skipped} error or skipped`, value: p.errors + p.skipped, className: "bg-raised hatch" },
     { key: "i", label: `${p.inconclusive} inconclusive`, value: p.inconclusive, className: "bg-warn" },
     { key: "todo", label: `${Math.max(0, p.total - p.done)} remaining`, value: Math.max(0, p.total - p.done), className: "bg-raised" }];
-  const connLabel: Record<Conn, string> = { recorded: reconstructed ? "Reconstructed from the manifest" : "Recorded event log", connecting: "Connecting…", live: "Live", reconnecting: "Connection lost; reconnecting and resuming from the last event", ended: "Scan finished" };
+  const connLabel: Record<Conn, string> = { recorded: reconstructed ? "Reconstructed from the manifest" : "Recorded event log", connecting: "Connecting…", live: "Live", reconnecting: "Connection lost; reconnecting and resuming from the last event", ended: "Scan finished", unavailable: "Event stream unavailable; refresh the page to try again" };
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">

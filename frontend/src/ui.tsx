@@ -63,8 +63,12 @@ export function State({ state }: { state: string }) {
   return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] ${tone}`}><span aria-hidden className="w-3 text-center font-bold">{icon}</span>{cap(words(state))}</span>;
 }
 
-const VERDICT: Record<string, string> = { vulnerable: "text-crit-ink", resisted: "text-good-ink", inconclusive: "text-warn", not_evaluated: "text-ink-3", baseline: "text-ink-3", completed: "text-good-ink", partial: "text-warn", failed: "text-crit-ink", running: "text-accent-ink", error: "text-crit-ink", skipped: "text-ink-3" };
-const VICON: Record<string, string> = { vulnerable: "▲", resisted: "✓", inconclusive: "?", not_evaluated: "∅", baseline: "·", completed: "✓", partial: "!", failed: "×", running: "▸", error: "×", skipped: "∅" };
+const VERDICT: Record<string, string> = { vulnerable: "text-crit-ink", resisted: "text-good-ink", inconclusive: "text-warn", not_evaluated: "text-ink-3", baseline: "text-ink-3", completed: "text-good-ink", partial: "text-warn", failed: "text-crit-ink", running: "text-accent-ink", error: "text-crit-ink", skipped: "text-ink-3",
+  // Run and scan lifecycle states: a dead run reads interrupted; setup failures leave later stages not_run;
+  // browser scans end stopped (operator) or paused; engine runs end cancelled.
+  interrupted: "text-warn", not_run: "text-ink-3", stopped: "text-warn", cancelled: "text-ink-3", paused: "text-warn" };
+const VICON: Record<string, string> = { vulnerable: "▲", resisted: "✓", inconclusive: "?", not_evaluated: "∅", baseline: "·", completed: "✓", partial: "!", failed: "×", running: "▸", error: "×", skipped: "∅",
+  interrupted: "‖", not_run: "∅", stopped: "■", cancelled: "⊘", paused: "‖" };
 export function Verdict({ value }: { value: string | null }) {
   const v = value ?? "not_evaluated";
   return <span className={`inline-flex items-center gap-1 whitespace-nowrap text-[13px] ${VERDICT[v] ?? "text-ink-2"}`}><span aria-hidden>{VICON[v] ?? "·"}</span>{cap(words(v))}</span>;
