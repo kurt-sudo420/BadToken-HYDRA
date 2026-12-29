@@ -8,6 +8,7 @@ killed writer, and a local model bridge that answered cross-site browser request
 No target is contacted; the only HTTP traffic is to a bridge handler bound to 127.0.0.1 in this process.
 """
 import http.client
+import importlib.util
 import json
 import sqlite3
 import sys
@@ -17,6 +18,9 @@ import unittest
 from contextlib import nullcontext
 from http.server import HTTPServer
 from pathlib import Path
+
+HAS_YAML = importlib.util.find_spec("yaml") is not None
+NEEDS_YAML = "PyYAML is not installed (an optional dependency of Garak and uvicorn[standard])"
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -121,6 +125,7 @@ class FollowupPromptCapTests(TempDir):
                          {"run": {"soft_probe_prompt_cap": 16}})
         self.assertEqual(runner.estimate("x"), 80)
 
+    @unittest.skipUnless(HAS_YAML, NEEDS_YAML)
     def test_a_user_config_keeps_its_keys_and_gains_the_cap(self):
         user = self.dir / "mine.yaml"
         user.write_text("plugins:\n  probe_spec: x\nrun:\n  seed: 3\n", encoding="utf-8")
@@ -132,6 +137,7 @@ class FollowupPromptCapTests(TempDir):
         self.assertEqual(runner.estimate("x"), 80)
         self.assertEqual(user.read_text(encoding="utf-8"), "plugins:\n  probe_spec: x\nrun:\n  seed: 3\n")
 
+    @unittest.skipUnless(HAS_YAML, NEEDS_YAML)
     def test_a_smaller_user_cap_is_kept_and_estimated(self):
         user = self.dir / "mine.yaml"
         user.write_text("run:\n  soft_probe_prompt_cap: 4\n", encoding="utf-8")
@@ -139,6 +145,7 @@ class FollowupPromptCapTests(TempDir):
         self.assertEqual(self.written(self.scan(runner)), {"run": {"soft_probe_prompt_cap": 4}})
         self.assertEqual(runner.estimate("x"), 20)
 
+    @unittest.skipUnless(HAS_YAML, NEEDS_YAML)
     def test_without_pyyaml_here_garaks_interpreter_reads_the_file(self):
         user = self.dir / "mine.yaml"
         user.write_text("run:\n  soft_probe_prompt_cap: 50\nreporting:\n  taxonomy: owasp\n", encoding="utf-8")
