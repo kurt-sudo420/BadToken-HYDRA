@@ -180,8 +180,11 @@ export default function App() {
     // stream sends only later events (eventStreamUrl), and the seq check below drops any it sends twice.
     if (state.run !== runId) {
       Object.assign(state, { run: runId, view: 0, stream: 0, poll: 0 });
-      setEvents([]); setView(null); setViewError(null); lastSeq.current = 0; setConn("connecting");
+      setEvents([]); setView(null); setViewError(null); lastSeq.current = 0;
     }
+    // Every open, a reopen included, starts as connecting: a reopen after Resume or a retry must not keep the last
+    // stream's "Scan finished" or "Event stream unavailable" (Live treats anything but "ended" as running).
+    setConn("connecting");
     state.viewMissing = false; state.streamClosed = false;
     loadView(runId);
     // EventSource reconnects by itself and resends Last-Event-ID, so progress history survives a dropped tunnel.
@@ -189,8 +192,10 @@ export default function App() {
     // then this effect reopens it with a bounded backoff, and later only from the run-list poll.
     const source = new EventSource(eventStreamUrl(runId, lastSeq.current));
     source.addEventListener("open", () => { setConn("live"); state.streamClosed = false; });
+    // "ended" is this stream's own end, never an earlier stream's: an error on a reopened stream reads as reconnecting.
+    let ended = false;
     source.addEventListener("error", () => {
-      setConn((c) => (c === "ended" ? c : "reconnecting"));
+      if (!ended) setConn("reconnecting");
       if (source.readyState !== EventSource.CLOSED || state.run !== runId) return;
       state.streamClosed = true;
       const delay = runRetryDelay(404, state.stream);
@@ -204,7 +209,7 @@ export default function App() {
       setEvents((all) => [...all, event]);
       if (event.type === "stage_finished" || event.type === "run_finished") loadView(runId);
     });
-    source.addEventListener("end", () => { setConn("ended"); source.close(); loadView(runId); });
+    source.addEventListener("end", () => { ended = true; setConn("ended"); source.close(); loadView(runId); });
     return () => { source.close(); state.timers.forEach(clearTimeout); state.timers = []; };
   }, [report, runId, loadView, streamKey]);
 

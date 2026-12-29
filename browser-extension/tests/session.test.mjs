@@ -74,5 +74,20 @@ test('the panel uses the shared session decisions, not a private copy',()=>{
 test('while no chatbot tab is detected the panel looks again, so a tab switch during startup is not missed',()=>{
  const panel=readFileSync(new URL('../src/panel.tsx',import.meta.url),'utf8');
  assert.match(panel,/const CANDIDATE_RECHECK_MS=1000;/);
- assert.match(panel,/useEffect\(\(\)=>\{if\(candidate\)return;const t=setInterval\(\(\)=>\{void refreshCandidate\(\);\},CANDIDATE_RECHECK_MS\);return\(\)=>clearInterval\(t\);\},\[candidate\]\);/);
+ assert.match(panel,/useEffect\(\(\)=>\{if\(candidate\)return;const t=setInterval\(\(\)=>\{if\(!detecting\.current\)void refreshCandidate\(\);\},CANDIDATE_RECHECK_MS\);return\(\)=>clearInterval\(t\);\},\[candidate\]\);/);
+});
+
+test('a recheck tick or tab event during Detect never makes Detect report no tab while a tab is found',()=>{
+ const panel=readFileSync(new URL('../src/panel.tsx',import.meta.url),'utf8');
+ const detect=panel.slice(panel.indexOf('async function detectActiveTab()'),panel.indexOf('async function saveProfiles'));
+ // Ticks are skipped for the whole gesture, and the flag is cleared however it ends.
+ assert.match(detect,/detecting\.current=true;\n  try\{/);
+ assert.match(detect,/\}finally\{detecting\.current=false;\}/);
+ // An overtaken look is retried a bounded number of times, then falls back to what the newest look found.
+ assert.match(panel,/const DETECT_ATTEMPTS=3;/);
+ assert.match(detect,/const generation=discoveryGeneration\.current\+1;\n    const found=await refreshCandidate\(\);\n    if\(found\)return;\n    if\(generation===discoveryGeneration\.current\)break;/);
+ assert.match(detect,/if\(!candidateRef\.current\)throw new HydraError\('TARGET_CHANGED'/);
+ assert.equal(detect.split("HydraError('TARGET_CHANGED'").length,2,'one TARGET_CHANGED, after the retries');
+ // refreshCandidate still bumps the generation once, synchronously, before it awaits: the +1 above depends on it.
+ assert.match(panel,/async function refreshCandidate\(\)\{\n  const generation=\+\+discoveryGeneration\.current;/);
 });

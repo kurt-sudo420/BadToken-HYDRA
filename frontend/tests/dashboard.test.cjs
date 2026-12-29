@@ -410,13 +410,30 @@ test('reopening the same run\'s stream keeps its view and events and asks only f
   const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
   const effect = app.slice(app.indexOf('if (report || !runId) return;'), app.indexOf('const refresh'));
   const reset = effect.slice(effect.indexOf('if (state.run !== runId) {'), effect.indexOf('state.viewMissing = false'));
-  for (const call of ['setView(null)', 'setEvents([])', 'lastSeq.current = 0', 'setConn("connecting")', 'setViewError(null)']) {
+  for (const call of ['setView(null)', 'setEvents([])', 'lastSeq.current = 0', 'setViewError(null)']) {
     assert.ok(reset.includes(call), `${call} only when a different run is selected`);
     assert.equal(effect.split(call).length, 2, `${call} appears once in the stream effect`);
   }
   assert.match(effect, /new EventSource\(eventStreamUrl\(runId, lastSeq\.current\)\)/);
   assert.match(effect, /if \(event\.seq <= lastSeq\.current\) return;/, 'a replayed event is dropped by seq');
   assert.match(effect, /\}, \[report, runId, loadView, streamKey\]\);/);
+});
+
+test('every open of a run\'s stream, a reopen after Resume or a retry included, starts as connecting, never a stale ended', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
+  const effect = app.slice(app.indexOf('if (report || !runId) return;'), app.indexOf('const refresh'));
+  const reset = effect.slice(effect.indexOf('if (state.run !== runId) {'), effect.indexOf('state.viewMissing = false'));
+  const opening = effect.slice(0, effect.indexOf('new EventSource('));
+  // The reset block closes before setConn("connecting"), so it runs on a same-run reopen too, before the stream opens.
+  const afterReset = opening.slice(opening.indexOf('if (state.run !== runId) {'));
+  assert.ok(/\n    \}\n(?:    \/\/.*\n)*    setConn\("connecting"\);/.test(afterReset), 'setConn("connecting") follows the new-run block, outside it');
+  assert.ok(!reset.slice(0, reset.lastIndexOf('}')).includes('setConn("connecting")'), 'not only for a new run');
+  assert.equal(effect.split('setConn("connecting")').length, 2, 'once in the stream effect');
+  // The error handler keeps "ended" only for this stream's own end, not one left over from an earlier stream.
+  assert.match(effect, /let ended = false;/);
+  assert.match(effect, /source\.addEventListener\("error", \(\) => \{\n      if \(!ended\) setConn\("reconnecting"\);/);
+  assert.match(effect, /source\.addEventListener\("end", \(\) => \{ ended = true; setConn\("ended"\);/);
+  assert.ok(!effect.includes('c === "ended"'), 'no read of the previous stream\'s state');
 });
 
 test('candidate findings are the three not-yet-confirmed states; rejected and inconclusive are neither', () => {
