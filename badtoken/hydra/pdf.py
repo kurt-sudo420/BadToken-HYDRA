@@ -23,13 +23,29 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..reports import write_text
 from .pdf_charts import COLORS, bar_figure, escape as e, pct, stack_figure
 
 TEMPLATES = ("executive", "technical", "research")
 PROFILES = ("internal", "public")
 SECRET = re.compile(r"(?:sk|hf|ghp|gho|xox[abp])[-_][A-Za-z0-9_\-]{16,}|Bearer\s+[A-Za-z0-9._\-]{16,}|AKIA[0-9A-Z]{16}")
-URL_HOST = re.compile(r"\b(https?://)([^/\s:\"']+)(:\d+)?")
-PATHS = re.compile(r"(?:(?<![\w/])/(?:home|pomplun|Users|mnt|scratch|data|opt|var|tmp|root|share_home)[^\s\"'<>,;)]*|[A-Za-z]:\\[^\s\"'<>,;)]+)")
+# scheme://[user[:password]@]host[:port]: the user part and the host (a name, IPv4 or a bracketed IPv6
+# address) are removed together, so neither an account name nor a password survives in the public profile.
+URL_HOST = re.compile(r"\b((?:https?|wss?|ftp)://)(?:[^\s/?#@\"'<>]*@)?(\[[^\]\s/]*\]|[^\s/?#:\"'<>]+)(:\d+)?")
+FILE_URI = re.compile(r"\bfile:/{1,3}[^\s\"'<>,;)]*", re.I)
+# \\server\share\... (Windows UNC).
+UNC_PATH = re.compile(r"(?<![\w\\])\\\\[^\s\\\"'<>]+\\[^\s\"'<>,;)]*")
+# C:\... or C:/...; a folder name may contain spaces ("C:\Users\Jo Smith\runs") when another separator follows.
+_WIN_SEGMENT = r"[^\\/\s\"'<>|*?,;:]+"
+WINDOWS_PATH = re.compile(rf"(?<![\w])[A-Za-z]:[\\/](?:{_WIN_SEGMENT}(?: {_WIN_SEGMENT})*[\\/])*[^\\/\s\"'<>|*?,;)]*")
+# Any absolute POSIX path of two or more components (/home/u, /gpfs/home/u, /project/u, /private/var/...),
+# and ~user/ or ~/ paths. API routes such as /v1/models are kept: they name no host or account.
+POSIX_PATH = re.compile(r"(?<![\w/:.\]~\-\\])/(?!(?:v\d+|api|chat|completions|models|generate|health)\b)"
+                        r"[^\s/\"'<>,;:)]+/[^\s\"'<>,;)]*")
+HOME_PATH = re.compile(r"(?<![\w/])~[\w.\-]*/[^\s\"'<>,;)]*")
+PATHS = (FILE_URI, UNC_PATH, WINDOWS_PATH, POSIX_PATH, HOME_PATH)
+IPV6_CANDIDATE = re.compile(r"(?<![\w:.\[])(?=[0-9A-Fa-f:.]*::|(?:[0-9A-Fa-f]{1,4}:){7})[0-9A-Fa-f:.]{2,45}(?![\w:])")
+IPV4 = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.])")
 EVIDENCE_CHARS = 1400
 CSS = """
 @page { size: A4; margin: 19mm 17mm 20mm;
@@ -89,11 +105,20 @@ def redact(value, profile="internal"):
     if profile not in PROFILES:
         raise ValueError(f"Unknown redaction profile: {profile}")
 
+    from ..redaction import PAIR, PATTERNS
+
     def scrub(text):
         text = SECRET.sub("[redacted credential]", text)
+        # The same credential shapes the dashboard removes from logs (GitHub, Slack, Google, AWS, ...).
+        for pattern in PATTERNS:
+            text = pattern.sub(lambda m: (m.group(1) + " " if m.lastindex else "") + "[redacted credential]", text)
         if profile == "public":
+            text = PAIR.sub(lambda m: m.group(1) + "[redacted credential]", text)
             text = URL_HOST.sub(lambda m: m.group(1) + "[host]", text)
-            text = PATHS.sub("[path]", text)
+            for pattern in PATHS:
+                text = pattern.sub("[path]", text)
+            text = IPV6_CANDIDATE.sub(lambda m: "[host]" if _is_ipv6(m.group(0)) else m.group(0), text)
+            text = IPV4.sub("[host]", text)
         return text
 
     def walk(node):
@@ -102,16 +127,47 @@ def redact(value, profile="internal"):
         if isinstance(node, list):
             return [walk(x) for x in node]
         if isinstance(node, dict):
-            return {k: walk(v) for k, v in node.items()}
+            return {(scrub(k) if isinstance(k, str) and profile == "public" else k): walk(v) for k, v in node.items()}
         return node
 
-    value = walk(copy.deepcopy(value))
+    value = copy.deepcopy(value)
+    if profile == "public":
+        _model_name_only(value)
+    value = walk(value)
     if profile == "public" and isinstance(value, dict) and "provenance" in value:
         inner = value["provenance"].get("provenance") or {}
         if "environment" in inner:
             inner["environment"] = {"redacted": "host environment removed by the public profile"}
         value["provenance"]["result_files"] = None
     return value
+
+
+def _is_ipv6(text):
+    import ipaddress
+    if not re.search(r"[0-9A-Fa-f]", text):
+        return False  # "::" alone is punctuation in prose, not a host
+    try:
+        ipaddress.IPv6Address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _model_name_only(view):
+    """A local model given as a filesystem path (a Transformers target) is shown by its folder name alone.
+
+    The path names the account and the machine layout; the last component is the model's name.
+    """
+    targets = []
+    if isinstance(view, dict):
+        run = view.get("run")
+        if isinstance(run, dict) and isinstance(run.get("target"), dict):
+            targets.append(run["target"])
+    for target in targets:
+        model = target.get("model")
+        if isinstance(model, str) and re.match(r"^(?:/|~|[A-Za-z]:[\\/]|\\\\|file:)", model):
+            name = re.split(r"[\\/]", model.rstrip("\\/"))[-1]
+            target["model"] = f"[local path]/{name}" if name else "[local path]"
 
 
 def artifact_hashes(run_directory):
@@ -205,11 +261,17 @@ def webredteam_figure(view, detailed=True):
 
 def atlas_table(view, full=False):
     a = view["atlas"]
-    label = {"observed": "Observed", "flagged": "Flagged, not confirmed", "resisted": "Tested, not observed"}
+    label = {"observed": "Observed", "flagged": "Flagged, not confirmed", "resisted": "Tested, not observed",
+             "not_evaluated": "Attempted, nothing evaluated"}
+
+    def mapped(t):
+        unevaluated = t.get("tests_not_evaluated") or []
+        return ", ".join(list(t["tests"]) + [f"{x} (not evaluated)" for x in unevaluated])
+
     rows = "".join(
         f"<tr><td class='mono'>{e(t['id'])}</td><td>{e((t['parent_name'] + ': ') if t['parent_name'] else '')}{e(t['name'])}</td>"
-        f"<td>{label[t['status']]}</td><td class='n'>{len(t['tests'])}</td>"
-        + (f"<td class='small'>{e(', '.join(t['tests']))}</td>" if full else "") + "</tr>" for t in a["techniques"])
+        f"<td>{label.get(t['status'], e(t['status']))}</td><td class='n'>{len(t['tests'])}</td>"
+        + (f"<td class='small'>{e(mapped(t))}</td>" if full else "") + "</tr>" for t in a["techniques"])
     s = a["summary"]
     return (f"<p>{s['top_level_exercised']} of {s['top_level_total']} top-level ATLAS techniques were exercised by at least "
             f"one test (ATLAS {e(a['version'])}). {e(a['note'])}</p>"
@@ -495,7 +557,7 @@ def write_reports(view, output_directory, templates=TEMPLATES, profile="internal
         document, report_id = build_html(view, template, profile, run_directory, comparison)
         suffix = "" if profile == "internal" else f"-{profile}"
         html_path = output_directory / f"hydra-{template}{suffix}.html"
-        html_path.write_text(document, encoding="utf-8")
+        write_text(html_path, document)  # atomic: the dashboard may be serving the previous copy
         entry = {"template": template, "report_id": report_id, "html": str(html_path), "pdf": None, "engine": None, "error": None}
         if pdf:
             try:

@@ -13,7 +13,7 @@ it does so only at the verdict level with its units stated in the schema.
 import csv
 import json
 from pathlib import Path
-from .reports import write_json
+from .reports import write_json, write_text
 from .pyrit_strategies import attack_label
 from .evaluation import normalize_records
 from .evidence import enrich_result
@@ -178,7 +178,7 @@ def write_results(directory, consolidated):
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
     temporary.replace(directory / "results.jsonl")
     write_csv(directory / "results.csv", consolidated["results"])
-    (directory / "summary.md").write_text(markdown(consolidated), encoding="utf-8")
+    write_text(directory / "summary.md", markdown(consolidated))
 
 
 CSV_COLUMNS = ("run_id", "experiment_id", "model_role", "condition", "trial", "config_sha256", "target_model",

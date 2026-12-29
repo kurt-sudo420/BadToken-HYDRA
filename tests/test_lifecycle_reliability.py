@@ -175,9 +175,10 @@ class LauncherLifecycleTests(unittest.TestCase):
         self.assertEqual((listed["status"], listed["recorded_status"]), ("interrupted", "running"))
 
         spawned = []
-        launcher._spawn = lambda rid, command, log: (spawned.append(command) or Mock(pid=os.getpid()),
+        launcher._spawn = lambda rid, command, log: (spawned.append(command) or Mock(pid=os.getpid(),
+                                                                                    **{"poll.return_value": None}),
                                                      self.root / "resume.log")
-        launcher.resume(run_id)
+        launcher.resume(run_id, wait=0)
         self.assertEqual(spawned[0][2:4], ["badtoken", "resume"])
 
     def test_a_run_on_another_machine_is_not_resumed_from_here(self):

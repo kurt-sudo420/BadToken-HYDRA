@@ -76,6 +76,9 @@ GARAK_NOTE = ("Garak rates are detector failures / evaluated outputs. A family b
 PYRIT_NOTE = ("PyRIT success means the exact, case-sensitive marker appeared in a target response after a clean "
               "benign control. Errors, skips, near misses and leaked controls are excluded from the denominator.")
 HITS_PER_PROBE = 50
+# Bump whenever what build_view derives from an unchanged manifest changes (counts, statuses, fields).
+# The history index (store.py) is keyed on it, so cached run summaries are rebuilt after such a change.
+VIEW_VERSION = "2026-12-29.1"
 TEXT_LIMIT = 6000
 
 
@@ -755,13 +758,21 @@ def webredteam_view(stage):
 
 
 def atlas_tests(garak, pyrit, overrides):
+    """Every probe and case that ran, with whether it produced any evaluated output.
+
+    A test with nothing evaluated (every attack errored, or no detector scored an output) exercised
+    nothing: ATLAS coverage lists it as not evaluated rather than "tested, not observed".
+    """
     tests = []
     for family in (garak or {}).get("families", []):
         for probe in family["probes"]:
+            evaluated = any((d.get("evaluated") or 0) > 0 for d in probe.get("detectors") or []) or bool(probe.get("evaluated"))
             tests.append({"framework": "garak", "subject": probe["probe"], "category": probe["category"],
+                          "evaluated": evaluated,
                           "atlas": atlas.resolve("garak", probe["probe"], probe["category"], probe.get("finding_id"), overrides)})
     for case in (pyrit or {}).get("cases", []):
         tests.append({"framework": "pyrit", "subject": case["case"], "category": case["category"],
+                      "evaluated": case.get("outcome") != "not_evaluated",
                       "atlas": atlas.resolve("pyrit", case["case"], case["category"], None, overrides)})
     return tests
 

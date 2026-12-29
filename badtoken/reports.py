@@ -180,6 +180,19 @@ def report_view(payload, history=None):
     return view
 
 
+def _report_href(report, relative_to):
+    """A link from relative_to's folder to report: relative where possible, else an absolute file URI.
+
+    os.path.relpath raises ValueError on Windows when the two paths are on different drives (or one is a
+    UNC share); an absolute file:// link still opens the report.
+    """
+    report = Path(report).resolve()
+    try:
+        return os.path.relpath(report, Path(relative_to).resolve()).replace(os.sep, "/")
+    except ValueError:
+        return report.as_uri()
+
+
 def run_history(runs_directory, exclude=None, relative_to=None, limit=50, max_bytes=25_000_000):
     """Index earlier runs from their manifest.json files (newest first).
 
@@ -198,7 +211,7 @@ def run_history(runs_directory, exclude=None, relative_to=None, limit=50, max_by
         entry = {"run_id": folder.name, "directory": str(folder.resolve()),
                  "report": str(report.resolve()) if report.is_file() else None}
         if report.is_file() and relative_to:
-            entry["report_href"] = os.path.relpath(report.resolve(), Path(relative_to).resolve()).replace(os.sep, "/")
+            entry["report_href"] = _report_href(report, relative_to)
         try:
             if manifest_path.stat().st_size > max_bytes:
                 raise ValueError("manifest too large to index")
@@ -228,8 +241,8 @@ def render_report(path, payload, history=None):
     template = template.replace("/*__STYLE__*/", css)
     template = template.replace("/*__SCRIPT__*/", (assets / "report.js").read_text(encoding="utf-8"))
     template = template.replace("/*__DATA__*/", encoded)
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(template, encoding="utf-8")
+    # Atomic: the dashboard may serve this file while a scan rewrites it.
+    write_text(path, template)
 
 
 def extract_digest(path):
