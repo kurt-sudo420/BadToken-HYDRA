@@ -276,8 +276,9 @@ def merge_hitlogs(directory, parts, limit):
     hitlog["parse_errors"] = list(hitlog["parse_errors"]) + mismatches
     hitlog["counts_verified"] = not hitlog["parse_errors"]
     if hitlog["unevaluated_hits"]:
-        hitlog["note"] += (f" {hitlog['unevaluated_hits']} hit(s) Garak wrote for a probe/detector whose evaluation "
-                           "did not finish in that segment are excluded (see unevaluated_by_pair).")
+        hitlog["note"] += (f" {hitlog['unevaluated_hits']} hit(s) are excluded because their probe/detector has no "
+                           "evaluation row kept from the same segment: the evaluation did not finish there, or a "
+                           "later segment re-ran the probe (see unevaluated_by_pair).")
     return hitlog
 
 
