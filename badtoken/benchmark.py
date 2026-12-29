@@ -180,9 +180,13 @@ def run(spec, split, directory, endpoint=None, only=None):
             # A --mock benchmark starts its mock on a new port each time; the earlier run's recorded endpoint is
             # gone, and its request journals are bound to it. The mock is deterministic, so run it again from the
             # start; the earlier attempt's directory is kept and listed.
-            superseded.append(done["directory"])
             previous = None
         manifest = resume_run(done["directory"]) if previous is not None else run_pipeline(config)
+        earlier = (done or {}).get("directory")
+        # Whenever the run starts over in a new directory (a moved mock, an unreadable or corrupt manifest), the
+        # earlier attempt's directory is kept on disk and listed, never silently dropped from the index.
+        if earlier and Path(earlier).resolve() != Path(manifest["directory"]).resolve() and earlier not in superseded:
+            superseded.append(earlier)
         entry = dict(item, directory=manifest["directory"], status=manifest["status"],
                      finished_at=manifest.get("finished_at"))
         if budget_stop_only(manifest):
@@ -566,6 +570,8 @@ def _exclusion(status, manifest):
         result = result.get("execution") or result if stage.get("name") == "adaptive" else result
         if result.get("errors"):
             note += f", {result['errors']} error(s)"
+        if result.get("time_exhausted"):
+            note += f", {result['time_exhausted']} skipped at the time limit"
         if stage.get("error"):
             note += ": " + str(stage["error"]).strip().splitlines()[0][:160]
         gaps.append(note)

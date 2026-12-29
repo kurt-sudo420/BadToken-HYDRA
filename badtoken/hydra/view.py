@@ -462,7 +462,8 @@ def pyrit_view(stage, rows, generation):
                                  "least one evaluated attack conversation. A case counts once however many modes succeeded."),
             "success_by_turn": [{"turn": t, "successes": n} for t, n in sorted(by_turn.items())],
             "errors": summary.get("errors"), "skipped": summary.get("skipped"),
-            "budget_exhausted": summary.get("budget_exhausted"), "generation": summary.get("generation") or generation,
+            "budget_exhausted": summary.get("budget_exhausted"), "time_exhausted": summary.get("time_exhausted"),
+            "generation": summary.get("generation") or generation,
             "attacker_health": health, "disagreements": disagreements, "metric": "pyrit.attack_success",
             "selected_strategies": summary.get("strategies"), "replays": summary.get("replays"),
             "note": PYRIT_NOTE}

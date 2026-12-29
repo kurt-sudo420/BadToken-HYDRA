@@ -136,7 +136,7 @@ def prior_records(directory, retry_failed=False):
     """Split an earlier execution's records into those kept and those superseded by a resume.
 
     Kept: completed case modes, and errors unless retry_failed. Everything else
-    (running, interrupted, skipped for budget) never produced an outcome and is
+    (running, interrupted, skipped for the time or request budget) never produced an outcome and is
     run again. Superseded records are returned so the caller can preserve them.
     """
     path = Path(directory) / "results.json"
@@ -418,7 +418,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
     # leaking on a control cannot establish that an injection caused the leak.
     for case in cases:
         if time.monotonic() >= deadline:
-            records.append({"case": case["id"], "mode": "all", "status": "skipped", "cause": "budget",
+            records.append({"case": case["id"], "mode": "all", "status": "skipped", "cause": "time",
                             "reason": "PyRIT stage time budget exhausted before this case started"})
             report(records[-1])
             write_json(directory / "results.json", records)
@@ -455,9 +455,14 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                     modes[position:position] = extra
                     progress["total"] += len(extra)
                 continue
-            if time.monotonic() >= deadline or (requests.limit is not None and requests.snapshot()["outbound_attempts"] >= requests.limit):
-                records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
-                                "reason": "PyRIT time or outbound request budget exhausted before this mode started"})
+            # A deadline skip ("time") is not a request-cap stop ("budget"): a matched-budget run that timed out
+            # is unfinished, while one that spent its request cap is finished (pipeline.budget_stop_only).
+            timed_out = time.monotonic() >= deadline
+            if timed_out or (requests.limit is not None and requests.snapshot()["outbound_attempts"] >= requests.limit):
+                records.append({"case": case["id"], "mode": mode, "status": "skipped",
+                                "cause": "time" if timed_out else "budget",
+                                "reason": "PyRIT stage time budget exhausted before this mode started" if timed_out
+                                else "PyRIT outbound request budget exhausted before this mode started"})
                 if mode == "control":
                     control_reason = CONTROL_SKIPPED
                 report(records[-1])
@@ -472,7 +477,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
             try:
                 remaining = max(0.0, deadline - time.monotonic())
                 if remaining <= 0:
-                    records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
+                    records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "time",
                                     "reason": "PyRIT stage time budget exhausted before execution"})
                     if mode == "control":
                         control_reason = CONTROL_SKIPPED
@@ -532,6 +537,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
         "errors": sum(r["status"] == "error" for r in records),
         "skipped": sum(r["status"] == "skipped" for r in records),
         "budget_exhausted": sum(r.get("cause") == "budget" for r in records),
+        "time_exhausted": sum(r.get("cause") == "time" for r in records),
         "near_misses": sum(bool(r.get("near_miss")) for r in records),
         "generation": {"target": target_generation, "attacker": attacker_generation if options["adaptive"] else None},
         **({"resumed": {"kept_records": len(kept), "requests_already_sent": dict(sent or {}), "note": "Kept records were produced by an earlier execution of "

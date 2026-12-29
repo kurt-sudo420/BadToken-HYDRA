@@ -171,7 +171,7 @@ class ControlRerunTests(unittest.TestCase):
             with faked(), patch("badtoken.pyrit_adapter.time", Clock):
                 second = asyncio.run(evaluate(TARGET, TARGET, OPTIONS, CASES, directory, resume={"retry_failed": True}))
             records = {r["mode"]: r for r in second["records"]}
-            self.assertEqual((records["control"]["status"], records["control"]["cause"]), ("skipped", "budget"))
+            self.assertEqual((records["control"]["status"], records["control"]["cause"]), ("skipped", "time"))
             self.assertEqual(Script.sent, [], "nothing is sent once the budget is spent")
             reason = records["injection"]["control_reassessed"]["reason"]
             self.assertIn("not run again", reason)

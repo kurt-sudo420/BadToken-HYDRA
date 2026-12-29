@@ -241,7 +241,8 @@ def pyrit_stage(c, target, directory):
     extra = {"resume": resume} if resume else {}
     result = asyncio.run(evaluate(target, attacker, options, cases, directory / "pyrit", **extra))
     # Configured exclusions (e.g. images on a text model) are coverage gaps, not failures.
-    return ("partial" if result["errors"] or result.get("budget_exhausted") else "completed"), result
+    return ("partial" if result["errors"] or result.get("budget_exhausted") or result.get("time_exhausted")
+            else "completed"), result
 
 
 def webredteam_stage(c, target, directory):
@@ -474,6 +475,11 @@ def budget_stop_only(manifest):
     static adaptive engine's, that sent without error and stopped only because the request budget ran
     out. Under a matched budget that is how a capped arm ends, so the run is finished, not broken:
     resuming it would only find the budget spent again.
+
+    A stop at the wall-clock limit (cause "time") is not one: the work it left unstarted would run on
+    resume. Nor is a partial iterative engine: it ends a budget stop as completed and is partial only
+    when an attempt errored or lacked evidence, which its execution.errors (outcome "error" only)
+    does not count.
     """
     if not isinstance(manifest, dict) or manifest.get("status") != "partial":
         return False
@@ -486,12 +492,14 @@ def budget_stop_only(manifest):
         result = stage.get("result") or {}
         hit = (result.get("budget_exhausted") or 0) > 0
         if stage["name"] == "adaptive":
+            if "engine" in result or (result.get("settings") or {}).get("engine") == "iterative":
+                return False
             result = result.get("execution") or {}
             skipped = result.get("skipped_objectives") or []
             if any(item.get("cause") != "budget" for item in skipped):
                 return False
             hit = (result.get("budget_exhausted") or 0) > 0 or bool(skipped)
-        if result.get("errors") != 0 or not hit:
+        if result.get("errors") != 0 or (result.get("time_exhausted") or 0) > 0 or not hit:
             return False
         stopped = True
     return stopped

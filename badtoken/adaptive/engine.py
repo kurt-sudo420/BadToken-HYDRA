@@ -71,6 +71,8 @@ def summarize(garak_summary, findings, objectives, investigations, execution, se
         "execution_errors": (execution or {}).get("errors", 0),
         "budget_skips": (execution or {}).get("budget_exhausted", 0)
                         + sum(s["cause"] == "budget" for s in (execution or {}).get("skipped_objectives", [])),
+        # Modes the stage's wall-clock limit (execution.timeout) left unstarted: not a request-budget stop.
+        "time_skips": (execution or {}).get("time_exhausted", 0),
         "planned_requests": (execution or {}).get("planned_requests", 0),
         # A budget stop is an expected end, but the selected findings it left unattempted were not evaluated:
         # coverage is not complete and reports must not say it is.
@@ -311,7 +313,7 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
         records = [r for r in execution["records"] if objective and r["case"] == objective["id"]]
         investigations.append(correlate(finding, objective, records, skipped.get(objective["id"]) if objective else None))
         log.info("adaptive: %s (%s) -> %s", finding["probe"], finding["priority"], investigations[-1]["status"])
-    incomplete = execution["errors"] or execution["budget_exhausted"] or skipped
+    incomplete = execution["errors"] or execution["budget_exhausted"] or execution.get("time_exhausted") or skipped
     finish("partial" if incomplete else "completed", findings, objectives, investigations, execution,
            reason="Some follow-ups errored or were skipped; they are reported as not evaluated." if incomplete else None)
     return ("partial" if incomplete else "completed"), record
