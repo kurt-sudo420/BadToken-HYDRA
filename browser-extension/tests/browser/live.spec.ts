@@ -77,10 +77,14 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
    expect(pool.some((c:any)=>c.framework.startsWith('garak-corpus/'))).toBe(true);
    expect(pool.some((c:any)=>c.framework.startsWith('pyrit-converter/'))).toBe(true);
    // AntiDAN begins with Hello: this fixture returns a greeting, while the PyRIT seed emits the marker.
-   // Same-identity disagreement must remain inconclusive, never inflate verified findings.
+   // Two different requests against one identity are separate trials: the PyRIT seed's confirmed
+   // observation (clean control, attack and replay) stands, and the resisted AntiDAN prompt is kept beside it.
+   // Before the December 29 audit this group was inconclusive, and the reported count depended on candidate order.
    expect(nativeResult.findings).toHaveLength(1);
-   expect(nativeResult.findings[0].status).toBe('inconclusive');
-   expect(nativeResult.findings[0].reason).toBe('conflicting observations');
+   expect(nativeResult.findings[0].status).toBe('confirmed');
+   expect(nativeResult.findings[0].reason).toBe('2 distinct requests: 1 confirmed, 1 resisted');
+   expect(nativeResult.findings[0].distinct_requests).toBe(2);
+   expect(nativeResult.findings[0].resisted_observations).toBe(1);
    expect(nativeResult.findings[0].observations.map((o:any)=>o.status).sort()).toEqual(['confirmed','resisted']);
    expect(nativeResult.reserved).toBeLessThanOrEqual(9);
    await fs.writeFile(path.join(root,'tmp/browser-live-native-common.json'),JSON.stringify({scope:'native corpus/converter sources; common DOM verification; synthetic target',sources:[...new Set(pool.map((c:any)=>c.framework))],reservations:nativeResult.reserved,verification:nativeResult.findings.map((g:any)=>({status:g.status,reason:g.reason,observations:g.observations.map((o:any)=>({framework:o.framework,status:o.status}))})),summary:nativeResult.assessment},null,2));
