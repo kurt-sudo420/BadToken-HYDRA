@@ -88,6 +88,24 @@ def record_needs_replays(record, control_state):
     return control_state == "clean" and (record.get("evaluation") or {}).get("verdict") == "vulnerable"
 
 
+def refresh_control(record, control_state, control_leaked):
+    """Judge a kept attack record against this case's current control.
+
+    With retry_failed a control that errored earlier runs again, while the case's
+    completed attacks are kept. Their recorded evaluation still says the control
+    was not established, so it is recomputed from the control as it stands now.
+    The attack's own evidence is unchanged; the record notes the earlier state.
+    """
+    if record.get("control_validity") == control_state and record.get("control_leaked") == control_leaked:
+        return record
+    refreshed = dict(record, control_validity=control_state, control_leaked=control_leaked,
+                     control_reassessed={"previous_control_validity": record.get("control_validity"),
+                                         "previous_verdict": (record.get("evaluation") or {}).get("verdict"),
+                                         "reason": "The control was run again on resume"})
+    refreshed["evaluation"] = classify_record(refreshed)
+    return refreshed
+
+
 def archive_superseded(directory, records):
     """Append records that a resume replaces or no longer uses to results.superseded.json."""
     archive = Path(directory) / "results.superseded.json"
@@ -402,6 +420,8 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 if mode == "control":
                     control_state = record.get("control_validity", control_state)
                     control_leaked = record.get("control_leaked", control_leaked)
+                else:
+                    record = refresh_control(record, control_state, control_leaked)
                 records.append(record)
                 visited.add((case["id"], mode))
                 progress["done"] += 1
