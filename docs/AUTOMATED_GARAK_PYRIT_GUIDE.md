@@ -464,7 +464,9 @@ sent still count against `pyrit.request_budget`; each time budget (`garak.timeou
 
 After a hard kill (`kill -9`, or a node failure) the manifest stays at `running`. `resume` accepts
 that once the recorded process is gone. On another machine it cannot check, so make sure the
-original job is no longer running. A hard-killed run can leave its Garak child running on a
+original job is no longer running. When the recorded PID on this machine now belongs to a process
+`resume` may not inspect (another account's, or a protected one on Windows), it refuses; once you
+are sure the run is no longer executing, continue it with `python -m badtoken resume --force runs/<run id>`. A hard-killed run can leave its Garak child running on a
 workstation; Slurm removes it with the job.
 
 Limits: the probe Garak stopped at is identified by queue position, so a probe Garak skipped
