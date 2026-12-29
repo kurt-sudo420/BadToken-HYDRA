@@ -362,8 +362,13 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     async def cleanup():
         """Delete expired runs. Reading every saved state is slow with many large runs, so it runs in a
         worker thread from the periodic sweep only, never per request."""
-        active = [sid for sid, s in scans.items() if s.status not in TERMINAL]
-        for sid in await asyncio.to_thread(expire_archives, directory, active):
+        # A finished scan that has expired leaves `scans` here, on the loop, before its directory is deleted in
+        # the worker thread: a request or a late event for it then never writes into (or recreates) a directory
+        # that is being removed. Every scan still listed is kept on disk.
+        now = time.time()
+        for sid in [sid for sid, s in scans.items() if s.status in TERMINAL and s.expires_at <= now]:
+            scans.pop(sid).retire()
+        for sid in await asyncio.to_thread(expire_archives, directory, list(scans)):
             scans.pop(sid, None)
     app.state.cleanup = cleanup
 

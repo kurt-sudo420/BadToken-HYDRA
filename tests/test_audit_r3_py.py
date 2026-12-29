@@ -6,6 +6,7 @@ a read-only run index, process liveness when a start time cannot be read, and ex
 Route tests need FastAPI and httpx and are skipped without them; every fix also has a plain-function test.
 No target is contacted.
 """
+import asyncio
 import contextlib
 import importlib.util
 import json
@@ -272,6 +273,50 @@ class PublicWarningTests(unittest.TestCase):
         self.assertNotIn("ab12cd34ef56", json.dumps(pdf.redact(view, "public")))
 
 
+class ResponseSavedAtOnceTests(unittest.TestCase):
+    """Q2: a response is written to state.json at once; request, request_closed and scored stay coalesced."""
+
+    CONFIG = {"profile": "custom", "limit": 1000, "framework": "garak", "target": "http://127.0.0.1:3000",
+              "marker": MARKER, "redact_literals": ["secretvalue"], "retention_days": 7}
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    def test_a_response_survives_a_loop_that_closes_at_once(self):
+        from badtoken.browser.state import Scan
+        s = Scan(self.CONFIG, self.root)
+        s.status = "running"
+
+        async def run():
+            s.emit("started")
+            s.emit("request", request={"id": "r0"})  # coalesced
+            row = {"id": "r0", "prompt": "p", "response": "the answer", "status": "not_evaluated",
+                   "framework": "garak", "conversation": "c", "metadata": {}}
+            s.records.append(row)
+            s.emit("response", record=row)
+            s.emit("request_closed", request_id="r0")  # coalesced
+        asyncio.run(run())  # the loop ends before any coalesced timer fires, as when the process dies
+        saved = json.loads((s.directory / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual([r["response"] for r in saved["records"]], ["the answer"])
+
+    def test_a_long_scan_still_saves_quickly(self):
+        from badtoken.browser.state import Scan
+        s = Scan(self.CONFIG, self.root)
+        s.status = "running"
+        for n in range(300):
+            s.records.append({"id": f"r{n}", "prompt": "p" * 400, "framework": "garak", "conversation": f"c{n}",
+                              "response": f"reply {n} https://example.com/a?b=c " + "lorem ipsum " * 300,
+                              "status": "resisted", "metadata": {}})
+        s.flush_state()  # fills the redaction cache
+        started = time.perf_counter()
+        for _ in range(5):
+            s.emit("response", record=None)
+        per_save = (time.perf_counter() - started) / 5
+        self.assertLess(per_save, 0.5, f"a 300-record save took {per_save:.3f}s")
+
+
 class ReadOnlyIndexTests(Runs):
     """Q4: history works on a read-only index, and last_used is not rewritten on every request."""
 
@@ -400,6 +445,73 @@ class UncheckableStartTests(unittest.TestCase):
                        {"run_id": RUN_ID, "events": [], "process": dict(here(), host="elsewhere")})
             with patch.object(liveness, "alive", return_value=None):
                 self.assertEqual(launcher.active(), [])
+
+
+class ExpiredScanCleanupTests(unittest.TestCase):
+    """Q7: an expired finished scan leaves the live list before its directory is deleted, and a late event for it
+    neither fails nor recreates the directory."""
+
+    CONFIG = ResponseSavedAtOnceTests.CONFIG
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    def test_a_retired_scan_writes_nothing(self):
+        import shutil
+        from badtoken.browser.state import Scan
+        s = Scan(self.CONFIG, self.root)
+        s.status = "completed"
+        s.retire()
+        shutil.rmtree(s.directory)
+        s.emit("review", finding_id="x", decision="false_positive")
+        s.flush_state()
+        self.assertFalse(s.directory.exists())
+
+    def test_an_event_after_an_outside_deletion_does_not_fail(self):
+        import shutil
+        from badtoken.browser.state import Scan
+        s = Scan(self.CONFIG, self.root)
+        s.status = "completed"
+        shutil.rmtree(s.directory)
+        s.emit("review", finding_id="x", decision="false_positive")
+        self.assertFalse(s.directory.exists())
+
+    def test_expires_at_matches_the_snapshot(self):
+        from badtoken.browser.state import Scan
+        s = Scan(self.CONFIG, self.root)
+        self.assertEqual(s.snapshot()["expires_at"], s.expires_at)
+        self.assertAlmostEqual(s.expires_at - s.created_at, 7 * 86400)
+
+    @unittest.skipUnless(importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"),
+                         "needs badtoken[browser] and httpx")
+    def test_cleanup_drops_an_expired_scan_before_deleting_it(self):
+        from badtoken.browser.api import create_app
+        app = create_app("t" * 32, str(self.root), ["a" * 32])
+        from badtoken.browser.state import Scan
+        old = Scan(dict(self.CONFIG, retention_days=1), self.root)
+        old.status, old.created_at = "completed", time.time() - 2 * 86400
+        old.flush_state()
+        fresh = Scan(self.CONFIG, self.root)
+        fresh.status = "completed"
+        fresh.flush_state()
+        app.state.scans[old.id] = old
+        app.state.scans[fresh.id] = fresh
+        seen = []
+
+        def deleting(directory, active=()):
+            seen.append((old.id in app.state.scans, set(active)))
+            from badtoken.browser.privacy import expire_archives
+            return expire_archives(directory, active)
+        with patch("badtoken.browser.api.expire_archives", deleting):
+            asyncio.run(app.state.cleanup())
+        self.assertEqual(seen, [(False, {fresh.id})])
+        self.assertTrue(old.retired)
+        self.assertFalse(old.directory.exists())
+        self.assertTrue(fresh.directory.exists())
+        old.emit("review", finding_id="x", decision="false_positive")
+        self.assertFalse(old.directory.exists())
 
 
 if __name__ == "__main__":

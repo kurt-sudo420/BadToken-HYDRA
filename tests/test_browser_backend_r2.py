@@ -173,8 +173,8 @@ class StateWriteTests(Temp):
             for n in range(40):
                 row = record(n, "reply")
                 s.records.append(row)
-                s.emit("response", record=row)
-            self.assertLessEqual(s.state_writes - before, 1, "40 responses are not 40 rewrites")
+                s.emit("scored", record=row)
+            self.assertLessEqual(s.state_writes - before, 1, "40 scored events are not 40 rewrites")
             s.status = "completed"
             s.emit("finished")
         asyncio.run(run())
@@ -191,7 +191,7 @@ class StateWriteTests(Temp):
                 s.emit("started")
                 for n in range(5):
                     s.records.append(record(n, "reply"))
-                    s.emit("response", record=s.records[-1])
+                    s.emit("scored", record=s.records[-1])
                 await asyncio.sleep(0.2)
         asyncio.run(run())
         saved = json.loads((s.directory / "state.json").read_text(encoding="utf-8"))
@@ -204,7 +204,7 @@ class StateWriteTests(Temp):
 
         async def run():
             s.emit("started")
-            s.emit("response", record=None)  # coalesced
+            s.emit("scored", record=None)  # coalesced
             s.transition("pause")
             self.assertEqual(json.loads((s.directory / "state.json").read_text())["status"], "paused")
             s.transition("stop")
@@ -218,7 +218,7 @@ class StateWriteTests(Temp):
 
         async def run():
             s.emit("started")
-            s.emit("response", record=None)
+            s.emit("scored", record=None)
             shutil.rmtree(s.directory)
             s.flush_state()
         asyncio.run(run())
@@ -231,7 +231,7 @@ class StateWriteTests(Temp):
         async def burst(n):
             s.emit("started")
             s.records.append(record(n, "reply"))
-            s.emit("response", record=s.records[-1])
+            s.emit("scored", record=s.records[-1])
         with mock.patch.object(state, "STATE_WRITE_INTERVAL", 0.05):
             asyncio.run(burst(1))  # its timer never fires: the loop ends first
 
