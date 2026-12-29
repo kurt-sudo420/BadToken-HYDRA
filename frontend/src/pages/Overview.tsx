@@ -79,7 +79,7 @@ export function Overview() {
         </li>)}</ol>}
       </ChartPanel>
       <ChartPanel className="span-7" title="Recent assessments" state={noData ? "empty" : state}>
-        <DataTable label="Recent assessments" rows={recent} rowKey={(r: RunSummary) => r.run_id} pageSize={8} onRowClick={(r) => { d.selectRun(r.run_id); location.hash = "#/run"; }}
+        <DataTable label="Recent assessments" rows={recent} resetKey={JSON.stringify(d.filters)} rowKey={(r: RunSummary) => r.run_id} pageSize={8} onRowClick={(r) => { d.selectRun(r.run_id); location.hash = "#/run"; }}
           columns={[
             { key: "run", label: "Assessment", required: true, render: (r) => <span className="mono">{r.run_id.slice(0, 22)}</span> },
             { key: "model", label: "Target", render: (r) => r.model ?? "—" },
