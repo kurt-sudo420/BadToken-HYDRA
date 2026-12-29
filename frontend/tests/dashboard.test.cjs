@@ -412,3 +412,20 @@ test('an offline summary carries the same fields as store.summarize where the vi
   const store = fs.readFileSync(path.join(__dirname, '../../badtoken/hydra/store.py'), 'utf8');
   assert.match(store, /SUMMARY_SCHEMA = "hydra\.run_summary\/v1"/, 'the schema id matches the backend');
 });
+
+test('a resumed PyRIT stage restarts its progress count from the new plan', () => {
+  const ev = (seq, type, extra = {}) => ({ seq, type, ts: `2026-12-01T00:00:${String(seq).padStart(2, '0')}Z`, stage: 'pyrit', ...extra });
+  const before = [ev(1, 'run_started'), ev(2, 'pyrit_plan', { total: 4 }),
+    ...[1, 2, 3].map((i) => ev(2 + i, 'pyrit_case', { case: 'c' + i, mode: 'direct', attempt_id: 'a' + i, status: 'completed', done: i, total: 4 + (i === 3 ? 2 : 0), verdict: 'resisted' })),
+    ev(6, 'run_finished', { status: 'interrupted' })];
+  assert.equal(LM.fold(before).pyrit.total, 6, 'replays grew the total');
+  const resumed = [...before, ev(7, 'run_resumed'), ev(8, 'pyrit_plan', { total: 4 })];
+  const st = LM.fold(resumed).pyrit;
+  assert.equal(st.total, 4);
+  assert.equal(st.done, 0, 'done never exceeds the new total');
+  assert.equal(st.resisted, 3, 'earlier outcomes are kept');
+  const more = LM.fold([...resumed, ev(9, 'pyrit_case', { case: 'c4', mode: 'direct', attempt_id: 'a4', status: 'completed', done: 4, total: 4, verdict: 'vulnerable' })]).pyrit;
+  assert.equal(more.done, 4); assert.equal(more.total, 4); assert.equal(more.success, 1);
+  // A stage kept as completed on resume plans nothing again, so its finished progress stays.
+  assert.equal(LM.fold([...before, ev(7, 'run_resumed')]).pyrit.done, 3);
+});
