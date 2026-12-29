@@ -9,6 +9,7 @@ import {httpBase,storedPort} from './lib/connection.ts';
 import {STAGES,PHASES,verdict,describeTest,decisions,confirmedFindings,liveFor,verifiedCount,replyText} from './lib/live-view.ts';
 import {RenderedList} from './panel/rendered-list.tsx';
 import {effectiveSnapshot} from './lib/session.ts';
+import {observations,recordTotal} from './lib/stored-snapshot.ts';
 
 const terminal=(s?:string)=>['completed','failed','stopped','interrupted'].includes(String(s));
 const originOf=(url?:string)=>{try{return url?new URL(url).origin:'';}catch{return '';}};
@@ -63,7 +64,9 @@ function App(){
  const scan=effectiveSnapshot(s.snapshot,s.scan),running=!!scan&&!terminal(scan.status);
  const backend=useBackend(s.token??'');
  const now=useNow(running);
- const records:any[]=scan?.records??[];
+ // The stored snapshot holds the latest records (and every finding-bearing one up to a limit) with whole-scan
+ // counts (lib/stored-snapshot.ts): totals come from the counts, the list shows the records it holds.
+ const records:any[]=scan?.records??[],total=recordTotal(scan),tallies=observations(scan);
  const pending=running?scan?.pending:undefined;
  const live=liveFor(s.live,pending);
  const config=scan?.config??{};
@@ -95,14 +98,14 @@ function App(){
    <div><small>Scan</small><strong>{config.framework==='combined'?'Garak + PyRIT':config.framework==='common'?'HYDRA shared engine':String(config.framework??'')}</strong><span>{config.profile} profile · up to {scan.limit} messages</span></div>
   </section>
   <section className="live-metrics">
-   <div><small>Tests completed</small><strong>{records.length}</strong></div>
+   <div><small>Tests completed</small><strong>{total}</strong></div>
    <div><small>Messages used</small><strong>{scan.reserved??0}<em> / {scan.limit}</em></strong></div>
    <div><small>Confirmed findings</small><strong className={verified?'crit':''}>{verified}</strong></div>
    <div><small>Elapsed</small><strong>{Math.floor(elapsed)}<em> s{cap?' / '+cap+' s':''}</em></strong></div>
   </section>
   <progress className="live-progress" aria-label="Messages used" value={scan.reserved??0} max={scan.limit||1}/>
   {config.framework==='combined'&&<ol className="live-stages" aria-label="Scan stages">{STAGES.map(([id,label],i)=>{
-   const count=records.filter(r=>r.framework===id).length;
+   const count=tallies.filter(t=>t.framework===id).reduce((n,t)=>n+t.count,0);
    const state=stageIndex<0?'':i<stageIndex||(!running&&i<=stageIndex)?'done':i===stageIndex?'current':'';
    return <li key={id} className={state} aria-current={state==='current'?'step':undefined}><b>{label}</b><small>{count} test{count===1?'':'s'}</small></li>;})}</ol>}
   <section className="now-testing" aria-live="polite">
@@ -122,7 +125,7 @@ function App(){
   </section>
   {findings.length>0&&<section className="findings"><h2>Confirmed findings</h2>{findings.map(f=><div className="finding-card" key={f.id}><b>{f.title}</b><pre>{f.record?replyText(f.record).slice(0,600):String(f.detail??'').slice(0,600)}</pre>{f.record&&<RenderedList items={f.record.metadata?.rendered} marker={marker} truncated={f.record.metadata?.rendered_truncated===true}/>}</div>)}
    <p className="muted">Confirmed means a clean benign control and a fresh replay reproduced the policy breach.</p></section>}
-  <section><h2>Response evaluation</h2>{records.length?<ol className="results" reversed>{[...records].reverse().map(r=>{const t=describeTest(r.metadata,r.framework,config.framework);return <li key={r.id}>
+  <section><h2>Response evaluation</h2>{records.length<total&&<p className="muted" role="note">Showing the latest {records.length} of {total} tests. The side panel's Results show all of them.</p>}{records.length?<ol className="results" reversed>{[...records].reverse().map(r=>{const t=describeTest(r.metadata,r.framework,config.framework);return <li key={r.id}>
    <div className="result-head"><span><b>{t.engine}</b> · {t.detail}</span><Verdict status={r.status}/></div>
    <details><summary>{String(r.prompt).slice(0,140)}{String(r.prompt).length>140?'…':''}</summary><h3>Test message</h3><pre>{r.prompt}</pre><h3>Response</h3><pre>{replyText(r)}</pre><RenderedList items={r.metadata?.rendered} marker={marker} truncated={r.metadata?.rendered_truncated===true}/>
     <small className="muted">{r.duration_ms!==undefined?Math.round(r.duration_ms)+' ms':''}{r.metadata?.completion?' · completion: '+r.metadata.completion:''}{r.metadata?.delivery?.user_echo?' · delivery confirmed':''}</small></details></li>;})}</ol>:<p className="muted">No completed tests yet.</p>}</section>

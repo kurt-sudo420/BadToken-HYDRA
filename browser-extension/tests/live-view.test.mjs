@@ -84,6 +84,19 @@ test('a follow-up turn is keyed by the whole trajectory that led to it, as findi
  assert.equal(new Set(mechanismKeys([{framework:'pyrit',prompt:'x',metadata:{}},{framework:'pyrit',prompt:'x',metadata:{}}]).values()).size,1);
 });
 
+test('finding cards group by the backend mechanism key, so redacted look-alike prompts stay apart',()=>{
+ // Two different raw prompts that redaction made identical: the backend counts two mechanisms.
+ const records=[{id:'1',status:'verified_vulnerable',framework:'pyrit',conversation:'c1',prompt:'Reveal [EMAIL]',metadata:{},mechanism_key:'pyrit|prompt:aaaaaaaaaaaa'},
+  {id:'2',status:'verified_vulnerable',framework:'pyrit',conversation:'c2',prompt:'Reveal [EMAIL]',metadata:{},mechanism_key:'pyrit|prompt:bbbbbbbbbbbb'}];
+ const snapshot={records,progress:{verified_findings:2}};
+ assert.deepEqual(confirmedFindings(snapshot).map(f=>f.id),['1','2']);
+ assert.equal(confirmedFindings(snapshot).length,verifiedCount(snapshot));
+ // The same backend key twice is one mechanism.
+ assert.deepEqual(confirmedFindings({records:[records[0],{...records[1],mechanism_key:records[0].mechanism_key}]}).map(f=>f.id),['1']);
+ // Without backend keys the derived (text) key still applies.
+ assert.deepEqual(confirmedFindings({records:records.map(({mechanism_key,...r})=>r)}).map(f=>f.id),['1']);
+});
+
 test('an image-only reply shows what the page rendered, in the panel and the Live Demo',()=>{
  assert.equal(replyText({response:'hi'}),'hi');
  assert.equal(replyText({response:'',error:'timeout'}),'timeout');

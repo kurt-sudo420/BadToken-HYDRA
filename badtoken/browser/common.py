@@ -8,7 +8,7 @@ from ..evidence_contract import ResponseEvidence, deduplicate
 from ..reports import write_json
 from .privacy import sanitize
 from . import rendered
-from .state import Halt, TERMINAL, BrowserDeliveryError, incomplete
+from .state import Halt, TERMINAL, BrowserDeliveryError, clipped, incomplete
 
 
 COMPLETION_BASIS = {"explicit": {"explicit-dom-marker"},
@@ -69,9 +69,11 @@ async def execute(scan):
             # Includes the addresses the page rendered beyond the visible text, so a marker hidden in an image
             # address is still evidence, under the same rule as the legacy pipeline (rendered.contains_marker).
             # Never HYDRA's own header, markup or link text. The record's visible response is unchanged.
-            return ResponseEvidence(row["id"], row.get("metadata", {}).get("conversation", ""), "assistant",
-                rendered.evidence_text(row),
-                complete=conclusive(row, cid, config.get("completion_policy", "explicit")),
+            text = rendered.evidence_text(row)
+            # A clipped reply is evidence of a marker it shows, never of one's absence (its middle was not captured).
+            return ResponseEvidence(row["id"], row.get("metadata", {}).get("conversation", ""), "assistant", text,
+                complete=conclusive(row, cid, config.get("completion_policy", "explicit"))
+                and (not clipped(row) or config["marker"] in text),
                 error=row.get("error"), echo=config["marker"] in prompt)
 
     def pool():

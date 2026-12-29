@@ -282,16 +282,28 @@ def _legacy_candidates(snapshot, records):
     return candidates, primaries
 
 
+def legacy_progress(snapshot):
+    """``(counts, keys)``: the distinct legacy findings (see ``legacy_counts``) and the mechanism key of each
+    finding-bearing record, by record ID, as the joined text ``normalize`` reports in duplicate.key.
+
+    The keys are computed from the raw records, before redaction: two prompts that redaction makes look
+    alike are still two mechanisms, and the extension groups its finding cards by these keys so they
+    always agree with the counts."""
+    records = {r.get("id"): r for r in snapshot.get("records") or [] if r.get("id")}
+    candidates, primaries = _legacy_candidates(snapshot, records)
+    statuses = [primary["status"] for primary in primaries.values()]
+    keys = {candidate[0].get("id"): "|".join(map(str, candidate[5])) for candidate in candidates
+            if candidate[0].get("id")}
+    return {"verified": statuses.count("verified"), "suspected": statuses.count("suspected")}, keys
+
+
 def legacy_counts(snapshot):
     """Distinct verified and suspected legacy findings, counted exactly as ``normalize`` classifies them.
 
     Verification replays and controls are evidence, not findings, and repeated observations of one
     mechanism count once (under their primary).
     """
-    records = {r.get("id"): r for r in snapshot.get("records") or [] if r.get("id")}
-    _, primaries = _legacy_candidates(snapshot, records)
-    statuses = [primary["status"] for primary in primaries.values()]
-    return {"verified": statuses.count("verified"), "suspected": statuses.count("suspected")}
+    return legacy_progress(snapshot)[0]
 
 
 def _legacy(snapshot, records):

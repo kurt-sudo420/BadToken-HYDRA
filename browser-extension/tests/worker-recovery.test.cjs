@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const ts=require('typescript');
+const {storedLib}=require('./worker-lib.cjs');
 const source=ts.transpileModule(fs.readFileSync(process.env.HYDRA_WORKER_SOURCE||'src/worker.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const event=()=>({addListener(){}});
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -12,7 +13,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function worker({session={},fetch,WebSocket,tabStatus,sendMessage}){
  const store={...session},sent=[],listeners=[];
  const context=vm.createContext({exports:{},URL,AbortSignal,setTimeout,clearTimeout,console,WebSocket,
-  require:()=>({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://127.0.0.1:8766',storedPort:async()=>8766,validPort:x=>x,
+  require:name=>String(name).includes('stored-snapshot')?storedLib():({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://127.0.0.1:8766',storedPort:async()=>8766,validPort:x=>x,
    ensureBackend:async()=>({}),findFrame:async()=>({frameId:0})}),
   fetch,
   chrome:{storage:{session:{get:async k=>{if(k===null)return {...store};const o={};for(const x of [].concat(k))if(x in store)o[x]=store[x];return o;},

@@ -1,7 +1,7 @@
 import React from 'react';
 import {reportTotals} from '../lib/passive.ts';
 
-export function FrameworkReport({records}: {records: {framework?: string; status?: string}[]}) {
+export function FrameworkReport({records}: {records: {framework?: string; status?: string; count?: number}[]}) {
   const totals = reportTotals(records);
   if (!totals.some(row => row.total)) return null;
   return <section className="framework-report">

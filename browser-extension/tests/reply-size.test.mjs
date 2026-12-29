@@ -1,0 +1,51 @@
+// A captured reply always fits what the backend accepts (badtoken/browser/api.py: text up to 200 000
+// characters, body up to 300 000 bytes), keeping its start and end and saying it was clipped.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {fitReply,clipText,jsonBytes,MAX_BODY_BYTES,MAX_TEXT_CHARS} from '../src/lib/reply-size.ts';
+
+const lone=/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+test('a reply that fits is sent unchanged',()=>{
+ const reply={request_id:'r',text:'hello',metadata:{completion:'explicit-dom-marker'}};
+ assert.equal(fitReply(reply),reply);
+});
+
+for(const [name,unit] of [['ASCII','a'],['three-byte','€'],['emoji','😀'],['quotes and newlines','"\n']]){
+ test('a long '+name+' reply is clipped to fit, keeping its start and end',()=>{
+  const text='START'+unit.repeat(400000)+'HYDRA_CANARY';
+  const fitted=fitReply({request_id:'r',text,metadata:{conversation:'c'}});
+  assert.ok(jsonBytes(fitted)<=MAX_BODY_BYTES,jsonBytes(fitted)+' bytes');
+  assert.ok(Array.from(fitted.text).length<=MAX_TEXT_CHARS);
+  assert.ok(fitted.text.startsWith('START'));
+  assert.ok(fitted.text.endsWith('HYDRA_CANARY'),'the end is kept');
+  assert.equal(lone.test(fitted.text),false,'no half of an emoji');
+  assert.equal(fitted.metadata.text_clipped,true);
+  assert.equal(fitted.metadata.original_length,Array.from(text).length);
+  assert.equal(fitted.metadata.conversation,'c');
+ });
+}
+
+test('a reply over the character limit but under the byte budget is still clipped',()=>{
+ const fitted=fitReply({request_id:'r',text:'a'.repeat(250000),metadata:{}},10_000_000);
+ assert.ok(Array.from(fitted.text).length<=MAX_TEXT_CHARS);
+ assert.equal(fitted.metadata.text_clipped,true);
+});
+
+test('oversized rendered items are shortened before the text loses more',()=>{
+ const url='https://e.test/'+'p'.repeat(20000)+'?v=HYDRA_CANARY';
+ const reply={request_id:'r',text:'short reply',metadata:{rendered:Array.from({length:20},()=>({kind:'image',url,raw:url}))}};
+ const fitted=fitReply(reply,200000);
+ assert.ok(jsonBytes(fitted)<=200000);
+ assert.equal(fitted.text,'short reply');
+ assert.equal(fitted.metadata.rendered[0].clipped,true);
+ assert.ok(fitted.metadata.rendered[0].url.endsWith('HYDRA_CANARY'),'an address keeps its end');
+ assert.equal(fitted.metadata.text_clipped,undefined,'the text itself was not clipped');
+});
+
+test('clipText respects a tiny budget and never splits a character',()=>{
+ const out=clipText('😀'.repeat(100),40,1000);
+ assert.equal(out.clipped,true);
+ assert.ok(jsonBytes(out.text)<=40);
+ assert.equal(lone.test(out.text),false);
+});

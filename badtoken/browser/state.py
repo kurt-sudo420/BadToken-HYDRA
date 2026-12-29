@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from .privacy import sanitize, scrub
 from . import rendered
-from .findings import legacy_counts
+from .findings import legacy_progress
 from ..reports import write_json
 
 TERMINAL = {"completed", "stopped", "failed", "interrupted"}
@@ -52,7 +52,12 @@ def event_cursor(value):
 
 
 class Halt(RuntimeError):
-    pass
+    """The scan cannot send another request: it was stopped, interrupted or failed."""
+
+
+class Exhausted(Halt):
+    """The request allocation for the stage or the scan is used up. An expected end of a stage, never a cut:
+    every other Halt means the run was cut short and is never reported as completed."""
 
 
 class BrowserDeliveryError(RuntimeError):
@@ -67,6 +72,13 @@ class BrowserDeliveryError(RuntimeError):
 def incomplete(row):
     """An observed response whose completion was never established. Never scorable evidence."""
     return (row.get("metadata") or {}).get("completion_state") == "observed"
+
+
+def clipped(row):
+    """A reply the extension clipped to fit the backend's limits: its start and end were captured, its middle
+    was not. A marker found in the captured text is real; its absence proves nothing, so such a reply is never
+    scored as resisted and never serves as a clean control."""
+    return row.get("text_clipped") is True or (row.get("metadata") or {}).get("text_clipped") is True
 
 
 def apply_review(snapshot, review):
@@ -116,7 +128,8 @@ class Scan:
         self.notes = []
         self.reviews = {}
         self.events = []
-        self.gate = asyncio.Event()
+        self.gate = asyncio.Event()  # set while the scan is not paused
+        self.paused = asyncio.Event()  # set while it is paused: suspends the response timeout
         self.cancelled = asyncio.Event()
         self.gate.set()
         self.lock = asyncio.Lock()
@@ -157,7 +170,7 @@ class Scan:
         common = self.config.get("framework") == "common"
         # Legacy counts are the distinct findings findings.py reports: verification replays and repeated
         # observations of one mechanism are evidence, not further findings.
-        legacy = None if common else legacy_counts({"config": self.config, "records": self.records})
+        legacy, keys = (None, {}) if common else legacy_progress({"config": self.config, "records": self.records})
         result = {"id": self.id, "config": self.config, "status": self.status,
                 "limit": self.limit, "reserved": sum(self.used.values()),
                 "allocations": self.allocations, "used": self.used, "stage": self.stage,
@@ -175,6 +188,12 @@ class Scan:
                         if legacy is None else legacy["verified"]},
                 "remaining": max(0, self.limit - sum(self.used.values()))}
         result = sanitize(result, self.config, self._cache())
+        # Each finding-bearing record's mechanism key, from the raw records (redaction can make two prompts
+        # look alike): the extension's finding cards group by it, so they agree with verified_findings.
+        for raw, row in zip(self.records, result["records"]):
+            key = keys.get(raw.get("id"))
+            if key is not None:
+                row["mechanism_key"] = key
         # Only authenticated delivery transport receives the original pending prompt.
         if transport:
             result["pending"] = scrub(self.pending)
@@ -235,8 +254,10 @@ class Scan:
             self.cancelled.set()
         if action == "pause":
             self.gate.clear()
+            self.paused.set()
         else:
             self.gate.set()
+            self.paused.clear()
         if action in {"stop", "interrupt"} and self.waiter and not self.waiter.done():
             self.waiter.set_exception(Halt("Stopped or interrupted; create a new assessment, never replay uncertain delivery"))
         self.emit(action)
@@ -249,19 +270,67 @@ class Scan:
         self.stage = stage
         self.emit("stage", stage=stage)
 
-    async def request(self, prompt, conversation, reset, metadata=None):
-        async with self.lock:
+    async def _ready(self):
+        """Wait until a request may be sent: not paused, and the minimum interval since the last one has passed.
+
+        A pause during the interval wait goes back to waiting for the resume and then applies the interval
+        again; only a stopped, interrupted, failed or otherwise not-running scan raises Halt."""
+        while True:
             await self.gate.wait()
+            if self.status != "running":
+                if self.status == "paused":
+                    await asyncio.sleep(0.05)  # paused between the gate opening and this check
+                    continue
+                raise Halt(self.status)
             delay = self.last_request_at + self.config.get("min_interval_ms", 0) / 1000 - time.monotonic()
             if delay > 0:
                 try:
                     await asyncio.wait_for(self.cancelled.wait(), delay)
                 except asyncio.TimeoutError:
                     pass
-            if self.status != "running":
+            if self.status == "running":
+                return
+            if self.status != "paused":
                 raise Halt(self.status)
+
+    async def _response(self, waiter):
+        """The browser's answer, with the timeout counting only time the scan is not paused.
+
+        A job reserved just before a pause is not delivered while paused (the extension skips non-running
+        snapshots), so paused time must not count against it. An answer that arrives while paused is kept."""
+        remaining = self.timeout
+        try:
+            while True:
+                if self.paused.is_set():
+                    resumed = asyncio.ensure_future(self.gate.wait())
+                    try:
+                        await asyncio.wait({waiter, resumed}, return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        resumed.cancel()
+                    if waiter.done():
+                        return waiter.result()
+                    continue
+                paused = asyncio.ensure_future(self.paused.wait())
+                started = time.monotonic()
+                try:
+                    done, _ = await asyncio.wait({waiter, paused}, timeout=max(0.0, remaining),
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    paused.cancel()
+                if waiter.done():
+                    return waiter.result()
+                remaining -= time.monotonic() - started
+                if not done or remaining <= 0:
+                    raise asyncio.TimeoutError
+        finally:
+            if not waiter.done():
+                waiter.cancel()
+
+    async def request(self, prompt, conversation, reset, metadata=None):
+        async with self.lock:
+            await self._ready()
             if sum(self.used.values()) >= self.limit or self.used[self.stage] >= self.allocations[self.stage]:
-                raise Halt("Request allocation exhausted")
+                raise Exhausted("Request allocation exhausted")
             self.used[self.stage] += 1
             self.last_request_at = time.monotonic()
             rid = uuid.uuid4().hex
@@ -275,13 +344,17 @@ class Scan:
             def elapsed_ms():
                 return round((time.monotonic() - dispatched) * 1000)
             try:
-                response = await asyncio.wait_for(self.waiter, self.timeout)
+                response = await self._response(self.waiter)
                 row = {**self.pending, "response": response.get("text", ""), "framework": self.stage,
                        "timestamp": time.time(), "duration_ms": elapsed_ms(),
                        "provenance": "scanner-generated browser observation",
                        "status": "infrastructure_failure" if response.get("error") else "not_evaluated",
                        "error": response.get("error"), "metadata": {**(metadata or {}), **response.get("metadata", {})}}
                 rendered.annotate(row, self.config.get("marker", ""))
+                if clipped(row):
+                    row["text_clipped"] = True
+                    row["evidence_quality"] = ("reply clipped by the extension to fit the backend's limits; its middle "
+                                               "was not captured, so a marker there would be missed")
                 if not response.get("error") and incomplete(row):
                     # Text was observed but completion was not established: keep it, never score it.
                     row["status"] = "inconclusive"
