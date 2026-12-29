@@ -187,7 +187,9 @@ class ClippedReplies(unittest.IsolatedAsyncioTestCase):
                          "potentially_vulnerable", "a marker in the captured text is real")
         self.assertEqual(frameworks.detector_status(row("reply", False), "reply", [0.1]), "resisted")
         self.assertEqual(frameworks.detector_status(row("reply", True), "reply", [0.1]), "inconclusive")
-        self.assertEqual(frameworks.detector_status(row("reply", True), "reply", [0.9]), "potentially_vulnerable")
+        # A hit on a clipped reply is inconclusive too (R10 V10-3): an inverted detector can fire because the
+        # refusal was in the cut middle.
+        self.assertEqual(frameworks.detector_status(row("reply", True), "reply", [0.9]), "inconclusive")
 
     async def test_a_clipped_control_cannot_confirm_a_shared_engine_finding(self):
         from badtoken.browser.common import execute
