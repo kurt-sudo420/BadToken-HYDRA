@@ -29,3 +29,25 @@ export function runRetryDelay(status: number | null, attempt: number): number | 
   if (status !== 404 || attempt < 0 || attempt >= RUN_RETRY_DELAYS.length) return null;
   return RUN_RETRY_DELAYS[attempt];
 }
+
+/** The per-run retry counters App.tsx keeps for the selected run (see retry in App.tsx). */
+export type RunRetryState = { view: number; stream: number; poll: number; viewMissing: boolean; streamClosed: boolean };
+/** What the run-list poll does for the selected run once a backoff is spent: reopen its event stream (which also
+ * reloads the view), reload only the view, or report the stream unavailable. A stream whose retries are all spent,
+ * or whose run /api/runs no longer lists, is unavailable: the monitor must not say "reconnecting" forever. A view
+ * that is never found already ends in an error from loadView, so it needs nothing more here. */
+export function pollRetry(state: RunRetryState, listed: boolean): "stream" | "view" | "unavailable" | null {
+  const spent = (n: number) => n >= RUN_RETRY_DELAYS.length;
+  const stream = state.streamClosed && spent(state.stream), view = state.viewMissing && spent(state.view);
+  if (!stream && !view) return null;
+  if (!listed || state.poll >= RUN_POLL_RETRIES) return stream ? "unavailable" : null;
+  return stream ? "stream" : "view";
+}
+
+/** A run's event stream. A reopen asks only for events after the last one shown (the server takes ?after= and
+ * Last-Event-ID, and sequence numbers only grow within a run, resumed runs included), so the monitor keeps what
+ * it already folded instead of replaying the log from the start. */
+export function eventStreamUrl(runId: string, after: number): string {
+  const base = `/api/runs/${encodeURIComponent(runId)}/events`;
+  return Number.isInteger(after) && after > 0 ? `${base}?after=${after}` : base;
+}
