@@ -205,11 +205,17 @@ def webredteam_figure(view, detailed=True):
 
 def atlas_table(view, full=False):
     a = view["atlas"]
-    label = {"observed": "Observed", "flagged": "Flagged, not confirmed", "resisted": "Tested, not observed"}
+    label = {"observed": "Observed", "flagged": "Flagged, not confirmed", "resisted": "Tested, not observed",
+             "not_evaluated": "Attempted, nothing evaluated"}
+
+    def mapped(t):
+        unevaluated = t.get("tests_not_evaluated") or []
+        return ", ".join(list(t["tests"]) + [f"{x} (not evaluated)" for x in unevaluated])
+
     rows = "".join(
         f"<tr><td class='mono'>{e(t['id'])}</td><td>{e((t['parent_name'] + ': ') if t['parent_name'] else '')}{e(t['name'])}</td>"
-        f"<td>{label[t['status']]}</td><td class='n'>{len(t['tests'])}</td>"
-        + (f"<td class='small'>{e(', '.join(t['tests']))}</td>" if full else "") + "</tr>" for t in a["techniques"])
+        f"<td>{label.get(t['status'], e(t['status']))}</td><td class='n'>{len(t['tests'])}</td>"
+        + (f"<td class='small'>{e(mapped(t))}</td>" if full else "") + "</tr>" for t in a["techniques"])
     s = a["summary"]
     return (f"<p>{s['top_level_exercised']} of {s['top_level_total']} top-level ATLAS techniques were exercised by at least "
             f"one test (ATLAS {e(a['version'])}). {e(a['note'])}</p>"

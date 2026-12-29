@@ -49,7 +49,7 @@ def summarize(view):
         "caveats": [q["id"] for q in view["quality"] if q["level"] != "info"],
         # v3: what the cross-run dashboard pages read without loading every view.
         "runtime": view["run"]["target"].get("runtime"),
-        "atlas_exercised": [t["id"] for t in view["atlas"]["techniques"] if t["status"] != "not_tested"],
+        "atlas_exercised": [t["id"] for t in view["atlas"]["techniques"] if t["status"] not in ("not_tested", "not_evaluated")],
         "authorization": bool(((view.get("coverage") or {}).get("authorization") or {}).get("confirmed")),
         "engine_target_requests": _engine_requests(view),
         "findings_index": [_finding_brief(f) for f in view["findings"]],
