@@ -125,7 +125,7 @@ def same_secret(given, expected):
     """Constant-time comparison of a client-supplied key with the server's.
 
     hmac.compare_digest raises TypeError for a str with non-ASCII characters, which a client controls
-    (a cookie, a header or ?access=), so both sides are compared as UTF-8 bytes.
+    (a header or ?access=), so both sides are compared as UTF-8 bytes.
     """
     if not isinstance(given, str) or not isinstance(expected, str):
         return False
@@ -133,9 +133,8 @@ def same_secret(given, expected):
 
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
-ACCESS_COOKIE = "hydra_access"
 LOCKED_REASON = ("Launching and changes need the dashboard's access key. Open the address printed in the terminal when "
-                 "`badtoken dashboard` started (it ends in ?access=...); viewing runs works without it.")
+                 "`badtoken dashboard` started (it ends in #access=...); viewing runs works without it.")
 
 
 class Catalog:
@@ -179,16 +178,17 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         launch_reason = ("Launching scans is available only when the dashboard binds to a loopback address. Reach a "
                          "remote node through an SSH tunnel and bind to 127.0.0.1.")
     launcher = None
-    locked_page = page
     if launch_reason is None:
         from .launcher import Launcher
         launcher = Launcher(root)
-        page = page.replace("<head>", f'<head><meta name="hydra-launch-token" content="{token}">', 1)
-    # Anyone who can reach loopback (every account on a shared node) can load "/". The launch token goes only
-    # to a browser that opened the address printed at startup, which carries it once and swaps it for an
-    # HttpOnly, SameSite=Strict cookie. Launching needs both that cookie and the token header.
+    # Anyone who can reach loopback (every account on a shared node) can load "/", so the page never carries
+    # the access key. The address printed at startup carries it in the fragment (#access=...), which a browser
+    # never sends to a server; the page keeps it in this origin's storage and sends it as the X-HYDRA-Token
+    # header. It is deliberately not a cookie: browsers send a 127.0.0.1 cookie to every port on 127.0.0.1,
+    # so any other local web server the researcher opens (the chatbot being assessed, another user's tunnelled
+    # app) would receive it. Storage, unlike cookies, is separate for each port.
     app.state.launch_token = token if launcher is not None else None
-    app.state.access_path = f"/?access={token}" if launcher is not None else "/"
+    app.state.access_path = f"/#access={token}" if launcher is not None else "/"
     catalog = Catalog(garak_python)
     headers = {"Content-Security-Policy": csp + "; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff",
                "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
@@ -215,7 +215,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         return origin is None or origin == f"{request.url.scheme}://{request.headers.get('host')}"
 
     def has_access(request):
-        return launcher is not None and same_secret(request.cookies.get(ACCESS_COOKIE), token)
+        return launcher is not None and same_secret(request.headers.get("x-hydra-token"), token)
 
     def launch_info(request):
         if launcher is None:
@@ -231,8 +231,6 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             raise HTTPException(status_code=403, detail="Requests must come from the dashboard page itself")
         if mutating and not has_access(request):
             raise HTTPException(status_code=403, detail=LOCKED_REASON)
-        if mutating and not same_secret(request.headers.get("x-hydra-token"), token):
-            raise HTTPException(status_code=403, detail="Missing or invalid dashboard token; reload the page")
 
     async def body(request):
         try:
@@ -266,12 +264,11 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, access: str | None = None):
         if access is not None and launcher is not None and same_secret(access, token):
-            # Swap the one-time key in the address for a cookie, and drop it from the address bar and history.
-            response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store",
-                                                                        "Referrer-Policy": "no-referrer"})
-            response.set_cookie(ACCESS_COOKIE, token, httponly=True, samesite="strict", path="/")
-            return response
-        return HTMLResponse(page if has_access(request) else locked_page, headers=headers)
+            # The older ?access=... form: move the key into the fragment, which leaves the server's logs and the
+            # Referer behind, and which the page then removes from the address bar.
+            return RedirectResponse(f"/#access={token}", status_code=303,
+                                    headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        return HTMLResponse(page, headers=headers)
 
     @app.get("/api/runs")
     def runs():
@@ -634,7 +631,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             return JSONResponse({"garak": None, "pyrit": None, "profiles": [], "launch": info}, headers=headers)
         require_launch(request, mutating=False)
         if not has_access(request) and catalog.value is None:
-            # Building the catalog starts Garak; a request without the dashboard's access cookie (another
+            # Building the catalog starts Garak; a request without the dashboard's access key (another
             # local user, or a cross-site image request) must not start processes.
             return JSONResponse({"garak": None, "pyrit": None, "profiles": [], "launch": info}, headers=headers)
         value = await asyncio.to_thread(catalog.get)

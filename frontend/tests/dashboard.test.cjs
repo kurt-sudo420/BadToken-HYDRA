@@ -593,3 +593,27 @@ test('the Reports page downloads a live HTML report through the same helper as C
   assert.match(coverage, /\.finally\(\(\) => setExporting\(null\)\)/);
   assert.match(coverage, /role="status"/);
 });
+
+// The access key lives in the address fragment and per-port storage, never in a cookie (sent to every 127.0.0.1 port).
+test('the access key is taken from the fragment, stored, and sent only to this origin\'s /api routes', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/lib/access.ts'), 'utf8');
+  const A = {};
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText,
+    { exports: A, require, URL });
+  const saved = {};
+  const store = { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => { saved[k] = v; } };
+  assert.equal(A.captureAccess({ pathname: '/', search: '', hash: '#/runs' }, store), null);
+  assert.equal(A.storedKey(store), '');
+  assert.equal(A.captureAccess({ pathname: '/', search: '', hash: '#access=abc%2Bd-_' }, store), '/');
+  assert.equal(A.storedKey(store), 'abc+d-_');
+  assert.equal(A.captureAccess({ pathname: '/', search: '?x=1', hash: '#access=new&/browser-scanner' }, store), '/?x=1#/browser-scanner');
+  assert.equal(A.storedKey(store), 'new');
+  assert.equal(A.captureAccess({ pathname: '/', search: '', hash: '#access=' }, store), null);
+  const origin = 'http://127.0.0.1:8765';
+  assert.equal(A.needsKey('/api/scans', origin), true);
+  assert.equal(A.needsKey('http://127.0.0.1:8765/api/catalog', origin), true);
+  assert.equal(A.needsKey('http://127.0.0.1:3000/api/scans', origin), false, 'another port is another origin');
+  assert.equal(A.needsKey('https://evil.example/api/x', origin), false);
+  assert.equal(A.needsKey('/assets/x.js', origin), false);
+  assert.equal(A.storedKey({ getItem: () => { throw new Error('denied'); } }), '');
+});

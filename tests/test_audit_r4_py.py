@@ -331,8 +331,7 @@ class RouteTests(unittest.TestCase):
         app = api.create_app(self.root)
         write_json(self.root / LAUNCH_DIR / f"{RUN_ID}.json", {"run_id": RUN_ID, "events": [], "process": here()})
         client = TestClient(app, base_url="http://127.0.0.1:8765")
-        page = client.get(app.state.access_path).text
-        token = page.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
+        token = app.state.launch_token
         with patch.object(liveness, "alive", return_value=None), \
                 patch.object(subprocess, "run", side_effect=AssertionError("no taskkill")):
             response = client.post(f"/api/runs/{RUN_ID}/stop", params={"force": "true"},
