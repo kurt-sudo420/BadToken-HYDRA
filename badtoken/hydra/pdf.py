@@ -64,8 +64,14 @@ CREDENTIAL_PAIR = re.compile(r"""(?ix)
 # Fields that hold what a model or an attack said. A "name: value" pair there is evidence (a leaked marker is
 # the finding itself), so only credential formats are removed from them, never pairs.
 EVIDENCE_KEYS = frozenset({"evidence", "prompt", "prompt_excerpt", "prompts", "response", "responses", "output",
-                           "outputs", "transcript", "transcripts", "conversation", "messages", "turns", "content",
-                           "marker", "objective", "system", "control_prompt", "hits", "detail", "excerpt"})
+                           "outputs", "transcript", "transcripts", "conversation", "messages", "turns",
+                           "marker", "objective", "control_prompt", "hits", "excerpt"})
+# Generic names that hold evidence only inside an evidence-bearing section (a finding's reproduction detail, a
+# transcript message's content, an objective's system prompt). Elsewhere they hold the dashboard's own text, such
+# as a warning's detail that quotes a stage error ("token=ab12cd34ef56"), so their pairs are removed there.
+SCOPED_EVIDENCE_KEYS = frozenset({"detail", "content", "system"})
+EVIDENCE_SCOPES = frozenset({"findings", "evidence", "transcript", "transcripts", "messages", "turns", "conversation",
+                             "garak", "pyrit", "webredteam", "adaptive", "research"})
 EVIDENCE_CHARS = 1400
 CSS = """
 @page { size: A4; margin: 19mm 17mm 20mm;
@@ -144,15 +150,17 @@ def redact(value, profile="internal"):
             text = IPV4.sub(_ipv4_host, text)
         return text
 
-    def walk(node, evidence=False):
+    def walk(node, evidence=False, scope=False):
         if isinstance(node, str):
             return scrub(node, evidence)
         if isinstance(node, list):
-            return [walk(x, evidence) for x in node]
+            return [walk(x, evidence, scope) for x in node]
         if isinstance(node, dict):
             out = {}
             for key, item in node.items():
-                inside = evidence or (isinstance(key, str) and key.lower() in EVIDENCE_KEYS)
+                name = key.lower() if isinstance(key, str) else None
+                inside = evidence or name in EVIDENCE_KEYS or (scope and name in SCOPED_EVIDENCE_KEYS)
+                within = scope or name in EVIDENCE_SCOPES
                 if isinstance(key, str) and profile == "public":
                     clean = scrub(key, evidence)
                     if clean != key or clean in out:
@@ -162,7 +170,7 @@ def redact(value, profile="internal"):
                         while clean in out or (clean != key and clean in node):
                             clean, number = f"{base} ({number})", number + 1
                     key = clean
-                out[key] = walk(item, inside)
+                out[key] = walk(item, inside, within)
             return out
         return node
 

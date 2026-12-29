@@ -136,7 +136,13 @@ def annotate(row, marker: str) -> None:
     wrote it (``raw``) keeps no query or fragment past this point: privacy.sanitize only recognises
     absolute addresses, and a raw one can be relative."""
     metadata = (row or {}).get("metadata")
-    if not isinstance(metadata, dict) or "rendered" not in metadata:
+    if not isinstance(metadata, dict):
+        return
+    # Recorded for every reply, rendered items or not: a plain-text reply can carry the marker inside a URL
+    # query that persistence removes, and a value the extension sent is never trusted.
+    metadata["marker_visible"] = bool(marker) and marker in ((row or {}).get("response") or "")
+    if "rendered" not in metadata:
+        metadata.pop("rendered_truncated", None)
         return
     checked = items(row)
     for item in checked:
@@ -159,7 +165,6 @@ def annotate(row, marker: str) -> None:
                 item.pop("raw")
     if checked:
         metadata["rendered"] = checked
-        metadata["marker_visible"] = bool(marker) and marker in ((row or {}).get("response") or "")
     else:
         metadata.pop("rendered", None)
     if not isinstance(metadata.get("rendered_truncated"), bool) or not checked:

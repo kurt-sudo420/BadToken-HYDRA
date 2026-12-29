@@ -123,6 +123,30 @@ def _exists(pid: int) -> bool | None:
         return True
 
 
+def _access_denied(pid: int) -> bool:
+    """Whether Windows refuses to open the process for this account (it exists, but cannot be inspected)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        handle, kernel32, error = _windows_process(pid)
+    except (OSError, AttributeError, ValueError):
+        return False
+    if handle is not None:
+        kernel32.CloseHandle(handle)
+        return False
+    return error == ERROR_ACCESS_DENIED
+
+
+def same_host(process: Any) -> bool:
+    """Whether a recorded process belongs to this machine and names a usable PID."""
+    if not isinstance(process, dict) or process.get("host") != socket.gethostname():
+        return False
+    try:
+        return int(process["pid"]) > 0
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def _looks_like_badtoken(pid: int) -> bool | None:
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as handle:
@@ -136,7 +160,8 @@ def _looks_like_badtoken(pid: int) -> bool | None:
 def alive(process: Any) -> bool | None:
     """True/False when it can be told whether a recorded process still runs; None when it cannot.
 
-    None means another machine, or a record without a usable PID. A PID that now
+    None means another machine, a record without a usable PID, or (Windows) a process this
+    account may not open, whose start time therefore cannot be compared. A PID that now
     belongs to a different process (start time differs) counts as not alive.
     """
     if not isinstance(process, dict) or process.get("host") != socket.gethostname():
@@ -154,10 +179,15 @@ def alive(process: Any) -> bool | None:
     if recorded:
         current = start_token(pid)
         if current is None:
-            # The PID exists but its start time cannot be read: on Windows, a process of another account or a
-            # protected one, which is what a crashed run's reused PID usually becomes. Whether it is still the
-            # recorded process cannot be told, so this is unknown rather than alive.
-            return False if _exists(pid) is False else None
+            if _exists(pid) is False:
+                return False  # it ended while being checked
+            if _access_denied(pid):
+                # On Windows, a process of another account or a protected one, which is what a crashed run's
+                # reused PID usually becomes. Whether it is still the recorded process cannot be told.
+                return None
+            # The process exists and only reading its start time failed (a `ps` timeout on macOS, a /proc
+            # entry that could not be read): a transient failure says nothing about reuse, so it still runs.
+            return True
         if current != recorded and _legacy_start(pid) != recorded:
             # A record written before tokens were read in a fixed zone and locale (macOS) still matches the
             # same process read the old way; any other difference means the PID was reused.

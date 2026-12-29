@@ -13,10 +13,13 @@ TERMINAL = {"completed", "stopped", "failed", "interrupted"}
 REVIEW_DECISIONS = {"operator_confirmed", "false_positive", "needs_more_evidence"}
 # Events that arrive once per browser request. Their state.json rewrite is coalesced (at most one per
 # STATE_WRITE_INTERVAL seconds) while the scan runs: rewriting a long scan's whole state on every one of
-# them took seconds per request. events.jsonl still gets every event at once, and every other event
-# (creation, start, stage, pause, resume, stop, interruption, review, settle) and any event of a finished
-# scan writes state.json immediately, so the final state is never lost or late.
-COALESCED_EVENTS = {"request", "response", "request_closed", "scored"}
+# them took seconds per request (the redaction cache now keeps one rewrite fast). events.jsonl still gets
+# every event at once, and every other event (creation, start, stage, pause, resume, stop, interruption,
+# review, settle) and any event of a finished scan writes state.json immediately, so the final state is
+# never lost or late. A response is never coalesced: it is the one record of what the chatbot answered,
+# and a backend restart reads only state.json, so a response written only to events.jsonl before the
+# process died or its loop closed would be lost from the scan.
+COALESCED_EVENTS = {"request", "request_closed", "scored"}
 STATE_WRITE_INTERVAL = 1.0
 
 
@@ -123,6 +126,7 @@ class Scan:
         self._redaction_key = None
         self._state_written_at = 0.0
         self._state_flush = None  # (loop, timer) of a scheduled coalesced state.json write
+        self.retired = False  # expired: its directory is being deleted, so nothing is written for it again
         self.state_writes = 0
         self.emit("created")
 
@@ -134,13 +138,27 @@ class Scan:
             self._redaction_key = key
         return self._redacted
 
+    @property
+    def expires_at(self):
+        return self.created_at + self.config.get("retention_days", 7) * 86400
+
+    def retire(self):
+        """Stop every later write for this scan, before its expired directory is deleted.
+
+        A late event or coalesced timer must neither fail on the missing directory nor recreate it
+        (write_json creates missing parents) with a stray state.json."""
+        self.retired = True
+        if self._state_flush is not None:
+            self._state_flush[1].cancel()
+            self._state_flush = None
+
     def snapshot(self, *, transport=False):
         result = {"id": self.id, "config": self.config, "status": self.status,
                 "limit": self.limit, "reserved": sum(self.used.values()),
                 "allocations": self.allocations, "used": self.used, "stage": self.stage,
                 "pending": self.pending, "records": self.records, "notes": self.notes,
                 "sequence": len(self.events), "created_at": self.created_at, "started_at": self.started_at,
-                "expires_at": self.created_at + self.config.get("retention_days", 7) * 86400,
+                "expires_at": self.expires_at,
                 "elapsed_seconds": max(0, (self.finished_at or time.time()) - self.started_at) if self.started_at else 0,
                 "findings": self.common_findings, "assessment": self.common_summary, "reviews": self.reviews,
                 "stop_reason": self.stop_reason, "schema": "hydra.browser.scan/v1",
@@ -161,8 +179,15 @@ class Scan:
         event = {"sequence": len(self.events)+1, "time": time.time(), "kind": kind, **data}
         event = sanitize(event, self.config, self._cache())
         self.events.append(event)
-        with (self.directory / "events.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(event) + "\n")
+        if self.retired:
+            return
+        try:
+            with (self.directory / "events.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(event) + "\n")
+        except FileNotFoundError:
+            if self.directory.is_dir():
+                raise
+            return  # expired and deleted; never recreate it
         wait = self._state_written_at + STATE_WRITE_INTERVAL - time.monotonic()
         if kind in COALESCED_EVENTS and self.status not in TERMINAL and wait > 0:
             try:
@@ -183,7 +208,7 @@ class Scan:
         if self._state_flush is not None:
             self._state_flush[1].cancel()
             self._state_flush = None
-        if not self.directory.is_dir():
+        if self.retired or not self.directory.is_dir():
             return  # expired and deleted; never recreate it from a late timer
         # Atomic, with the Windows retry: the dashboard and the backend read state.json while it is written.
         write_json(self.directory / "state.json", self.snapshot(), ensure_ascii=True)

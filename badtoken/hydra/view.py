@@ -882,8 +882,13 @@ def attack_label_for(name):
     return attack_label(STRATEGIES[name]["mode"]) if name in STRATEGIES else name
 
 
-def build_view(manifest, run_directory=None, severity_config=None, atlas_overrides=None):
-    """The hydra.view/v1 document for one run manifest."""
+def build_view(manifest, run_directory=None, severity_config=None, atlas_overrides=None, live=False):
+    """The hydra.view/v1 document for one run manifest.
+
+    live=True reads a "running" manifest whose recorded process is known to be gone as "interrupted"
+    (as /api/runs does), for views served or reported now. The run index caches views built without it,
+    since whether a process is alive is not a property of the manifest.
+    """
     from ..results import METRICS, VERDICTS, consolidate
     config = severity_config or severity.load()
     run_directory = Path(run_directory) if run_directory else None
@@ -923,9 +928,13 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
     for row in rows:
         counts = verdict_counts.setdefault(row["framework"], {v: 0 for v in VERDICTS})
         counts[row["verdict"]] += 1
+    status = manifest.get("status")
+    if live:
+        from ..liveness import effective_status
+        status = effective_status(manifest)
     view = {
         "schema": VIEW_SCHEMA,
-        "run": {"id": manifest.get("run_id"), "status": manifest.get("status"), "started_at": manifest.get("started_at"),
+        "run": {"id": manifest.get("run_id"), "status": status, "started_at": manifest.get("started_at"),
                 "scan_profile": (manifest.get("config") or {}).get("scan_profile"),
                 "finished_at": manifest.get("finished_at"),
                 "duration_seconds": _seconds(manifest.get("started_at"), manifest.get("finished_at")),
@@ -970,6 +979,12 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
                         "separation": "Execution status, attack outcome, finding state, severity and investigation "
                                       "priority are separate fields. Framework metrics keep their own units and are never pooled."},
     }
+    if status != manifest.get("status"):
+        # As the pipeline itself records an interruption: the run and any stage it was in are interrupted.
+        view["run"].update(recorded_status=manifest.get("status"), process_gone=True)
+        for stage in view["stages"]:
+            if stage["status"] == "running":
+                stage["status"] = "interrupted"
     from .research import build_research
     view["research"] = build_research(view, adaptive)
     view["headline"] = headline(findings, view["run"], rows)

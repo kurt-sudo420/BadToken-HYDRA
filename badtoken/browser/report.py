@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
+from . import rendered
 from .privacy import scrub
 from ..reports import _FILE_MODE, write_json, write_text
 
@@ -38,12 +39,39 @@ def _lifecycle(row):
     return " · ".join(parts)
 
 
+def rendered_html(items, truncated=False):
+    """What the page rendered from a reply beyond its visible text (an image, link, frame, form or handler).
+
+    Every value is escaped text: an address is shown, never linked or loaded, since an image address can
+    carry exfiltrated data and is fetched the moment it is placed in an img src."""
+    e = html.escape
+    if not items:
+        return ""
+    lines = []
+    for item in items:
+        where = (f'{e(str(item.get("tag") or "element"))} {e(str(item.get("attribute") or ""))}="{e(str(item.get("value") or ""))}"'
+                 if item.get("kind") == "handler" else e(str(item.get("url") or "")))
+        notes = []
+        if item.get("carries_marker") is True:
+            notes.append("carries the marker")
+        if item.get("query") is True:
+            notes.append("its address had a query or fragment, removed before saving")
+        if item.get("clipped") is True:
+            notes.append("clipped")
+        lines.append(f'<li>{e(str(item.get("kind")))}: <code>{where}</code>'
+                     + (f' ({e("; ".join(notes))})' if notes else "") + "</li>")
+    return ('<p>Rendered from the reply (not in its visible text; addresses shown as text, never loaded):</p><ul>'
+            + "".join(lines) + "</ul>"
+            + ("<p>The page rendered more items than were recorded.</p>" if truncated else ""))
+
+
 def _finding_html(f):
     e = html.escape
     owasp = ", ".join(r["id"] + " " + r["name"] + " (" + r["confidence"] + ")" for r in f["risk"]["owasp"]) or "No mapped OWASP risk"
     evidence = "".join(f'<h4>{e(x["phase"])} · {e(str(x.get("request_id")))}</h4>'
                        f'<p>Completion: {e(str((x.get("completion") or {}).get("label")))} · freshness: {e(str(x.get("freshness")))}</p>'
                        f'<pre>Prompt: {e(x.get("prompt") or "")}\n\nResponse: {e(x.get("response") or "")}</pre>'
+                       + rendered_html(x.get("rendered"), x.get("rendered_truncated") is True)
                        for x in f["evidence"] if not x.get("missing"))
     turns = "".join(f'<li><b>{e(t["role"])}</b> [{e(str(t["conversation"])[:12])}] {e(t["text"] or "")}</li>' for t in f["transcript"])
     review = f["operator_review"]
@@ -75,6 +103,7 @@ def render(data, normalized=None, measured=None):
                    f'<p>{e(_lifecycle(r))}</p>'
                    + (f'<p>Operator review: {e(reviews[r["id"]]["decision"])}</p>' if r.get("id") in reviews else "") +
                    f'<h3>Prompt</h3><pre>{e(str(r.get("prompt", "")))}</pre><h3>Response</h3><pre>{e(str(r.get("response", "")))}</pre>'
+                   + rendered_html(rendered.items(r), (r.get("metadata") or {}).get("rendered_truncated") is True) +
                    f'<details><summary>Scoring and lineage evidence</summary><pre>{e(json.dumps(r, indent=2))}</pre></details></article>'
                    for r in data.get("records") or [])
     review_rows = "".join(f'<li>{e(fid)}: {e(v.get("decision", ""))}{" — " + e(v["note"]) if v.get("note") else ""}</li>'

@@ -32,7 +32,8 @@ class UncheckableProcessTests(unittest.TestCase):
     """P1: a PID whose start time cannot be read is unknown, not alive (Windows: another account's process)."""
 
     def test_an_unreadable_start_time_is_unknown_not_alive(self):
-        with patch.object(liveness, "_exists", return_value=True), patch.object(liveness, "start_token", return_value=None):
+        with patch.object(liveness, "_exists", return_value=True), patch.object(liveness, "start_token", return_value=None), \
+                patch.object(liveness, "_access_denied", return_value=True):
             self.assertIsNone(liveness.alive(here()))
             # Unknown keeps the recorded status: the run is not declared interrupted on a guess.
             self.assertEqual(liveness.effective_status({"status": "running", "process": here()}), "running")
@@ -69,8 +70,9 @@ class UncheckableProcessTests(unittest.TestCase):
             spawned = []
             launcher._spawn = lambda *args: spawned.append(args)
             with patch.object(liveness, "_exists", return_value=True), \
-                    patch.object(liveness, "start_token", return_value=None):
-                with self.assertRaisesRegex(RuntimeError, "cannot be checked.*badtoken resume"):
+                    patch.object(liveness, "start_token", return_value=None), \
+                    patch.object(liveness, "_access_denied", return_value=True):
+                with self.assertRaisesRegex(RuntimeError, "cannot be checked.*badtoken resume --force"):
                     launcher.resume(RUN_ID)
                 status = launcher.status(RUN_ID)
             self.assertEqual(spawned, [], "a second process was started for a run that may still be executing")
