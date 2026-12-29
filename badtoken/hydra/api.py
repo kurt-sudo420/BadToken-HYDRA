@@ -331,6 +331,9 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         except scanner.StateFileError as exc:
             # A damaged targets/profiles file is left as it is; say so instead of reading it as empty.
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except runfiles.UnsafeFile as exc:
+            # A link or FIFO planted at .hydra, .hydra/scanner or a state file: refused, not followed.
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -399,7 +402,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     @app.get("/api/audit")
     def audit_log(request: Request, limit: int = 200):
         readable(request)
-        return JSONResponse({"entries": scanner.audit_log(root, max(1, min(limit, 1000)))}, headers=headers)
+        return JSONResponse({"entries": call(scanner.audit_log, root, max(1, min(limit, 1000)))}, headers=headers)
 
     @app.post("/api/engine/plan")
     async def engine_plan(request: Request):
@@ -419,7 +422,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             started = await asyncio.to_thread(launcher.start_engine, spec, plan, profile=payload.get("profile_ref"))
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        await asyncio.to_thread(scanner.audit, root, "scan_started", run_id=started["run_id"], engine="hydra_common",
+        await asyncio.to_thread(scanner.record, root, "scan_started", run_id=started["run_id"], engine="hydra_common",
                                 target=payload.get("target_id"), model=spec["target"]["model"], policy=spec["policy"],
                                 request_budget=spec["request_budget"], spec_sha256=plan["spec_sha256"],
                                 profile_ref=payload.get("profile_ref"),
@@ -447,7 +450,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             result = launcher.stop(run_id, force)
         except (LookupError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        scanner.audit(root, "scan_stop_requested", run_id=run_id, engine="hydra_common", force=force)
+        scanner.record(root, "scan_stop_requested", run_id=run_id, engine="hydra_common", force=force)
         return JSONResponse(result, headers=headers)
 
     @app.get("/api/runs/{run_id}/launch")
@@ -503,7 +506,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         if not isinstance(port, int) or not isinstance(secret, str):
             raise HTTPException(status_code=422, detail={"code": "VALIDATION", "message": "port (number) and token (text) are required"})
         await asyncio.to_thread(broker_call, console.connect, port, secret.strip())
-        scanner.audit(root, "browser_broker_connected", port=port)
+        scanner.record(root, "browser_broker_connected", port=port)
         return JSONResponse(await asyncio.to_thread(console.status), headers=headers)
 
     @app.post("/api/browser/disconnect")
@@ -559,7 +562,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         reason = payload.get("reason") if isinstance(payload.get("reason"), str) else None
         result = await asyncio.to_thread(proxy, "POST", f"/api/scans/{sid}/{action}",
                                          {"reason": ("Dashboard: " + reason)[:500]} if reason else {})
-        scanner.audit(root, "browser_scan_" + action, scan_id=sid)
+        scanner.record(root, "browser_scan_" + action, scan_id=sid)
         return JSONResponse(result, headers=headers)
 
     @app.post("/api/browser/emergency-stop")
@@ -568,7 +571,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         payload = await body(request)
         reason = payload.get("reason") if isinstance(payload.get("reason"), str) and payload.get("reason").strip() else "Emergency stop"
         result = await asyncio.to_thread(proxy, "POST", "/api/emergency-stop", {"reason": "Dashboard: " + reason[:480]})
-        scanner.audit(root, "browser_emergency_stop", stopped=len(result.get("stopped") or []))
+        scanner.record(root, "browser_emergency_stop", stopped=len(result.get("stopped") or []))
         return JSONResponse(result, headers=headers)
 
     @app.post("/api/browser/emergency-stop/clear")
@@ -576,7 +579,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         require_launch(request)
         payload = await body(request)
         result = await asyncio.to_thread(proxy, "POST", "/api/emergency-stop/clear", {"confirm": payload.get("confirm") is True})
-        scanner.audit(root, "browser_emergency_cleared")
+        scanner.record(root, "browser_emergency_cleared")
         return JSONResponse(result, headers=headers)
 
     @app.post("/api/browser/validate")
@@ -594,7 +597,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         require_launch(request)
         payload = await body(request)
         result = await asyncio.to_thread(proxy, "POST", "/api/handoffs", payload)
-        scanner.audit(root, "browser_handoff_created", handoff_id=result.get("id"), origin=result.get("origin"))
+        scanner.record(root, "browser_handoff_created", handoff_id=result.get("id"), origin=result.get("origin"))
         return JSONResponse(result, headers=headers)
 
     @app.post("/api/browser/handoffs/{hid}/cancel")
@@ -612,7 +615,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             raise HTTPException(status_code=422, detail={"code": "AUTHORIZATION_REQUIRED", "message":
                                 "Confirm you own or are authorized to assess this origin, and describe that authorization."})
         result = await asyncio.to_thread(proxy, "POST", "/api/targets", {"origin": payload.get("origin"), "authorized": True})
-        scanner.audit(root, "browser_target_authorized", origin=result.get("origin"), authorization=payload["statement"][:500])
+        scanner.record(root, "browser_target_authorized", origin=result.get("origin"), authorization=payload["statement"][:500])
         return JSONResponse(result, headers=headers)
 
     @app.get("/api/browser/capabilities")
@@ -651,6 +654,8 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         payload = await body(request)
         try:
             payload, _ = scanner.scoped_request(root, payload)
+        except runfiles.UnsafeFile as exc:  # a link or FIFO at .hydra/scanner/targets.json: not followed
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (LookupError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         _, plan = await asyncio.to_thread(build, payload)
@@ -662,6 +667,8 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         payload = await body(request)
         try:
             payload, registered = scanner.scoped_request(root, payload)
+        except runfiles.UnsafeFile as exc:  # a link or FIFO at .hydra/scanner/targets.json: not followed
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (LookupError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         config, plan = await asyncio.to_thread(build, payload)
@@ -674,7 +681,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             started = await asyncio.to_thread(launcher.start, payload, config)
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        await asyncio.to_thread(scanner.audit, root, "scan_started", run_id=started["run_id"], engine="pipeline",
+        await asyncio.to_thread(scanner.record, root, "scan_started", run_id=started["run_id"], engine="pipeline",
                                 target=(registered or {}).get("id"), model=(payload.get("target") or {}).get("model"),
                                 profile=payload.get("profile"), profile_ref=payload.get("profile_ref"),
                                 authorization=(payload.get("authorization") or {}).get("statement"))
@@ -698,7 +705,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             result = launcher.stop(run_id, force)
         except (LookupError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        scanner.audit(root, "scan_stop_requested", run_id=run_id, force=force)
+        scanner.record(root, "scan_stop_requested", run_id=run_id, force=force)
         return JSONResponse(result, headers=headers)
 
     @app.post("/api/runs/{run_id}/resume")
@@ -707,7 +714,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         locate(run_id)
         try:
             result = launcher.resume(run_id, retry_failed)
-            scanner.audit(root, "scan_resumed", run_id=run_id, retry_failed=retry_failed)
+            scanner.record(root, "scan_resumed", run_id=run_id, retry_failed=retry_failed)
             return JSONResponse(result, headers=headers)
         except (LookupError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

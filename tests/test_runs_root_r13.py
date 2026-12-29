@@ -3,6 +3,8 @@
 * F13-1 a runs directory owned by another account gets a refusal that says what fixes it (no chmod does);
 * F13-2 new run, scan and assessment folders are private (0o700) only when made in a folder its group or other
   accounts can write; elsewhere they follow the umask, so a run stays readable by another uid on purpose;
+* F13-3 an audit line that cannot be written (a link or FIFO planted at .hydra, .hydra/scanner or audit.jsonl)
+  never fails the action it records, and the dashboard answers 409 with the reason instead of a bare 500;
 * F13-4 the trust check of a run given as a relative path ("." from inside it) inspects the real runs directory.
 
 No target is contacted and nothing is executed.
@@ -17,10 +19,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_run_directory_trust import POSIX, RUN_ID, Runs  # noqa: E402
-from test_runs_root_hardening import mode, umask  # noqa: E402
+from test_run_directory_trust import FIFOS, HAVE_API, POSIX, RUN_ID, Runs, link  # noqa: E402
+from test_runs_root_hardening import ENGINE_ID, mode, umask  # noqa: E402
 
 from badtoken import runfiles  # noqa: E402
+from badtoken.hydra import scanner  # noqa: E402
+
+TARGET = {"name": "Lab mock", "runtime": "openai", "endpoint": "http://127.0.0.1:9/v1", "model": "mock-victim",
+          "authorization": {"confirmed": True, "statement": "Own lab mock target, test plan TP-1"}}
 
 
 @unittest.skipUnless(POSIX and hasattr(os, "geteuid"), "ownership and mode bits are POSIX")
@@ -191,6 +197,86 @@ class NewFolderModeTests(unittest.TestCase):
             Assessment(pool(), WeakPromptTarget(), path, request_budget=6, policy="fixed").run()
             return path
         self.assertEqual(self.folder_modes(make), [0o755, 0o700])
+
+
+class AuditAfterActionTests(Runs):
+    """F13-3: an action that happened is not reported as failed because its audit line could not be added."""
+
+    def test_record_writes_the_line_like_audit(self):
+        entry = scanner.record(self.root, "test", detail=1)
+        self.assertEqual(entry["action"], "test")
+        self.assertEqual(scanner.audit_log(self.root)[0]["detail"], 1)
+
+    def test_record_logs_instead_of_raising_for_a_linked_state_folder(self):
+        elsewhere = self.root.parent / "elsewhere"
+        elsewhere.mkdir()
+        link(self.root / ".hydra", elsewhere, directory=True)
+        with self.assertLogs("badtoken", "WARNING") as logs:
+            self.assertIsNone(scanner.record(self.root, "scan_stop_requested", run_id=RUN_ID))
+        self.assertIn("scan_stop_requested", logs.output[0])
+        self.assertIn("symbolic link", logs.output[0])
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_record_logs_instead_of_raising_for_a_linked_audit_log(self):
+        state = self.root / ".hydra" / "scanner"
+        state.mkdir(parents=True)
+        link(state / "audit.jsonl", self.secret)
+        before = self.secret.read_text(encoding="utf-8")
+        with self.assertLogs("badtoken", "WARNING"):
+            self.assertIsNone(scanner.record(self.root, "test"))
+        self.assertEqual(self.secret.read_text(encoding="utf-8"), before)
+
+    @unittest.skipUnless(FIFOS, "FIFOs are POSIX only")
+    def test_record_does_not_block_or_raise_on_a_fifo(self):
+        state = self.root / ".hydra" / "scanner"
+        state.mkdir(parents=True)
+        os.mkfifo(state / "audit.jsonl")
+        with self.assertLogs("badtoken", "WARNING"):
+            self.assertIsNone(scanner.record(self.root, "test"))
+
+    def test_a_deleted_target_stays_deleted_when_its_audit_line_fails(self):
+        saved = scanner.save_target(self.root, dict(TARGET))
+        with patch.object(scanner, "audit", side_effect=runfiles.UnsafeFile("audit.jsonl is a symbolic link")), \
+                self.assertLogs("badtoken", "WARNING"):
+            scanner.delete_target(self.root, saved["id"])
+        self.assertEqual(scanner.targets(self.root), [])
+
+
+@unittest.skipUnless(HAVE_API, "dashboard optional dependencies")
+class AuditRouteTests(Runs):
+    """F13-3 through the dashboard: an action is not a 500, and a planted link is a 409 with its reason."""
+
+    def setUp(self):
+        super().setUp()
+        from fastapi.testclient import TestClient
+        from badtoken.hydra.api import create_app
+        self.app = create_app(self.root)
+        self.client = TestClient(self.app, base_url="http://127.0.0.1:8765")
+        self.client.headers["X-HYDRA-Token"] = self.app.state.launch_token
+
+    def test_a_stop_that_happened_is_not_reported_as_failed(self):
+        from badtoken.hydra.launcher import Launcher
+        state = self.root / ".hydra" / "scanner"
+        state.mkdir(parents=True)
+        link(state / "audit.jsonl", self.secret)
+        before = self.secret.read_text(encoding="utf-8")
+        with patch.object(Launcher, "stop", return_value={"run_id": ENGINE_ID, "stopping": True}) as stop, \
+                self.assertLogs("badtoken", "WARNING"):
+            response = self.client.post(f"/api/engine/runs/{ENGINE_ID}/stop")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"run_id": ENGINE_ID, "stopping": True})
+        stop.assert_called_once()
+        self.assertEqual(self.secret.read_text(encoding="utf-8"), before)
+
+    def test_a_linked_state_folder_is_a_conflict_with_its_reason(self):
+        elsewhere = self.root.parent / "elsewhere"
+        elsewhere.mkdir()
+        link(self.root / ".hydra", elsewhere, directory=True)
+        for response in (self.client.get("/api/audit"), self.client.get("/api/targets"),
+                         self.client.get("/api/profiles"), self.client.post("/api/targets", json=dict(TARGET))):
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertIn("symbolic link", response.json()["detail"])
+        self.assertEqual(list(elsewhere.iterdir()), [])
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import json
+import logging
 import os
 import re
 import secrets
@@ -39,6 +40,7 @@ ENGINE_POLICIES = ("fixed", "round_robin", "greedy", "ucb")
 PYRIT_CONVERTERS = ("Base64Converter", "ROT13Converter")
 MAX_ENGINE_BUDGET = 3000
 _lock = threading.Lock()
+log = logging.getLogger("badtoken")
 
 # Target types. Only runtimes with an implemented adapter are selectable; the rest are listed with the reason.
 TARGET_TYPES = [
@@ -131,6 +133,20 @@ def audit(root, action, **detail):
     with _lock, runfiles.open_append(_dir(root) / "audit.jsonl", errors="strict") as handle:
         handle.write(json.dumps(entry, ensure_ascii=True) + "\n")
     return entry
+
+
+def record(root, action, **detail):
+    """audit() for an action that has already happened: the entry, or None when it could not be written.
+
+    A link or FIFO planted at .hydra, .hydra/scanner or audit.jsonl (UnsafeFile), or any other OSError, is logged
+    as a warning instead of raised, so an action that took effect (a stop, a saved target) is not reported as
+    failed because its audit line could not be added.
+    """
+    try:
+        return audit(root, action, **detail)
+    except OSError as exc:
+        log.warning("The audit line for %r was not written under %s: %s", action, Path(root) / STATE_DIR, exc)
+        return None
 
 
 def _last_lines(path, limit, chunk=65536):
@@ -260,8 +276,8 @@ def save_target(root, value, target_id=None):
         target = clean_target(value, existing)
         items = [t for t in items if t["id"] != target["id"]] + [target]
         write_json(_dir(root) / "targets.json", items)
-    audit(root, "target_updated" if existing else "target_created", target=target["id"], model=target["model"],
-          endpoint=target["endpoint"], authorized=target["authorization"]["confirmed"])
+    record(root, "target_updated" if existing else "target_created", target=target["id"], model=target["model"],
+           endpoint=target["endpoint"], authorized=target["authorization"]["confirmed"])
     target["authorization_state"] = authorization_state(target)
     return target
 
@@ -272,7 +288,7 @@ def delete_target(root, target_id):
         if not any(t["id"] == target_id for t in items):
             raise LookupError("Unknown target")
         write_json(_dir(root) / "targets.json", [t for t in items if t["id"] != target_id])
-    audit(root, "target_deleted", target=target_id)
+    record(root, "target_deleted", target=target_id)
 
 
 def get_target(root, target_id):
@@ -345,7 +361,7 @@ def test_target(root, target_id, chat=False, timeout=6.0, opener=None):
         except (URLError, OSError, ValueError) as exc:
             result["checks"].append({"name": "chat", "ok": False, "detail": f"{type(exc).__name__}"})
     result["ok"] = all(c["ok"] is not False for c in result["checks"])
-    audit(root, "target_tested", target=target["id"], ok=result["ok"], chat_request=bool(chat and key is not None))
+    record(root, "target_tested", target=target["id"], ok=result["ok"], chat_request=bool(chat and key is not None))
     return _store_validation(root, target, result)
 
 
@@ -481,7 +497,7 @@ def save_profile(root, value, profile_id=None):
                        "versions": [{"version": 1, "created_at": now(), "sha256": sha, "request": request, "note": None}]}
             items.append(profile)
         write_json(_dir(root) / "profiles.json", items)
-    audit(root, "profile_saved", profile=profile["id"], version=profile["versions"][-1]["version"], sha256=sha)
+    record(root, "profile_saved", profile=profile["id"], version=profile["versions"][-1]["version"], sha256=sha)
     return profile
 
 
@@ -493,7 +509,7 @@ def archive_profile(root, profile_id):
             raise LookupError("Unknown profile")
         profile["archived"] = True
         write_json(_dir(root) / "profiles.json", items)
-    audit(root, "profile_archived", profile=profile_id)
+    record(root, "profile_archived", profile=profile_id)
 
 
 # ---------------------------------------------------------------- common engine
