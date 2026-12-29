@@ -40,7 +40,9 @@ export interface ScannerState {
   launch: { enabled: boolean; reason: string | null }; running: string[]; concurrency: number; queue: { supported: boolean; reason: string };
   stable_runs: number; engine_runs: EngineRun[]; engine: EngineCaps; versions: Record<string, string | null>; target_types: TargetType[]; browser_directory: string | null;
 }
-export interface BrowserScan { id: string; engine: "browser_extension"; status: string; target: string | null; framework: string | null; profile: string | null; limit: number; reserved: number; records: number; verified: number; modified_at: string }
+export interface BrowserScan { id: string; engine: "browser_extension"; status: string; target: string | null; framework: string | null; profile: string | null; limit: number; reserved: number; records: number; verified: number;
+  /** When the broker created the scan; null for scans recorded before it was kept. */
+  created_at?: string | null; modified_at: string }
 export interface AuditEntry { at: string; action: string; [k: string]: unknown }
 
 async function send<T>(method: string, url: string, body?: unknown): Promise<T> {

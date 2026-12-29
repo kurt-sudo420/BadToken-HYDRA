@@ -12,7 +12,20 @@ const terminal=(s:string)=>['completed','failed','stopped','interrupted'].includ
 const CONTRACT='hydra.browser/v3';
 async function api(path:string,body?:unknown){
  const r=await fetch(httpBase(port)+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Hydra-Contract':CONTRACT},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
- if(!r.ok)throw new Error('Backend request failed ('+r.status+')');return r.json();
+ if(!r.ok)throw Object.assign(new Error('Backend request failed ('+r.status+')'),{status:r.status});return r.json();
+}
+// The execution log the panel shows: events arrive as deltas (a keepalive carries none, a reconnect replays
+// from the start), so they are merged by sequence, bounded, and started afresh for each scan.
+const MAX_EVENTS=500;
+function mergeEvents(prior:any[],incoming:any[]){
+ const bySequence=new Map<number,any>();
+ for(const e of [...prior,...incoming])if(e&&Number.isFinite(e.sequence))bySequence.set(e.sequence,e);
+ return [...bySequence.values()].sort((a,b)=>a.sequence-b.sequence).slice(-MAX_EVENTS);
+}
+// The panel and the Live Demo read the snapshot: a stop the backend could not confirm still ends it locally.
+async function interruptedSnapshot(id:string,reason:string){
+ const prev=(await chrome.storage.session.get('snapshot')).snapshot;
+ return {...(prev?.id===id?prev:{id}),status:'interrupted',pending:null,stop_reason:reason};
 }
 // Best effort and throttled: tells the backend (and the dashboard) that the transport is alive. Never blocks delivery.
 function presence(current?:Binding){
@@ -81,24 +94,29 @@ async function settle(current:Binding){
  const stale=Object.keys(all||{}).filter(k=>k.startsWith('delivery-'));
  if(stale.length)await chrome.storage.session.remove(stale).catch(()=>{});
 }
-async function interrupt(reason:string,expectedId?:string){
+// action 'stop' records an operator's stop (status stopped); every other end is an interruption.
+async function interrupt(reason:string,expectedId?:string,action:'interrupt'|'stop'='interrupt'){
  if(!binding||stopping||(expectedId&&binding.id!==expectedId))return;stopping=true;
  const current=binding;clearTimeout(retry);socket?.close();
  await chrome.tabs.sendMessage(current.tab,{type:'cancel'}).catch(()=>{});inflight=undefined;
- await chrome.storage.session.set({recovery:reason,interruptedBinding:current});
- try{const snapshot=await api('/api/scans/'+current.id+'/interrupt',{reason});await chrome.storage.session.set({snapshot,scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}
+ await chrome.storage.session.set({recovery:reason,interruptedBinding:{...current,action}});
+ try{const snapshot=await api('/api/scans/'+current.id+'/'+action,{reason});await chrome.storage.session.set({snapshot,scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}
  catch{
   // The backend refused or is gone (a restart forgets its scans). Record a terminal state either way, so the
   // panel never waits on a scan this extension no longer drives; the backend is told again on reconnect.
   let old:any;try{old=await api('/api/scans/'+current.id);}catch{/* unreachable */}
   if(old&&terminal(old.status)){await chrome.storage.session.set({snapshot:old,scan:{id:current.id,status:old.status}});await chrome.storage.session.remove('interruptedBinding');}
-  else await chrome.storage.session.set({scan:{id:current.id,status:'interrupted'},recovery:reason+' The backend could not confirm the stop; no further prompt will be sent from this browser. [BACKEND_UNAVAILABLE]'});
+  else await chrome.storage.session.set({scan:{id:current.id,status:'interrupted'},snapshot:await interruptedSnapshot(current.id,reason),
+   recovery:reason+' The backend could not confirm the stop; no further prompt will be sent from this browser. [BACKEND_UNAVAILABLE]'});
  }
  binding=undefined;await chrome.storage.session.remove('binding');stopping=false;
 }
 async function handle(snapshot:any,events:any[]){
  if(!binding||stopping||snapshot.id!==binding.id)return;
- await chrome.storage.session.set({snapshot,scan:{id:snapshot.id,status:snapshot.status},events});
+ const stored=await chrome.storage.session.get(['events','events_scan']);
+ const log=mergeEvents(stored.events_scan===snapshot.id&&Array.isArray(stored.events)?stored.events:[],Array.isArray(events)?events:[]);
+ if(!binding||stopping||snapshot.id!==binding.id)return;
+ await chrome.storage.session.set({snapshot,scan:{id:snapshot.id,status:snapshot.status},events:log,events_scan:snapshot.id});
  if(!binding||snapshot.id!==binding.id||stopping)return;
  if(terminal(snapshot.status)){const current=binding;clearTimeout(retry);socket?.close();binding=undefined;await chrome.storage.session.remove('binding');await settle(current);return;}
  const job=snapshot.pending;if(!job||snapshot.status!=='running'||handling.has(job.id))return;
@@ -151,10 +169,13 @@ async function attach(){
  while(stopping)await new Promise(r=>setTimeout(r,20));
  port=await storedPort();
  const s=await chrome.storage.session.get(['token','scan','tab','target','frame','interruptedBinding']);token=s.token||'';
- if(s.interruptedBinding&&token){try{await api('/api/scans/'+s.interruptedBinding.id+'/interrupt',{});await chrome.storage.session.remove('interruptedBinding');}catch{try{const old=await api('/api/scans/'+s.interruptedBinding.id);if(terminal(old.status))await chrome.storage.session.remove('interruptedBinding');else return;}catch{return;}}}
+ if(s.interruptedBinding&&token){try{await api('/api/scans/'+s.interruptedBinding.id+'/'+(s.interruptedBinding.action==='stop'?'stop':'interrupt'),{});await chrome.storage.session.remove('interruptedBinding');}catch{try{const old=await api('/api/scans/'+s.interruptedBinding.id);if(terminal(old.status))await chrome.storage.session.remove('interruptedBinding');else return;}
+  // A backend that has no record of the scan (a new helper with its own data) has nothing left to stop.
+  catch(e){if((e as {status?:number})?.status===404)await chrome.storage.session.remove('interruptedBinding');else return;}}}
  if(!token||!s.scan?.id||s.tab===undefined||!s.target||terminal(s.scan.status))return;
  if(binding?.id===s.scan.id)return;
- clearTimeout(retry);socket?.close();binding={id:s.scan.id,tab:s.tab,target:s.target,
+ // A new binding starts with a fresh reconnect budget: an earlier scan's failed reconnects do not count against it.
+ clearTimeout(retry);socket?.close();silentReconnects=0;binding={id:s.scan.id,tab:s.tab,target:s.target,
   ...(s.frame&&Number.isInteger(s.frame.frameId)&&typeof s.frame.origin==='string'?{frameId:s.frame.frameId,frameOrigin:s.frame.origin}:{})};handling=new Set();
  const current=binding;
  try{current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'},to(current))).page_id;}catch{await interrupt('Target document unavailable; validate again.',current.id);return;}
@@ -221,7 +242,7 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
  }
  // Webpage/content scripts must never gain access to worker control or the token.
  if(sender.id!==chrome.runtime.id||sender.tab||!sender.url?.startsWith(chrome.runtime.getURL('')))return;
- if(message.type==='transport-stop'){void interrupt(String(message.reason||'Stopped from HYDRA Live')).then(()=>respond({ok:true}));return true;}
+ if(message.type==='transport-stop'){void interrupt(String(message.reason||'Stopped from HYDRA Live'),undefined,message.action==='stop'?'stop':'interrupt').then(()=>respond({ok:true}));return true;}
  if(message.type==='transport-attach'){void attach().then(()=>respond({ok:true}));return true;}
 });
 // A restarted worker cannot know whether a click happened. Fail closed, never resume automatically.

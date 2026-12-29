@@ -7,15 +7,17 @@ import './style.css';
 import './live.css';
 import {httpBase,storedPort} from './lib/connection.ts';
 import {STAGES,PHASES,verdict,describeTest,decisions,confirmedFindings,liveFor} from './lib/live-view.ts';
+import {effectiveSnapshot} from './lib/session.ts';
 
 const terminal=(s?:string)=>['completed','failed','stopped','interrupted'].includes(String(s));
 const originOf=(url?:string)=>{try{return url?new URL(url).origin:'';}catch{return '';}};
-const KEYS=['snapshot','events','activity','live','binding','recovery','token'];
+const KEYS=['snapshot','scan','events','activity','live','binding','recovery','token'];
 
 function useSession(){
  const [state,setState]=useState<Record<string,any>>({});
  useEffect(()=>{
-  void chrome.storage.session.get(KEYS).then(setState);
+  // Change events that arrive before this first read are newer than it: they win.
+  void chrome.storage.session.get(KEYS).then(got=>setState(s=>({...got,...s})));
   const changed=(c:{[k:string]:chrome.storage.StorageChange},area:string)=>{
    if(area!=='session')return;
    const next:Record<string,any>={};let any=false;
@@ -56,7 +58,8 @@ function Verdict({status}:{status:string}){const v=verdict(status);return <span 
 
 function App(){
  const s=useSession();
- const scan=s.snapshot,running=!!scan&&!terminal(scan.status);
+ // The worker's scan row is authoritative once terminal, even when the backend never confirmed the stop.
+ const scan=effectiveSnapshot(s.snapshot,s.scan),running=!!scan&&!terminal(scan.status);
  const backend=useBackend(s.token??'');
  const now=useNow(running);
  const records:any[]=scan?.records??[];

@@ -25,7 +25,7 @@ export function Targets() {
       <Kpi label="Authorization recorded" value={`${rows.filter((r) => r.authorized === r.assessments && r.assessments > 0).length} / ${rows.length}`} definition="Targets where every matching run recorded a confirmed authorization statement at launch. Runs started from the CLI may not record one." />
     </KpiStrip>
     <section className="card">
-      <DataTable label="Target inventory" rows={rows} rowKey={(r) => r.model} selectable selected={picked} onSelect={setPicked} onRowClick={setOpen} activeKey={open?.model}
+      <DataTable label="Target inventory" rows={rows} resetKey={JSON.stringify(d.filters)} rowKey={(r) => r.model} selectable selected={picked} onSelect={setPicked} onRowClick={setOpen} activeKey={open?.model}
         toolbar={<span className="muted text-[12px]">{picked.size >= 2 ? `${picked.size} selected for comparison below` : "Select two or more targets to compare"}</span>}
         initialSort={{ key: "last", dir: "desc" }} empty={d.summariesState === "loading" ? "Loading assessments…" : d.summariesState === "error" ? "The assessment index could not be loaded." : "No targets match the current filters."}
         columns={[

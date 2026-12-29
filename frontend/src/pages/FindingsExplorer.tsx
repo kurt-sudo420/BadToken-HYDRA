@@ -60,7 +60,7 @@ export function FindingsExplorer() {
     </div>
     <div className={open && wide ? "split" : undefined}>
     <section className="card min-w-0">
-      <DataTable label="Findings" rows={rows} rowKey={(r) => r.key} selectable selected={selected} onSelect={setSelected} onRowClick={setOpen} activeKey={open?.key}
+      <DataTable label="Findings" rows={rows} resetKey={`${mode}|${JSON.stringify(d.filters)}`} rowKey={(r) => r.key} selectable selected={selected} onSelect={setSelected} onRowClick={setOpen} activeKey={open?.key}
         initialSort={{ key: "severity", dir: "desc" }}
         toolbar={<>
           <Segmented label="Rows" value={mode} onChange={(m) => { setMode(m); setSelected(new Set()); }} options={[{ value: "unique", label: "Unique" }, { value: "observations", label: "Observations" }]} />

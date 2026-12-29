@@ -206,3 +206,78 @@ test('the drawer focus effect does not depend on the caller\'s onClose identity'
   assert.match(drawer, /\}, \[open\]\);/);
   assert.doesNotMatch(drawer.slice(0, drawer.indexOf('createPortal')), /\[open, onClose\]/);
 });
+
+// December 2026 UI audit: live monitor state, stale responses and table paging.
+const LM = load('liveMetrics');
+const RQ = load('lib/requests');
+const TB = load('lib/table');
+
+test('a resumed run is running again, not still interrupted', () => {
+  const ev = (seq, type, extra = {}) => ({ seq, type, ts: `2026-12-01T00:00:0${seq}Z`, ...extra });
+  const stopped = [ev(1, 'run_started'), ev(2, 'stage_started', { stage: 'garak' }), ev(3, 'run_finished', { status: 'interrupted' })];
+  assert.equal(LM.fold(stopped).finished, 'interrupted');
+  const resumed = [...stopped, ev(4, 'run_resumed'), ev(5, 'stage_started', { stage: 'pyrit' })];
+  assert.equal(LM.fold(resumed).finished, null);
+  assert.equal(LM.fold(resumed).started, stopped[0].ts, 'elapsed still counts from the first start');
+  assert.equal(LM.fold([...resumed, ev(6, 'run_finished', { status: 'completed' })]).finished, 'completed');
+});
+
+test('only the newest request may answer', () => {
+  const issue = RQ.newestOnly();
+  const forA = issue(), forB = issue();
+  assert.equal(forA(), false, 'the slow answer for the earlier run is dropped');
+  assert.equal(forB(), true);
+  const again = issue();
+  assert.equal(forB(), false);
+  assert.equal(again(), true);
+  const other = RQ.newestOnly()();
+  assert.equal(other(), true, 'each gate counts on its own');
+});
+
+test('a run list that is an error or not a list is reported, never rendered', () => {
+  const run = { run_id: 'r1', status: 'completed', started_at: null, model: null, frameworks: null };
+  eq(RQ.runsFrom(true, 200, { runs: [run, null, { status: 'x' }] }), { runs: [run] });
+  assert.match(RQ.runsFrom(false, 500, { detail: 'Runs directory unreadable' }).error, /500.*Runs directory unreadable/);
+  assert.match(RQ.runsFrom(false, 404, null).error, /404/);
+  assert.ok(RQ.runsFrom(true, 200, { detail: 'oops' }).error);
+  assert.ok(RQ.runsFrom(true, 200, null).error);
+  assert.ok(RQ.runsFrom(true, 200, { runs: 'nope' }).error);
+});
+
+test('a table keeps the reader\'s page as rows arrive and clamps when they shrink', () => {
+  assert.equal(TB.clampPage(2, 100, 25), 2);
+  assert.equal(TB.clampPage(3, 60, 25), 2, 'rows shrank below the page: the last page');
+  assert.equal(TB.clampPage(5, 0, 25), 0);
+  assert.equal(TB.clampPage(-1, 10, 25), 0);
+  assert.equal(TB.clampPage(1, 10, 0), 1, 'a zero page size counts as one row per page, never NaN');
+  const source = fs.readFileSync(path.join(__dirname, '../src/components/DataTable.tsx'), 'utf8');
+  assert.match(source, /useEffect\(\(\) => setPage\(0\), \[sort\?\.key, sort\?\.dir, resetKey\]\)/);
+  assert.doesNotMatch(source, /rows\.length, sort/, 'a new row no longer sends the reader back to page 1');
+});
+
+test('the dashboard drops stale run views and guards the run list', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
+  const loadView = app.slice(app.indexOf('const loadView'), app.indexOf('const loadRuns'));
+  assert.match(loadView, /const newest = viewRequest\.current\(\);/);
+  assert.match(loadView, /if \(newest\(\)\) \{ setView\(body\)/);
+  const loadRuns = app.slice(app.indexOf('const loadRuns'), app.indexOf('const loadHistory'));
+  assert.match(loadRuns, /runsFrom\(r\.ok, r\.status/);
+  assert.doesNotMatch(loadRuns, /body\.runs/);
+});
+
+test('run controls answer only for the run on screen and clear their timer', () => {
+  const live = fs.readFileSync(path.join(__dirname, '../src/views/Live.tsx'), 'utf8');
+  const controls = live.slice(live.indexOf('export function RunControls'), live.indexOf('export function Live('));
+  assert.match(controls, /if \(ticket === request\.current\) setControl\(c\)/);
+  assert.match(controls, /setStopping\(false\);.*clearTimeout\(timer\.current\).*\}, \[runId\]\);/);
+  assert.match(controls, /clearTimeout\(timer\.current\); timer\.current = setTimeout\(refresh, 1500\);/);
+  assert.doesNotMatch(controls, /\.then\(setControl\)/);
+  assert.match(live, /import \{ fold, liveOutcome \} from "\.\.\/liveMetrics";/);
+});
+
+test('scan pages show when a browser scan started and hide an unknown cap', () => {
+  const history = fs.readFileSync(path.join(__dirname, '../src/pages/scanner/ScanHistory.tsx'), 'utf8');
+  assert.match(history, /started: b\.created_at \?\? b\.modified_at/);
+  const active = fs.readFileSync(path.join(__dirname, '../src/pages/scanner/ActiveScans.tsx'), 'utf8');
+  assert.match(active, /p\.max_tested != null \? `of at most \$\{p\.max_tested\} · ` : ""/);
+});

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../data";
 import { ChartPanel, HBars, LineChart, SERIES, StackedBar } from "../../components/charts";
 import { Callout, Kpi, KpiStrip, Page, Segmented, Tag } from "../../components/kit";
-import { fold, RunControls } from "../../views/Live";
-import { liveOutcome, uniqueEvents } from "../../liveMetrics";
+import { RunControls } from "../../views/Live";
+import { fold, liveOutcome, uniqueEvents } from "../../liveMetrics";
 import { api, EngineRun, ScannerState, TERMINAL, useResource } from "../../lib/scannerApi";
 import { Verdict, duration } from "../../ui";
 import type { HEvent } from "../../types";
@@ -110,7 +110,7 @@ function EngineMonitor({ id }: { id: string }) {
       <Kpi label="Status" value={<Verdict value={run.status} />} sub={run.mode === "benchmark" ? "research benchmark mode" : "assessment"} />
       <Kpi label="Elapsed" value={duration(elapsed)} />
       <Kpi label="Target requests" value={`${p.target_requests} / ${run.request_budget}`} sub={`${p.budget_remaining ?? 0} remaining · gateway-enforced`} />
-      <Kpi label="Candidates verified" value={`${p.tested}`} sub={`of at most ${p.max_tested} · ${p.candidates} in pool`} definition="Each tested candidate costs a control, an attack and a replay." />
+      <Kpi label="Candidates verified" value={`${p.tested}`} sub={`${p.max_tested != null ? `of at most ${p.max_tested} · ` : ""}${p.candidates} in pool`} definition="Each tested candidate costs a control, an attack and a replay." />
       <Kpi label="Verified findings" value={p.verified} tone="accent" sub={`${ver.resisted ?? 0} resisted · ${ver.inconclusive ?? 0} inconclusive`} />
     </KpiStrip>
     <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={run.request_budget} aria-valuenow={p.target_requests} aria-label="Request budget used"><span style={{ width: `${Math.min(100, (100 * p.target_requests) / Math.max(1, run.request_budget))}%` }} /></div>

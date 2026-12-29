@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Conn } from "../data";
 import type { HEvent, View } from "../types";
-import { liveOutcome, uniqueEvents } from "../liveMetrics";
+import { fold, liveOutcome } from "../liveMetrics";
 import { Empty, Legend, Mono, Note, Panel, RateBar, Segment, StackBar, Tip, Verdict, clock, duration, words } from "../ui";
 import { launchToken, post } from "./Scan";
 
@@ -11,17 +11,34 @@ interface Control { launched_here: boolean; process_running?: boolean; process_g
 export function RunControls({ runId, status, conn, onResumed }: { runId: string; status: string; conn: Conn; onResumed: () => void }) {
   const [control, setControl] = useState<Control | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
-  const refresh = () => { fetch(`/api/runs/${encodeURIComponent(runId)}/control`).then((r) => (r.ok ? r.json() : null)).then(setControl).catch(() => setControl(null)); };
   // Every hook runs before the early return: a hook after it would change the hook count once the
   // control state loads, which React rejects by unmounting the whole dashboard.
   const [stopping, setStopping] = useState(false);
+  // Replies and timers belong to one run: only the newest control request may answer, and switching runs
+  // drops what the previous run left pending.
+  const request = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(), shown = useRef(runId);
+  shown.current = runId;
+  const refresh = () => {
+    const ticket = ++request.current;
+    fetch(`/api/runs/${encodeURIComponent(runId)}/control`).then((r) => (r.ok ? r.json() : null))
+      .then((c: Control | null) => { if (ticket === request.current) setControl(c); })
+      .catch(() => { if (ticket === request.current) setControl(null); });
+  };
+  useEffect(() => { setControl(null); setStopping(false); setError(null); return () => { clearTimeout(timer.current); request.current++; }; }, [runId]);
   useEffect(() => { if (conn !== "recorded" && launchToken()) refresh(); }, [runId, status, conn]);
   if (!control || (!control.can_stop && !control.can_resume && !control.process_gone)) return null;
   const act = async (action: "stop" | "resume", flag = false) => {
+    const id = runId;
     setBusy(true); setError(null);
     const query = flag ? (action === "stop" ? "?force=true" : "?retry_failed=true") : "";
-    try { await post(`/api/runs/${encodeURIComponent(runId)}/${action}${query}`); if (action === "resume") onResumed(); setStopping(action === "stop" && !flag); setTimeout(refresh, 1500); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+    try {
+      await post(`/api/runs/${encodeURIComponent(id)}/${action}${query}`);
+      if (shown.current !== id) return;
+      if (action === "resume") onResumed();
+      setStopping(action === "stop" && !flag);
+      clearTimeout(timer.current); timer.current = setTimeout(refresh, 1500);
+    }
+    catch (e) { if (shown.current === id) setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   const button = "rounded border border-line-strong bg-transparent px-3 py-1.5 text-[12.5px] text-ink disabled:opacity-50";
   return <div className="flex flex-wrap items-center gap-2">
@@ -36,39 +53,6 @@ export function RunControls({ runId, status, conn, onResumed }: { runId: string;
 
 const n = (v: unknown) => (typeof v === "number" ? v : 0);
 const s = (v: unknown) => (typeof v === "string" ? v : "");
-
-/** Fold the event log into monitor state. Progress counts completed work only, never attack success. */
-export function fold(events: HEvent[]) {
-  const stages: { name: string; status: string; started: string; finished?: string; error?: string }[] = [];
-  const probes = new Map<string, { done: number; total: number }>();
-  const evals: { probe: string; detector: string; failed: number; evaluated: number }[] = [];
-  const pyrit = { total: 0, done: 0, success: 0, resisted: 0, control: 0, errors: 0, skipped: 0, near: 0, inconclusive: 0, first: "", last: "" };
-  const modes = new Map<string, { stage: string; done: number; success: number }>();
-  let garak = { elapsed: 0, budget: 0, probe: "" };
-  let active: HEvent | null = null, finished: string | null = null, started = "";
-  for (const e of uniqueEvents(events)) {
-    if (e.type === "run_started") started = e.ts;
-    if (e.type === "stage_started") stages.push({ name: s(e.stage), status: "running", started: e.ts });
-    if (e.type === "stage_finished") { const st = [...stages].reverse().find((x) => x.name === e.stage); if (st) Object.assign(st, { status: s(e.status), finished: e.ts, error: s(e.error) }); }
-    if (e.type === "garak_progress") { garak = { elapsed: n(e.elapsed), budget: n(e.budget), probe: s(e.probe) || garak.probe }; if (e.probe) probes.set(s(e.probe), { done: n(e.done), total: n(e.total) }); active = e; }
-    if (e.type === "garak_eval") evals.push({ probe: s(e.probe), detector: s(e.detector), failed: n(e.failed), evaluated: n(e.evaluated) });
-    if (e.type === "pyrit_plan" && e.stage === "pyrit") pyrit.total = n(e.total);
-    if (e.type === "pyrit_case" && e.stage === "pyrit") {
-      pyrit.total = Math.max(pyrit.total, n(e.total)); pyrit.done = Math.max(pyrit.done, n(e.done)); pyrit.first ||= e.ts; pyrit.last = e.ts; active = e;
-      const outcome = liveOutcome(e);
-      if (outcome === "error") pyrit.errors++; else if (outcome === "not_evaluated") pyrit.skipped++;
-      else if (outcome === "baseline") pyrit.control++; else if (e.evaluation_status === "near_miss" || (!e.evaluation_status && e.near_miss && e.control_leaked === false)) pyrit.near++;
-      else if (outcome === "vulnerable") pyrit.success++; else if (outcome === "resisted") pyrit.resisted++;
-      else pyrit.inconclusive++;
-    }
-    if (e.type === "pyrit_case" && e.mode !== "control") {
-      const key = `${s(e.stage)}:${s(e.mode).split("@")[0]}`, m = modes.get(key) ?? { stage: s(e.stage), done: 0, success: 0 };
-      m.done++; if (liveOutcome(e) === "vulnerable") m.success++; modes.set(key, m);
-    }
-    if (e.type === "run_finished") finished = s(e.status);
-  }
-  return { stages, probes: [...probes.entries()], evals, pyrit, garak, active, finished, started, modes: [...modes.entries()] };
-}
 
 export function Live({ view, events, conn, onResumed }: { view: View; events: HEvent[]; conn: Conn; onResumed?: () => void }) {
   const st = useMemo(() => fold(events), [events]);

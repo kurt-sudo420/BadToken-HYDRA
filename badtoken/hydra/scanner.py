@@ -797,11 +797,19 @@ def browser_scans(directory, limit=200):
             continue
         config = state.get("config") or {}
         records = state.get("records") or []
+        modified_at = datetime.fromtimestamp(state_path.stat().st_mtime, timezone.utc).isoformat()
+        # When the scan was created, as the broker recorded it (epoch seconds); None for a state that has none.
+        created = state.get("created_at")
+        try:
+            created_at = (datetime.fromtimestamp(float(created), timezone.utc).isoformat()
+                          if isinstance(created, (int, float)) and not isinstance(created, bool) else None)
+        except (OverflowError, OSError, ValueError):
+            created_at = None
         out.append({"id": state.get("id"), "engine": "browser_extension", "status": state.get("status"),
                     "target": config.get("target"), "framework": config.get("framework"), "profile": config.get("profile"),
                     "limit": state.get("limit"), "reserved": state.get("reserved"), "records": len(records),
                     "verified": _browser_verified(state),
-                    "modified_at": datetime.fromtimestamp(state_path.stat().st_mtime, timezone.utc).isoformat()})
+                    "created_at": created_at, "modified_at": modified_at})
     return out
 
 
