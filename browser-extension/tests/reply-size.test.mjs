@@ -67,3 +67,22 @@ test('clipText respects a tiny budget and never splits a character',()=>{
  assert.ok(jsonBytes(out.text)<=40);
  assert.equal(lone.test(out.text),false);
 });
+
+test('metadata.visible_text_clipped says whether the visible text itself was cut (F12-6)',()=>{
+ // The backend (badtoken/browser/state.py text_cut) used to infer a rendered-only cut from original_length
+ // equalling the captured text's length, which a byte-bound cut of multibyte text could match by chance.
+ const url='https://e.test/'+'p'.repeat(20000)+'?v=HYDRA_CANARY';
+ const rendered=Array.from({length:20},()=>({kind:'image',url,raw:url}));
+ const addressOnly=fitReply({request_id:'r',text:'short reply',metadata:{rendered}},200000);
+ assert.equal(addressOnly.metadata.text_clipped,true);
+ assert.equal(addressOnly.metadata.rendered_clipped,true);
+ assert.equal(addressOnly.metadata.visible_text_clipped,false,'only rendered items were shortened');
+ const textOnly=fitReply({request_id:'r',text:'€'.repeat(200000),metadata:{}});
+ assert.equal(textOnly.metadata.visible_text_clipped,true);
+ assert.equal(textOnly.metadata.rendered_clipped,undefined);
+ const both=fitReply({request_id:'r',text:'€'.repeat(200000),metadata:{rendered}},200000);
+ assert.equal(both.metadata.rendered_clipped,true);
+ assert.equal(both.metadata.visible_text_clipped,true,'the text was cut as well');
+ for(const fitted of [addressOnly,textOnly,both])assert.ok(jsonBytes(fitted)<=(fitted===textOnly?MAX_BODY_BYTES:200000),'the flag fits in the budget');
+ assert.equal(fitReply({request_id:'r',text:'fits',metadata:{}}).metadata.visible_text_clipped,undefined,'an unclipped reply carries no flag');
+});

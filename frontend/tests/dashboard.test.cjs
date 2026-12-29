@@ -608,7 +608,8 @@ test('the access key is taken from the fragment, stored, and sent only to this o
   assert.equal(A.storedKey(store), 'abc+d-_');
   assert.equal(A.captureAccess({ pathname: '/', search: '?x=1', hash: '#access=new&/browser-scanner' }, store), '/?x=1#/browser-scanner');
   assert.equal(A.storedKey(store), 'new');
-  assert.equal(A.captureAccess({ pathname: '/', search: '', hash: '#access=' }, store), null);
+  assert.equal(A.captureAccess({ pathname: '/', search: '', hash: '#access=' }, store), '/', 'an empty key is taken out too');
+  assert.equal(A.storedKey(store), 'new', 'and stores nothing');
   const origin = 'http://127.0.0.1:8765';
   assert.equal(A.needsKey('/api/scans', origin), true);
   assert.equal(A.needsKey('http://127.0.0.1:8765/api/catalog', origin), true);
@@ -616,4 +617,47 @@ test('the access key is taken from the fragment, stored, and sent only to this o
   assert.equal(A.needsKey('https://evil.example/api/x', origin), false);
   assert.equal(A.needsKey('/assets/x.js', origin), false);
   assert.equal(A.storedKey({ getItem: () => { throw new Error('denied'); } }), '');
+});
+
+// F12-7: with site data blocked, reading localStorage throws; the key used to stay in the address bar and
+// history, and the hash router took "access=KEY" for a route.
+test('the access fragment is taken out of the address even when the key cannot be stored', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/lib/access.ts'), 'utf8');
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const A = {};
+  vm.runInNewContext(code, { exports: A, require, URL });
+  assert.equal(A.captureAccess({ pathname: '/', search: '', hash: '#access=SECRET&/runs' }, null), '/#/runs');
+  assert.equal(A.captureAccess({ pathname: '/', search: '', hash: '#/runs' }, null), null);
+  const refusing = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } };
+  assert.equal(A.captureAccess({ pathname: '/', search: '', hash: '#access=SECRET' }, refusing), '/');
+
+  function page(hash) {
+    const listeners = {};
+    const shown = [];
+    const location = { pathname: '/', search: '', hash, origin: 'http://127.0.0.1:8765', reloads: 0, reload() { this.reloads++; } };
+    const win = {
+      location,
+      history: { state: null, replaceState: (_s, _t, url) => { shown.push(url); const i = url.indexOf('#'); location.hash = i < 0 ? '' : url.slice(i); } },
+      addEventListener: (name, fn) => { listeners[name] = fn; },
+      fetch: () => Promise.resolve('sent'),
+    };
+    const sandbox = { exports: {}, require, URL, Headers, window: win };
+    Object.defineProperty(sandbox, 'localStorage', { get() { throw new Error('SecurityError: site data blocked'); } });
+    vm.runInNewContext(code, sandbox);
+    sandbox.exports.installAccess();
+    return { win, location, shown, listeners, exports: sandbox.exports };
+  }
+  const p = page('#access=SECRET&/browser-scanner');
+  assert.deepEqual(p.shown, ['/#/browser-scanner'], 'the key is out of the address before the app renders');
+  assert.equal(p.location.hash, '#/browser-scanner', 'the router sees only the route');
+  assert.equal(p.exports.launchToken(), '', 'nothing was stored: the page stays read-only');
+  // Pasted into an open tab: only the fragment changes.
+  p.location.hash = '#access=SECRET';
+  p.listeners.hashchange();
+  assert.deepEqual(p.shown, ['/#/browser-scanner', '/']);
+  assert.equal(p.location.hash, '');
+  assert.equal(p.location.reloads, 0, 'nothing was stored, so nothing to reload for');
+  p.location.hash = '#/runs';
+  p.listeners.hashchange();
+  assert.equal(p.shown.length, 2, 'an ordinary route is left alone');
 });

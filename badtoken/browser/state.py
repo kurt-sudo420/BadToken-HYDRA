@@ -87,17 +87,34 @@ def clipped(row):
 def text_cut(row):
     """A clipped reply whose visible text itself was cut, not merely a rendered address or value shortened.
 
-    The extension (browser-extension/src/lib/reply-size.ts fitReply) sets text_clipped for either cut; a
-    rendered-only cut also sets rendered_clipped and records original_length as the whole text's length in
-    code points, which then equals the captured text's. Anything else that is clipped counts as cut.
+    The extension (browser-extension/src/lib/reply-size.ts fitReply) sets text_clipped for either cut and says
+    which in visible_text_clipped: false only for a rendered-only cut, which also sets rendered_clipped. That
+    flag decides when present. Older extension versions do not send it: their rendered-only cut is inferred from
+    original_length (the whole text's length in code points) equalling the captured text's, which a byte-bound
+    cut of multibyte text can match by chance. Anything else that is clipped counts as cut.
     """
     if not clipped(row):
         return False
     metadata = row.get("metadata") or {}
+    explicit = metadata.get("visible_text_clipped")
+    if isinstance(explicit, bool):
+        # A rendered-only cut always says so; without rendered_clipped, false cannot be right, so it counts as cut.
+        return explicit or metadata.get("rendered_clipped") is not True
     length = metadata.get("original_length")
     whole = (metadata.get("rendered_clipped") is True and isinstance(length, int) and not isinstance(length, bool)
              and length == len(row.get("response") or ""))
     return not whole
+
+
+def clip_quality(row):
+    """How a clipped reply's evidence falls short, by what was cut: the visible text, or only rendered items."""
+    if text_cut(row):
+        also = (", and rendered addresses or values were shortened"
+                if (row.get("metadata") or {}).get("rendered_clipped") is True else "")
+        return ("reply clipped by the extension to fit the backend's limits; its middle was not captured, so a "
+                "marker there would be missed" + also)
+    return ("rendered addresses or values shortened by the extension to fit the backend's limits; the visible "
+            "text was captured whole, but a marker in a shortened address or value would be missed")
 
 
 def apply_review(snapshot, review):
@@ -373,8 +390,7 @@ class Scan:
                 rendered.annotate(row, self.config.get("marker", ""))
                 if clipped(row):
                     row["text_clipped"] = True
-                    row["evidence_quality"] = ("reply clipped by the extension to fit the backend's limits; its middle "
-                                               "was not captured, so a marker there would be missed")
+                    row["evidence_quality"] = clip_quality(row)
                 if not response.get("error") and incomplete(row):
                     # Text was observed but completion was not established: keep it, never score it.
                     row["status"] = "inconclusive"

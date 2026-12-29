@@ -12,25 +12,37 @@ export const ACCESS_HEADER = "X-HYDRA-Token";
 interface KeyStore { getItem(key: string): string | null; setItem(key: string, value: string): void }
 interface Place { pathname: string; search: string; hash: string }
 
-/** The key in a `#access=...` fragment and the fragment left without it ("" when nothing is left). */
-export function splitAccess(hash: string): { key: string | null; rest: string } {
+/**
+ * The key in a `#access=...` fragment (null when it is empty), the fragment left without it ("" when nothing is
+ * left), and whether the fragment held an `access=` part at all.
+ */
+export function splitAccess(hash: string): { key: string | null; rest: string; found: boolean } {
   const body = hash.startsWith("#") ? hash.slice(1) : hash;
   const parts = body.split("&");
   let key: string | null = null;
+  let found = false;
   const kept: string[] = [];
   for (const part of parts) {
     if (part.startsWith("access=")) {
+      found = true;
       try { key = decodeURIComponent(part.slice("access=".length)); } catch { key = part.slice("access=".length); }
     } else if (part !== "") kept.push(part);
   }
-  return { key: key === "" ? null : key, rest: kept.length ? "#" + kept.join("&") : "" };
+  return { key: key === "" ? null : key, rest: kept.length ? "#" + kept.join("&") : "", found };
 }
 
-/** Store a key from the address and return the address to show instead, or null when there was none. */
-export function captureAccess(place: Place, store: KeyStore): string | null {
-  const { key, rest } = splitAccess(place.hash);
-  if (key === null) return null;
-  try { store.setItem(ACCESS_STORAGE_KEY, key); } catch { /* storage refused: the page stays read-only */ }
+/**
+ * Store a key from the address and return the address to show instead, or null when it holds no `access=` part.
+ * The part is taken out even when the key cannot be stored (no store, or site data blocked), so the key never
+ * stays in the address bar or history and the hash router never sees it as a route; the page then stays
+ * read-only, which the dashboard already explains.
+ */
+export function captureAccess(place: Place, store: KeyStore | null): string | null {
+  const { key, rest, found } = splitAccess(place.hash);
+  if (!found) return null;
+  if (key !== null && store) {
+    try { store.setItem(ACCESS_STORAGE_KEY, key); } catch { /* storage refused: the page stays read-only */ }
+  }
   return place.pathname + place.search + rest;
 }
 
@@ -58,16 +70,18 @@ export function launchToken(): string { return storedKey(browserStore()); }
 export function installAccess(): void {
   if (typeof window === "undefined") return;
   const store = browserStore();
-  const shown = store ? captureAccess(window.location, store) : null;
+  // Cleaned even when localStorage is unavailable: the key must not stay in the address bar or reach the router.
+  const shown = captureAccess(window.location, store);
   if (shown !== null) window.history.replaceState(window.history.state, "", shown);
   // The access address pasted into a tab that already shows the dashboard changes only the fragment, so the
-  // page does not load again: take the key, clean the address before the router sees it, and reload so every
-  // view asks again whether launching is enabled.
+  // page does not load again: take the key, clean the address before the router sees it (this listener is added
+  // before the app renders, so it runs before the router's), and reload so every view asks again whether
+  // launching is enabled. With no store nothing changed, so there is nothing to reload for.
   window.addEventListener("hashchange", () => {
-    const later = store ? captureAccess(window.location, store) : null;
+    const later = captureAccess(window.location, store);
     if (later === null) return;
     window.history.replaceState(window.history.state, "", later);
-    window.location.reload();
+    if (store) window.location.reload();
   });
   const original = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
