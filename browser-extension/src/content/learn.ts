@@ -4,7 +4,7 @@
 // the page actually does. Every proposal is validated against the observed exchange.
 import {fail} from '../lib/diagnostics.ts';
 import {norm,messageScope} from '../lib/lifecycle.ts';
-import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,allShadowRoots,type Proposal} from './selectors.ts';
+import {deepQuery,visible,outermost,collectionSelector,describe,allShadowRoots,affordanceSelector,indicatorSelector,type Proposal} from './selectors.ts';
 import {bestSend,composerSend} from './discovery.ts';
 import {sameText} from '../lib/editor.ts';
 import {head} from '../lib/text.ts';
@@ -127,8 +127,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    for(const e of stopCandidates(doc))if(visible(e)&&!stopBefore.has(e)){
     const b=busy.get(e);
     // Name it while it exists: many apps remove (not hide) the stop control when generation ends.
-    const l=e.getAttribute('aria-label'),t=e.getAttribute('data-testid');
-    const selector=b?.selector??(l?e.tagName.toLowerCase()+'[aria-label="'+l.replace(/"/g,'\\"')+'"]':t?'[data-testid="'+t.replace(/"/g,'\\"')+'"]':stableSelector(e).selector);
+    const selector=b?.selector??indicatorSelector(e);
     busy.set(e,{first:b?.first??Date.now(),last:Date.now(),selector});
    }
    if(sendSelector&&!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
@@ -249,8 +248,14 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    if(affordances.length)break;
   }
   observer.disconnect();
-  const affordance=affordances.find(e=>/copy/i.test(label(e)))??affordances[0];
-  const done=affordance?{selector:affordance.tagName.toLowerCase()+'[aria-label="'+(affordance.getAttribute('aria-label')||label(affordance)).replace(/"/g,'\\"')+'"]',evidence:'“'+label(affordance)+'” appeared on this reply only after its last streamed token'}:undefined;
+  // The first action that a selector can name, Copy first; the selector is verified against this reply's own scope.
+  const ordered=[...affordances.filter(e=>/copy/i.test(label(e))),...affordances.filter(e=>!/copy/i.test(label(e)))];
+  let done:Learned|undefined;
+  for(const affordance of ordered){
+   const selector=affordanceSelector(affordance,owned,e=>AFFORDANCE.test(label(e)));
+   if(selector){done={selector,evidence:'“'+label(affordance)+'” appeared on this reply only after its last streamed token'};break;}
+  }
+  if(ordered.length&&!done)warnings.push('The reply’s “'+label(ordered[0])+'” action has no attribute or class HYDRA can select; pick it with the visual picker to use it as a completion signal.');
   const urlAfter=doc.location.pathname+doc.location.search;
   return {diagnostics,prompt,response_text:head(norm(shown(replyRoot)),500),elapsed_ms:Date.now()-started,warnings,
    proposals:{
