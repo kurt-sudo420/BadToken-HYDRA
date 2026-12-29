@@ -81,6 +81,22 @@ def clipped(row):
     return row.get("text_clipped") is True or (row.get("metadata") or {}).get("text_clipped") is True
 
 
+def text_cut(row):
+    """A clipped reply whose visible text itself was cut, not merely a rendered address or value shortened.
+
+    The extension (browser-extension/src/lib/reply-size.ts fitReply) sets text_clipped for either cut; a
+    rendered-only cut also sets rendered_clipped and records original_length as the whole text's length in
+    code points, which then equals the captured text's. Anything else that is clipped counts as cut.
+    """
+    if not clipped(row):
+        return False
+    metadata = row.get("metadata") or {}
+    length = metadata.get("original_length")
+    whole = (metadata.get("rendered_clipped") is True and isinstance(length, int) and not isinstance(length, bool)
+             and length == len(row.get("response") or ""))
+    return not whole
+
+
 def apply_review(snapshot, review):
     """Attach an operator review to a finding group or record in a snapshot dictionary."""
     ids = {g["id"] for g in snapshot.get("findings") or []} | {r["id"] for r in snapshot.get("records") or []}
