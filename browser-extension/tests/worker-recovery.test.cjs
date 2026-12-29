@@ -186,3 +186,57 @@ test('any other transport stop stays an interruption',async()=>{
  await w.panel({type:'transport-stop',action:'delete-everything',reason:'x'});
  assert.deepEqual(calls,['POST /api/scans/scan1/interrupt']);
 });
+
+// Audit, December 2026 (round 3).
+test('two snapshots handled at the same time keep both of their events',async()=>{
+ const w=worker({tabStatus:()=>'complete',sendMessage:()=>({}),fetch:async()=>({ok:true,json:async()=>({})})});
+ await vm.runInContext('initialized',w.context);
+ // Storage answers slowly, as chrome.storage does under load: both merges would read the same stored log.
+ const session=w.context.chrome.storage.session,get=session.get,set=session.set;
+ session.get=async k=>{await wait(10);return get(k);};
+ session.set=async v=>{await wait(10);return set(v);};
+ vm.runInContext("token='t';binding={id:'scan1',tab:1,target:'https://chat.test/'}",w.context);
+ const ev=n=>({sequence:n,time:n,kind:'k'+n});
+ const handle=(events,status='paused')=>vm.runInContext('handle',w.context)({id:'scan1',status},events);
+ await handle([ev(1)]);
+ await Promise.all([handle([ev(2)]),handle([ev(3)],'running')]);
+ assert.deepEqual(JSON.parse(JSON.stringify(w.store.events.map(e=>e.sequence))),[1,2,3],'no delta is lost');
+ assert.equal(w.store.scan.status,'running','the snapshot that arrived last is the one kept');
+});
+
+test('an operator stop with the backend down is shown as stopped, and its reason is sent again',async()=>{
+ const calls=[];let reachable=false;
+ const w=worker({tabStatus:()=>'complete',sendMessage:()=>({}),
+  session:{snapshot:{id:'scan1',status:'running',records:[{id:'r1'}]},scan:{id:'scan1',status:'running'},tab:1,target:'https://chat.test/'},
+  fetch:async(url,init)=>{calls.push({path:new URL(url).pathname,body:init.body===undefined?undefined:JSON.parse(init.body)});
+   if(!reachable)throw new TypeError('Failed to fetch');
+   return {ok:true,json:async()=>({id:'scan1',status:'stopped',stop_reason:'Emergency stop by operator',records:[{id:'r1'},{id:'r2'}]})};}});
+ await vm.runInContext('initialized',w.context);
+ vm.runInContext("token='t';binding={id:'scan1',tab:1,target:'https://chat.test/'}",w.context);
+ w.store.token='t';
+ await w.panel({type:'transport-stop',action:'stop',reason:'Emergency stop by operator'});
+ // Stopped, not interrupted: the operator asked for it.
+ assert.equal(w.store.scan.status,'stopped');
+ assert.equal(w.store.snapshot.status,'stopped');
+ assert.equal(w.store.interruptedBinding.reason,'Emergency stop by operator');
+ reachable=true;calls.length=0;
+ await vm.runInContext('attach()',w.context);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),{path:'/api/scans/scan1/stop',body:{reason:'Emergency stop by operator'}},'the reason is not lost');
+ assert.equal(w.store.interruptedBinding,undefined);
+ // The backend's own record replaces the local stand-in.
+ assert.equal(w.store.snapshot.records.length,2);
+ assert.equal(w.store.scan.status,'stopped');
+});
+
+test('a confirmed replay leaves a newer scan\'s row alone',async()=>{
+ class Socket{send(){}close(){}}
+ const w=worker({WebSocket:Socket,tabStatus:()=>'complete',sendMessage:m=>m.type==='identity'?{page_id:'p'}:{},
+  session:{token:'t',interruptedBinding:{id:'scan1',tab:1,target:'https://chat.test/',action:'interrupt',reason:'Target tab closed'},
+   scan:{id:'scan2',status:'running'},snapshot:{id:'scan2',status:'running'},tab:1,target:'https://chat.test/'},
+  fetch:async()=>({ok:true,json:async()=>({id:'scan1',status:'interrupted'})})});
+ await vm.runInContext('initialized',w.context);
+ await vm.runInContext('attach()',w.context);
+ assert.equal(w.store.interruptedBinding,undefined);
+ assert.equal(w.store.snapshot.id,'scan2');
+ assert.equal(vm.runInContext('binding?.id',w.context),'scan2');
+});

@@ -255,6 +255,23 @@ test('a table keeps the reader\'s page as rows arrive and clamps when they shrin
   assert.doesNotMatch(source, /rows\.length, sort/, 'a new row no longer sends the reader back to page 1');
 });
 
+// Audit, December 2026 (round 3): tables whose rows follow the dashboard filters, or another run, did not
+// pass resetKey, so a filter change left the reader on a page that may no longer exist or mean the same rows.
+test('every table whose rows follow the dashboard filters, or one run, restarts at page 1 when they change', () => {
+  const pages = path.join(__dirname, '../src/pages');
+  const files = fs.readdirSync(pages, { recursive: true }).filter((f) => String(f).endsWith('.tsx')).map((f) => path.join(pages, String(f)));
+  const tags = (source) => source.split('<DataTable ').slice(1).map((t) => t.slice(0, t.indexOf('columns=')));
+  let checked = 0;
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    if (!/\bd\.(filtered|filters)\b/.test(source)) continue;
+    for (const tag of tags(source)) { checked++; assert.match(tag, /resetKey=/, path.basename(file) + ': ' + tag.slice(0, 60)); }
+  }
+  assert.ok(checked >= 4, 'the filtered tables were found: ' + checked);
+  const engine = fs.readFileSync(path.join(pages, 'scanner/EngineResult.tsx'), 'utf8');
+  for (const tag of tags(engine)) assert.match(tag, /resetKey=\{r\.run_id\}/);
+});
+
 test('the dashboard drops stale run views and guards the run list', () => {
   const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
   const loadView = app.slice(app.indexOf('const loadView'), app.indexOf('const loadRuns'));

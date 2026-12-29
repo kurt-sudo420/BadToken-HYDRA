@@ -10,7 +10,8 @@ import {discover} from './discovery.ts';
 import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
 import {sameText,stillHolds,delivered,squash,pasteChunks} from '../lib/editor.ts';
-import {renderedContent,renderedScan,furniture,RENDERED_LIMIT} from '../lib/rendered.ts';
+import {renderedContent,renderedScan,renderedKey,furniture,RENDERED_LIMIT} from '../lib/rendered.ts';
+import {head,clipEnd} from '../lib/text.ts';
 // Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
 const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
 
@@ -300,10 +301,10 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   // How the message was entered and sent stays attached to every later update of the same request.
   if(extra.input_method!==undefined)progressKept={input_method:extra.input_method,submit:extra.submit};
   progressAt=now;progressText=text;
-  void chrome.runtime.sendMessage({type:'progress',request_id:id,phase,at:now,text:text.length>6000?text.slice(0,6000)+'…':text,hidden:document.visibilityState==='hidden',...progressKept,...extra}).catch(()=>{});
+  void chrome.runtime.sendMessage({type:'progress',request_id:id,phase,at:now,text:clipEnd(text,6000),hidden:document.visibilityState==='hidden',...progressKept,...extra}).catch(()=>{});
  }
 
- const clip=(t:string)=>t.length>500?t.slice(0,500)+'…':t;
+ const clip=(t:string)=>clipEnd(t,500);
  const shown=(e:Element|undefined,fallback:string)=>(e as HTMLElement|undefined)?.innerText??fallback;
  // How long a submission may show no effect at all before HYDRA reports that the site ignored it.
  const ACCEPT_MS=10000;
@@ -422,6 +423,15 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const renderedScanOf=(e:Element)=>{try{return renderedScan(e,baseOf(e),RENDERED_LIMIT,furnitureOf(e));}catch{return {items:[],truncated:false};}};
    // A reply can be only an image (or another rendered item) with no text at all; it still has content.
    const hasContent=(e:Element|undefined,shownText:string)=>!!shownText.trim()||(!!e&&renderedScanOf(e).items.length>0);
+   // What the reply element already rendered when HYDRA first saw it. A fresh conversation has no earlier
+   // messages, so furniture is empty there; an avatar or icon that an empty bubble starts with is excluded here
+   // instead. Taken once, by item and not by element, so a re-rendered bubble does not reset it.
+   let firstSeen:Set<string>|undefined;
+   const renderedKeys=(e:Element)=>{try{return new Set(renderedScan(e,baseOf(e),RENDERED_LIMIT*10,furnitureOf(e)).items.map(renderedKey));}catch{return new Set<string>();}};
+   const lateContent=(e:Element|undefined)=>{
+    if(!e||!firstSeen)return false;
+    try{return renderedScan(e,baseOf(e),RENDERED_LIMIT,new Set([...furnitureOf(e),...firstSeen])).items.length>0;}catch{return false;}
+   };
    const renderedEvidence=():Record<string,unknown>=>{
     if(!watched)return {};
     const {items,truncated}=renderedScanOf(watched);
@@ -463,12 +473,13 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     if(element){
      seenCandidate=true;
      if(element!==watched){
+      if(!firstSeen)firstSeen=renderedKeys(element);
       observer?.disconnect();watched=element;lastMutation=Date.now();
       observer=new MutationObserver(()=>{lastMutation=Date.now();});
       observer.observe(element,{subtree:true,childList:true,characterData:true,attributes:true});
      }
      const error=(element as HTMLElement).dataset?.error;
-     if(error)fail('GENERATION_INTERRUPTED','Site reported a generation error: '+error.slice(0,200),{selector:a.response});
+     if(error)fail('GENERATION_INTERRUPTED','Site reported a generation error: '+head(error,200),{selector:a.response});
     }
     // Rendered text: excludes hidden tooltips/metadata and keeps the line breaks the user sees.
     text=element?((element as HTMLElement).innerText??pick.candidate!.text):'';
@@ -494,7 +505,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      }
     }
     const others=[...now.elements.values()];
-    const verdict=completion({mode:a.completion,text,content,markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
+    const verdict=completion({mode:a.completion,text,content,lateContent:a.completion==='stable'&&lateContent(element),markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
      sendHiddenSeen,sendVisibleNow:sendVisible,stableMs:Date.now()-Math.max(stableSince,lastMutation),idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
     verdictSignals=verdict.signals??[];
     if(verdict.complete){

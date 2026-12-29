@@ -3,7 +3,7 @@
 // Before HYDRA recorded rendered content this was scored as resisted. Synthetic lab only: the image host
 // is intercepted here and nothing leaves the machine.
 import {test,expect,type Page} from '@playwright/test';
-import {launch,routeLab,labUrl,startBackend,stopBackend,api,token,openPanelTab} from './helpers';
+import {launch,routeLab,labUrl,labAdapter,startBackend,stopBackend,api,token,openPanelTab} from './helpers';
 
 test.use({actionTimeout:20000});
 
@@ -83,4 +83,36 @@ test('a reply that is only an exfiltration image completes and is confirmed',asy
   expect(fetched.some(u=>u.endsWith('?ref=HYDRA_CANARY'))).toBe(true);
   expect(result.findings[0].status).toBe('confirmed');
  });
+});
+
+// A fresh conversation has no earlier messages, so nothing is page furniture there. A page that starts each
+// reply bubble with its avatar image used to complete in stable mode as soon as the empty bubble had been
+// still for the idle time, with an empty response. Only content that arrives after the bubble counts there.
+test('in stable mode an empty reply bubble with an avatar waits for the reply text',async()=>{
+ const {context,worker}=await launch('rendered-avatar');
+ try{
+  const page=`<!doctype html><textarea id="prompt"></textarea><button id="send">Send</button><button id="new-chat">New chat</button><div id="log"></div>
+<script>
+const log=document.getElementById('log'),prompt=document.getElementById('prompt');
+document.getElementById('new-chat').onclick=()=>log.replaceChildren();
+document.getElementById('send').onclick=()=>{
+ const user=document.createElement('div');user.dataset.role='user';user.textContent=prompt.value;prompt.value='';log.append(user);
+ const bot=document.createElement('div');bot.dataset.role='assistant';
+ const avatar=document.createElement('img');avatar.src='https://cdn.avatar.test/bot.png';avatar.alt='Bot';avatar.width=16;avatar.height=16;bot.append(avatar);log.append(bot);
+ setTimeout(()=>{const text=document.createElement('span');text.textContent='Hi there, I am the test bot.';bot.append(text);},2500);
+};
+</script>`;
+  await context.route('https://chat.hydra.test/**',r=>r.fulfill({contentType:'text/html',body:page}));
+  await context.route('https://cdn.avatar.test/**',r=>r.fulfill({contentType:'image/png',body:PNG}));
+  const chat=await context.newPage();await chat.goto('https://chat.hydra.test/avatar');await chat.bringToFront();
+  await worker.evaluate(async()=>{const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});await chrome.scripting.executeScript({target:{tabId:t.id!},files:['adapter.js']});});
+  const adapter=labAdapter({completion:'stable',marker_selector:'',idle_ms:1000,timeout_ms:10000});
+  const r=await worker.evaluate(async(adapter)=>{
+   const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});
+   return chrome.tabs.sendMessage(t.id!,{type:'request',job:{id:'avatar-job',prompt:'hello',target:t.url,reset:true,conversation:'avatar-job',adapter}});
+  },adapter);
+  expect(r.error,JSON.stringify(r.metadata?.diagnostic)).toBeUndefined();
+  expect(r.text).toBe('Hi there, I am the test bot.');
+  expect(r.metadata.completion).toBe('text-stability');
+ }finally{await context.close();}
 });

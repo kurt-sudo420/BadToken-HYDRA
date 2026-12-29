@@ -1,5 +1,6 @@
 // DOM selector utilities for the isolated-world adapter. Read-only: nothing here clicks or types.
 import {fail} from '../lib/diagnostics.ts';
+import {head} from '../lib/text.ts';
 
 export type Root=Document|ShadowRoot|Element;
 
@@ -68,12 +69,15 @@ export function stableToken(value:string){
  return !!value&&value.length<=48&&!GENERATED.some(p=>p.test(value));
 }
 const esc=(v:string)=>CSS.escape(v);
-const quote=(v:string)=>'"'+v.replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"';
+// A CSS string: backslashes and quotes escaped, and control characters (a line break in a label) as hex escapes.
+export const quote=(v:string)=>'"'+v.replace(/[\\"]/g,c=>'\\'+c).replace(/[\u0000-\u001f\u007f]/g,c=>'\\'+c.charCodeAt(0).toString(16)+' ')+'"';
 const ATTRIBUTES=['data-testid','data-test','data-qa','data-cy','data-hydra','aria-label','name','placeholder','title','data-role','role'];
 
-function rootOf(element:Element):Document|ShadowRoot {
- const r=element.getRootNode();
- return r instanceof ShadowRoot?r:element.ownerDocument;
+// Where a selector is counted: the element's whole document with every shadow root in it, the scope the adapter
+// searches at scan time (deepQuery from the document). Counting inside the element's own shadow root only would
+// call a selector unique that also matches in the page or in another component.
+function scopeOf(element:Element):Document {
+ return element.ownerDocument;
 }
 
 function simpleCandidates(element:Element):string[] {
@@ -105,7 +109,7 @@ function structural(element:Element):string {
 export type Proposal={selector:string;matches:number;unique:boolean;strategy:string};
 
 // A unique, human-readable selector for one control, verified against the live page.
-export function stableSelector(element:Element,root:Root=rootOf(element)):Proposal {
+export function stableSelector(element:Element,root:Root=scopeOf(element)):Proposal {
  const count=(s:string)=>{try{return deepQuery(root,s);}catch{return [];}};
  for(const candidate of simpleCandidates(element)){
   const m=count(candidate);
@@ -128,12 +132,44 @@ export function stableSelector(element:Element,root:Root=rootOf(element)):Propos
  return {selector:fallback,matches:m.length,unique:m.length===1&&m[0]===element,strategy:'structural (fragile)'};
 }
 
+/** A selector for a per-message action (Copy, Regenerate) that the adapter can find on every later reply: built
+ *  from the action's own attributes or classes (never its id, which is usually per message), or anchored to a
+ *  stable ancestor inside the message, and quoted and escaped. It is proposed only when, searched the way the
+ *  adapter searches a reply's own elements (`scope`, with shadow roots), it matches this very element and nothing
+ *  that `accept` rejects. A label from text alone cannot be expressed in CSS, so a plain <button>Copy</button>
+ *  with no attribute and no stable ancestor yields undefined. */
+export function affordanceSelector(element:Element,scope:Element[],accept:(e:Element)=>boolean):string|undefined {
+ const tag=element.tagName.toLowerCase();
+ const own=(e:Element)=>simpleCandidates(e).filter(c=>!c.startsWith('#'));
+ const found=(selector:string)=>{
+  const out=new Set<Element>();
+  for(const x of scope){
+   try{if(x.matches(selector))out.add(x);}catch{return undefined;}
+   try{for(const m of deepQuery(x,selector))out.add(m);}catch{return undefined;}
+  }
+  return [...out];
+ };
+ const works=(selector:string)=>{const m=found(selector);return !!m&&m.includes(element)&&m.every(accept);};
+ const direct=own(element).filter(c=>c.startsWith(tag));
+ const anchored:string[]=[];
+ for(let e=element.parentElement,depth=0;e&&depth<3&&scope.some(x=>x===e||x.contains(e));e=e.parentElement,depth++)
+  for(const anchor of own(e))for(const last of [...direct,tag])anchored.push(anchor+' '+last);
+ return [...direct,...anchored].find(works);
+}
+
+/** The selector of a generating indicator (Stop), named while it exists: its aria-label or test id, quoted and
+ *  escaped, or else a verified selector for the element itself. */
+export function indicatorSelector(element:Element):string {
+ const tag=element.tagName.toLowerCase(),l=element.getAttribute('aria-label'),t=element.getAttribute('data-testid');
+ return l?tag+'[aria-label='+quote(l)+']':t?'[data-testid='+quote(t)+']':stableSelector(element).selector;
+}
+
 const MESSAGE_ATTRIBUTES=['data-message-author-role','data-role','data-author','data-sender','data-author-role','data-testid','data-hydra','data-type','aria-roledescription'];
 
 // A selector for a repeated element (assistant or user messages): it must match the picked
 // element, may match its siblings, and must not match any excluded control.
 export function collectionSelector(element:Element,exclude:Element[]=[]):Proposal {
- const root=rootOf(element),tag=element.tagName.toLowerCase();
+ const root=scopeOf(element),tag=element.tagName.toLowerCase();
  const candidates:{selector:string;weight:number}[]=[];
  for(const attribute of MESSAGE_ATTRIBUTES){
   const value=element.getAttribute(attribute);
@@ -160,7 +196,7 @@ export function describe(element:Element):string {
  const id=element.id&&stableToken(element.id)?'#'+element.id:'';
  const region=element.closest('nav,aside,header,footer,[id*="sidebar" i],[class*="sidebar" i]');
  const where=region?' in '+(region.id&&stableToken(region.id)?'#'+region.id:region.tagName.toLowerCase()==='div'?'sidebar':region.tagName.toLowerCase()):'';
- return element.tagName.toLowerCase()+id+(label?' “'+label.replace(/\s+/g,' ').slice(0,40)+'”':'')+where;
+ return element.tagName.toLowerCase()+id+(label?' “'+head(label.replace(/\s+/g,' '),40)+'”':'')+where;
 }
 
 export function frameDocument(frame:Element):Document|null {

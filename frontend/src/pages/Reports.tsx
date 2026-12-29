@@ -36,7 +36,7 @@ export function Reports() {
           <td className="text-[12.5px]">{path && live && researchOk(path) ? <a href={artifactHref(path)} target="_blank" rel="noreferrer noopener" className="mono">{path}</a> : <span className={path ? "mono" : ""}>{t.how}</span>}</td></tr>; })}</tbody></table></div></section>
     {!live && <Callout tone="info" title="Offline report">This page is itself the HTML report for {d.view?.run.id}. JSON and CSV exports below are generated in the browser from the embedded data.</Callout>}
     <section className="card"><header className="card-head"><div><h2>Assessment reports</h2><span className="card-unit">{runs.length} assessments in scope</span></div></header>
-      <DataTable label="Assessment reports" rows={runs} rowKey={(r) => r.run_id} empty={d.summariesState === "loading" ? "Loading assessments…" : d.summariesState === "error" ? "The assessment index could not be loaded." : "No assessments in scope."}
+      <DataTable label="Assessment reports" rows={runs} resetKey={JSON.stringify(d.filters)} rowKey={(r) => r.run_id} empty={d.summariesState === "loading" ? "Loading assessments…" : d.summariesState === "error" ? "The assessment index could not be loaded." : "No assessments in scope."}
         columns={[
           { key: "id", label: "Assessment", required: true, sort: (r) => r.run_id, render: (r) => <span className="mono">{r.run_id}</span> },
           { key: "target", label: "Target", sort: (r) => r.model ?? "", render: (r) => r.model ?? "—" },
