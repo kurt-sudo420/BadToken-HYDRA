@@ -9,6 +9,14 @@ const SCOPE: Record<string, string> = { same_mechanism: "Reproduces the Garak me
 /** What was selected and what each selected test actually did. Gaps are listed, never counted as defenses. */
 export function Coverage({ view, live }: { view: View; live: boolean }) {
   const [exportError, setExportError] = useState<string | null>(null);
+  // One export at a time: a slow live HTML fetch could otherwise be started twice and download two copies.
+  const [exporting, setExporting] = useState<"json" | "csv" | "html" | null>(null);
+  const startExport = (f: "json" | "csv" | "html") => {
+    if (exporting) return;
+    setExportError(null);
+    setExporting(f);
+    void exportFindings(view, f, live).then(setExportError, () => setExportError("The export failed.")).finally(() => setExporting(null));
+  };
   const c = view.coverage;
   if (!c) return <Empty>This run predates coverage reporting.</Empty>;
   const flagged = c.garak.filter((g) => g.status === "flagged").length;
@@ -18,9 +26,10 @@ export function Coverage({ view, live }: { view: View; live: boolean }) {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div><h1 className="m-0 text-[20px] font-semibold">Scan coverage and investigation chains</h1>
           <p className="mb-0 mt-1 max-w-[84ch] text-ink-2">{c.note}</p></div>
-        <div className="flex flex-wrap gap-2" aria-label="Export findings">{(["json", "csv", "html"] as const).map((f) => (
-          <button key={f} type="button" className="rounded border border-line-strong px-3 py-1.5 text-[12px]" onClick={() => { setExportError(null); void exportFindings(view, f, live).then(setExportError); }}>Export {f.toUpperCase()}</button>))}</div>
+        <div className="flex flex-wrap gap-2" aria-label="Export findings" aria-busy={exporting !== null}>{(["json", "csv", "html"] as const).map((f) => (
+          <button key={f} type="button" className="rounded border border-line-strong px-3 py-1.5 text-[12px] disabled:cursor-wait disabled:opacity-60" disabled={exporting !== null} onClick={() => startExport(f)}>{exporting === f ? `Exporting ${f.toUpperCase()}…` : `Export ${f.toUpperCase()}`}</button>))}</div>
       </header>
+      {exporting && <p role="status" className="m-0 text-[13px] text-ink-2">Preparing the {exporting.toUpperCase()} export…</p>}
       {exportError && <p role="alert" className="m-0 text-[13px] text-crit-ink">{exportError}</p>}
       {c.authorization && <p className="m-0 text-[13px] text-ink-2">Authorization recorded at launch: {c.authorization.confirmed ? "confirmed" : "not confirmed"}{c.authorization.statement ? ` (${c.authorization.statement})` : ""}.</p>}
       {c.incomplete_stages.length > 0 && <Note level="warning" title="Incomplete stages">{c.incomplete_stages.map((s) => `${s.stage}: ${words(s.status)}${s.error ? ` (${s.error})` : ""}`).join("; ")}</Note>}

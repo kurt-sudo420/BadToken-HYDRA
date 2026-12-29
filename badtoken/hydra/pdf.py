@@ -102,6 +102,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .meta { font-size: 8pt; background: #f3f6f7; margin-bottom: 20pt; }
 .meta td { padding: 5pt 9pt; } .meta td:first-child { width: 28%; color: #526575; }
 .mono,pre { font-family: Consolas, "Cascadia Mono", monospace; }
+li code, td code, p code { overflow-wrap: anywhere; word-break: break-all; }
 pre { font-size: 7.5pt; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: #f3f6f7; border-left: 2pt solid #8db2bd; padding: 9pt; margin: 3pt 0 10pt; orphans: 3; widows: 3; }
 .label { font: 7pt Consolas, monospace; color: #526575; text-transform: uppercase; letter-spacing: .04em; margin-top: 9pt; break-after: avoid; }
 .sev { display: inline-block; padding: 1pt 4pt; color: white; font-weight: 600; font-size: 8pt; }
