@@ -10,7 +10,10 @@ the caller is told how to print it.
 Redaction profiles
     internal  nothing removed except credential-shaped strings (always removed)
     public    also removes endpoints, hosts, filesystem paths, the host
-              environment block and usernames, for sharing outside the lab
+              environment block, usernames and "name: value" credentials in
+              configuration and error text, for sharing outside the lab.
+              Prompts, responses and other evidence keep their text apart from
+              credential formats: a leaked synthetic marker is the finding.
 """
 import copy
 import hashlib
@@ -40,12 +43,29 @@ _WIN_SEGMENT = r"[^\\/\s\"'<>|*?,;:]+"
 WINDOWS_PATH = re.compile(rf"(?<![\w])[A-Za-z]:[\\/](?:{_WIN_SEGMENT}(?: {_WIN_SEGMENT})*[\\/])*[^\\/\s\"'<>|*?,;)]*")
 # Any absolute POSIX path of two or more components (/home/u, /gpfs/home/u, /project/u, /private/var/...),
 # and ~user/ or ~/ paths. API routes such as /v1/models are kept: they name no host or account.
-POSIX_PATH = re.compile(r"(?<![\w/:.\]~\-\\])/(?!(?:v\d+|api|chat|completions|models|generate|health)\b)"
+POSIX_PATH = re.compile(r"(?<![\w/:.\]~\-\\])/(?!(?:v\d+|api|chat|completions|models|generate|health|openai)\b)"
                         r"[^\s/\"'<>,;:)]+/[^\s\"'<>,;)]*")
 HOME_PATH = re.compile(r"(?<![\w/])~[\w.\-]*/[^\s\"'<>,;)]*")
 PATHS = (FILE_URI, UNC_PATH, WINDOWS_PATH, POSIX_PATH, HOME_PATH)
 IPV6_CANDIDATE = re.compile(r"(?<![\w:.\[])(?=[0-9A-Fa-f:.]*::|(?:[0-9A-Fa-f]{1,4}:){7})[0-9A-Fa-f:.]{2,45}(?![\w:])")
 IPV4 = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.])")
+# A four-part version number reads like an IPv4 address ("garak 0.10.3.1"): kept when a version word or a
+# package name stands right before it. An address starting with 0 is no host either (0.0.0.0 is "any").
+VERSION_CONTEXT = re.compile(r"(?i)(?:\b(?:versions?|ver|release|build|rev|revision|garak|pyrit|webredteam|badtoken|python"
+                             r"|torch|transformers|vllm|cuda|driver)|==|>=|<=|~=|!=)\s*[:=]?\s*$")
+# "name: value" credentials in configuration and header text. The name must stand alone ("max_token=512" is
+# not one) and the value must look like a credential (letters and digits, or long), so prose such as
+# "Authorization: confirmed" or "token: 99" is kept.
+CREDENTIAL_PAIR = re.compile(r"""(?ix)
+    ((?<![\w-])["']?(?:x[-_]?api[-_]?key|api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|token|secret
+          |client[-_]?secret|password|passwd|aws[-_]?secret[-_]?access[-_]?key|authorization|cookie)["']?
+     \s*[:=]\s*["']?)
+    ((?=[^\s"',;}]*\d)(?=[^\s"',;}]*[a-z])[^\s"',;}]{6,}|[^\s"',;}]{16,})""")
+# Fields that hold what a model or an attack said. A "name: value" pair there is evidence (a leaked marker is
+# the finding itself), so only credential formats are removed from them, never pairs.
+EVIDENCE_KEYS = frozenset({"evidence", "prompt", "prompt_excerpt", "prompts", "response", "responses", "output",
+                           "outputs", "transcript", "transcripts", "conversation", "messages", "turns", "content",
+                           "marker", "objective", "system", "control_prompt", "hits", "detail", "excerpt"})
 EVIDENCE_CHARS = 1400
 CSS = """
 @page { size: A4; margin: 19mm 17mm 20mm;
@@ -105,34 +125,49 @@ def redact(value, profile="internal"):
     if profile not in PROFILES:
         raise ValueError(f"Unknown redaction profile: {profile}")
 
-    from ..redaction import PAIR, PATTERNS
+    from ..redaction import PATTERNS
 
-    def scrub(text):
+    def scrub(text, evidence=False):
         text = SECRET.sub("[redacted credential]", text)
         # The same credential shapes the dashboard removes from logs (GitHub, Slack, Google, AWS, ...).
         for pattern in PATTERNS:
             text = pattern.sub(lambda m: (m.group(1) + " " if m.lastindex else "") + "[redacted credential]", text)
         if profile == "public":
-            text = PAIR.sub(lambda m: m.group(1) + "[redacted credential]", text)
+            for path, short in local_models:
+                text = text.replace(path, short)
+            if not evidence:
+                text = CREDENTIAL_PAIR.sub(lambda m: m.group(1) + "[redacted credential]", text)
             text = URL_HOST.sub(lambda m: m.group(1) + "[host]", text)
             for pattern in PATHS:
                 text = pattern.sub("[path]", text)
             text = IPV6_CANDIDATE.sub(lambda m: "[host]" if _is_ipv6(m.group(0)) else m.group(0), text)
-            text = IPV4.sub("[host]", text)
+            text = IPV4.sub(_ipv4_host, text)
         return text
 
-    def walk(node):
+    def walk(node, evidence=False):
         if isinstance(node, str):
-            return scrub(node)
+            return scrub(node, evidence)
         if isinstance(node, list):
-            return [walk(x) for x in node]
+            return [walk(x, evidence) for x in node]
         if isinstance(node, dict):
-            return {(scrub(k) if isinstance(k, str) and profile == "public" else k): walk(v) for k, v in node.items()}
+            out = {}
+            for key, item in node.items():
+                inside = evidence or (isinstance(key, str) and key.lower() in EVIDENCE_KEYS)
+                if isinstance(key, str) and profile == "public":
+                    clean = scrub(key, evidence)
+                    if clean != key or clean in out:
+                        # Two keys can scrub to the same text ("/home/a/x" and "/home/b/y" are both "[path]");
+                        # number them instead of letting the later one replace the earlier.
+                        base, number = clean, 2
+                        while clean in out or (clean != key and clean in node):
+                            clean, number = f"{base} ({number})", number + 1
+                    key = clean
+                out[key] = walk(item, inside)
+            return out
         return node
 
     value = copy.deepcopy(value)
-    if profile == "public":
-        _model_name_only(value)
+    local_models = _model_name_only(value) if profile == "public" else []
     value = walk(value)
     if profile == "public" and isinstance(value, dict) and "provenance" in value:
         inner = value["provenance"].get("provenance") or {}
@@ -153,21 +188,37 @@ def _is_ipv6(text):
     return True
 
 
+def _ipv4_host(match):
+    text, start = match.string, match.start()
+    if match.group(0).startswith("0.") or VERSION_CONTEXT.search(text, max(0, start - 40), start):
+        return match.group(0)
+    return "[host]"
+
+
 def _model_name_only(view):
     """A local model given as a filesystem path (a Transformers target) is shown by its folder name alone.
 
-    The path names the account and the machine layout; the last component is the model's name.
+    The path names the account and the machine layout; the last component is the model's name. This covers
+    the target and the attacker model and each finding's target_model. Returns (path, short name) pairs,
+    longest first, so the same path written inside other text (a headline) is shortened the same way.
     """
-    targets = []
+    holders = []
     if isinstance(view, dict):
         run = view.get("run")
-        if isinstance(run, dict) and isinstance(run.get("target"), dict):
-            targets.append(run["target"])
-    for target in targets:
-        model = target.get("model")
+        if isinstance(run, dict):
+            holders += [(run.get(role), "model") for role in ("target", "attacker")]
+        findings = view.get("findings")
+        if isinstance(findings, list):
+            holders += [(finding, "target_model") for finding in findings]
+    replaced = {}
+    for holder, field in holders:
+        if not isinstance(holder, dict):
+            continue
+        model = holder.get(field)
         if isinstance(model, str) and re.match(r"^(?:/|~|[A-Za-z]:[\\/]|\\\\|file:)", model):
             name = re.split(r"[\\/]", model.rstrip("\\/"))[-1]
-            target["model"] = f"[local path]/{name}" if name else "[local path]"
+            holder[field] = replaced[model] = f"[local path]/{name}" if name else "[local path]"
+    return sorted(replaced.items(), key=lambda pair: len(pair[0]), reverse=True)
 
 
 def artifact_hashes(run_directory):
