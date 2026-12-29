@@ -115,5 +115,78 @@ class KilledRunTests(Runs):
         self.assertEqual(client.get("/api/history").json()["runs"][0]["status"], "interrupted")
 
 
+class UncheckableStartTests(unittest.TestCase):
+    """Q5: only Windows access denied is unknown; a failure to read the start time of a process that exists is
+    alive, and an unknown process on this machine blocks a resume or a second scan unless forced."""
+
+    def test_a_transient_start_time_failure_is_alive(self):
+        with patch.object(liveness, "_exists", return_value=True), \
+                patch.object(liveness, "start_token", return_value=None), \
+                patch.object(liveness, "_access_denied", return_value=False):
+            self.assertIs(liveness.alive(here()), True)
+
+    def test_access_denied_is_only_reported_on_windows(self):
+        with patch.object(liveness.sys, "platform", "darwin"), \
+                patch.object(liveness, "_windows_process", side_effect=AssertionError("not on macOS")):
+            self.assertFalse(liveness._access_denied(1))
+        denied = (None, None, liveness.ERROR_ACCESS_DENIED)
+        with patch.object(liveness.sys, "platform", "win32"), patch.object(liveness, "_windows_process", return_value=denied):
+            self.assertTrue(liveness._access_denied(1))
+        with patch.object(liveness.sys, "platform", "win32"), \
+                patch.object(liveness, "_windows_process", return_value=(None, None, 87)):
+            self.assertFalse(liveness._access_denied(1))
+
+    def test_same_host(self):
+        self.assertTrue(liveness.same_host(here()))
+        self.assertFalse(liveness.same_host(dict(here(), host="elsewhere")))
+        self.assertFalse(liveness.same_host({"host": socket.gethostname(), "pid": "x"}))
+        self.assertFalse(liveness.same_host(None))
+
+    def resumable(self, root, process):
+        from badtoken.pipeline import run_pipeline  # noqa: F401 - imported for patching below
+        run = root / RUN_ID
+        run.mkdir()
+        write_json(run / "manifest.json", {"run_id": RUN_ID, "status": "running", "stages": [], "config": {"x": 1},
+                                           "process": process})
+        return run
+
+    def test_resume_refuses_an_unknown_process_here_unless_forced(self):
+        from badtoken import pipeline
+        with tempfile.TemporaryDirectory() as directory:
+            run = self.resumable(Path(directory), here())
+            with patch.object(liveness, "alive", return_value=None), \
+                    patch.object(pipeline, "run_pipeline", return_value={"status": "completed"}) as runner, \
+                    patch("badtoken.garak_adapter.live_child", return_value=None):
+                with self.assertRaisesRegex(ValueError, "--force"):
+                    pipeline.resume_run(run)
+                runner.assert_not_called()
+                self.assertEqual(pipeline.resume_run(run, force=True), {"status": "completed"})
+                runner.assert_called_once()
+
+    def test_resume_of_another_machines_run_still_continues_with_a_warning(self):
+        from badtoken import pipeline
+        with tempfile.TemporaryDirectory() as directory:
+            run = self.resumable(Path(directory), dict(here(), host="cluster-node-7"))
+            with patch.object(pipeline, "run_pipeline", return_value={"status": "completed"}), \
+                    patch("badtoken.garak_adapter.live_child", return_value=None), \
+                    self.assertLogs("badtoken", level="WARNING"):
+                self.assertEqual(pipeline.resume_run(run), {"status": "completed"})
+
+    def test_an_unknown_process_here_counts_as_a_running_scan(self):
+        from badtoken.hydra.launcher import LAUNCH_DIR, Launcher
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = Launcher(root)
+            (root / LAUNCH_DIR).mkdir(exist_ok=True)
+            write_json(root / LAUNCH_DIR / f"{RUN_ID}.json", {"run_id": RUN_ID, "events": [], "process": here()})
+            with patch.object(liveness, "alive", return_value=None):
+                self.assertEqual(launcher.active(), [RUN_ID])
+                self.assertTrue(launcher.running(RUN_ID))
+            write_json(root / LAUNCH_DIR / f"{RUN_ID}.json",
+                       {"run_id": RUN_ID, "events": [], "process": dict(here(), host="elsewhere")})
+            with patch.object(liveness, "alive", return_value=None):
+                self.assertEqual(launcher.active(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

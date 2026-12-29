@@ -448,6 +448,9 @@ def _main(argv=None):
     resume.add_argument("run", type=Path, help="Run directory or its manifest.json")
     resume.add_argument("--retry-failed", action="store_true",
                         help="Also rerun Garak probes that stopped or failed to load and PyRIT case modes that errored")
+    resume.add_argument("--force", action="store_true",
+                        help="Continue a run marked running whose process on this machine cannot be inspected "
+                             "(only when you are sure it is no longer executing)")
     resume.add_argument("--fail-on-findings", action="store_true", help="Exit 3 when any test has a vulnerable verdict")
     resume.add_argument("--open", action="store_true", help="Open report.html in your browser when the run finishes")
     probes = commands.add_parser("probes", help="List the probes the installed Garak offers, whether it runs each by "
@@ -649,7 +652,7 @@ def _main(argv=None):
             return prioritize_command(args)
         elif args.command == "resume":
             from .pipeline import resume_run
-            manifest = resume_run(args.run, retry_failed=args.retry_failed)
+            manifest = resume_run(args.run, retry_failed=args.retry_failed, force=args.force)
             print(json.dumps(run_summary(manifest), indent=2))
             return finish_run(manifest, exit_status(manifest, args.fail_on_findings), args.open)
         elif args.command == "probes":

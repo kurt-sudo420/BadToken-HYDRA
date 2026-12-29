@@ -149,7 +149,10 @@ class Launcher:
     def _recorded_process(self, run_id):
         """The identity of a scan process recorded for run_id that is still alive, or None."""
         identity = (self.record(run_id) or {}).get("process")
-        return identity if liveness.alive(identity) else None
+        state = liveness.alive(identity)
+        # A process on this machine that cannot be inspected (Windows: another account's, or protected) may still
+        # be the scan, so it counts as running: a second scan must not start beside it, nor a resume into it.
+        return identity if state or (state is None and liveness.same_host(identity)) else None
 
     def running(self, run_id):
         return self._own(run_id) is not None or self._recorded_process(run_id) is not None
@@ -302,9 +305,10 @@ class Launcher:
                 if manifest.get("status") == "running":
                     # Still "running" after effective_status: its process is alive, or cannot be checked from
                     # this machine or account (another host, or a Windows process this account cannot open).
+                    force = " --force" if liveness.same_host(manifest.get("process")) else ""
                     detail = (" and its process cannot be checked from here (another machine, or a process this "
                               "account cannot inspect); if it is no longer running, continue it with "
-                              f"`badtoken resume {directory}`")
+                              f"`badtoken resume{force} {directory}`")
                 raise RuntimeError(f"Run status is {manifest.get('status')!r}{detail}; only {sorted(RESUMABLE)} runs "
                                    "can resume")
             self._refuse_if_busy("Another scan is still running")

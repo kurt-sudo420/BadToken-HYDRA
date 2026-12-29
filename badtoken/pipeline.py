@@ -329,13 +329,16 @@ def set_aside(path):
     return str(target)
 
 
-def resume_run(path, retry_failed=False):
+def resume_run(path, retry_failed=False, force=False):
     """Continue an interrupted, failed or partial run in its own directory.
 
     The configuration is the one recorded in the run's manifest, so a resumed
     run cannot drift from what was started. Stages that completed are kept as
     recorded. Garak continues with the probes it had not evaluated; PyRIT keeps
     every case mode that reached an outcome and sends only the rest.
+
+    force continues a run still marked running on this machine whose process cannot be inspected (on
+    Windows, a process of another account or a protected one); without it such a run is refused.
     """
     path = Path(path)
     manifest_path = path / "manifest.json" if path.is_dir() else path
@@ -353,6 +356,12 @@ def resume_run(path, retry_failed=False):
             raise ValueError(f"Run {manifest['run_id']} is still running (process {manifest['process']['pid']}); "
                              "resuming it now would run two scans in one directory")
         if alive is None:
+            from .liveness import same_host
+            if same_host(manifest.get("process")) and not force:
+                raise ValueError(f"Run {manifest['run_id']} is marked running and its process "
+                                 f"{manifest['process']['pid']} exists on this machine but cannot be inspected from "
+                                 "this account, so it may still be executing; if you are sure it is not, resume with "
+                                 "--force")
             log.warning("Run %s is marked running and its process cannot be checked from here; continuing on the "
                         "assumption that it was killed. Do not resume a run that is still executing.", manifest["run_id"])
     from .garak_adapter import live_child
