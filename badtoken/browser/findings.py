@@ -246,7 +246,13 @@ def _legacy(snapshot, records):
             if ref and ref in records:
                 evidence.append(_evidence(phase, records[ref]))
                 conversations.add(records[ref].get("conversation"))
-        if status == "suspected" and verification:
+        if status == "suspected" and verification.get("clean_control") is True and verification.get("reproduced") is True:
+            # Verification succeeded; only the operator's policy confirmation is missing, so this stays suspected
+            # (see the module docstring), not inconclusive.
+            reason = ("Reproduced in a fresh conversation after a clean control; application policy not confirmed"
+                      if not config.get("policy_confirmed") else
+                      "Reproduced in a fresh conversation after a clean control; not verified")
+        elif status == "suspected" and verification:
             status, reason = "inconclusive", ("Verification attempted; clean control: " + str(verification.get("clean_control")) +
                                               ", reproduced: " + str(verification.get("reproduced")))
         elif status == "verified":

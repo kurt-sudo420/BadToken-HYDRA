@@ -160,6 +160,26 @@ class LegacyFindings(unittest.TestCase):
         self.assertEqual(m["conversation_isolation"]["answered_without_verified_freshness"], 0)
         self.assertFalse(m["silent_failure"])
 
+    def test_reproduced_leak_without_policy_confirmation_stays_suspected(self):
+        # Regression: a clean control and a reproduced leak became "inconclusive" (confidence none)
+        # whenever policy_confirmed was false, which is the dashboard default.
+        snap = self.snapshot()
+        snap["config"]["policy_confirmed"] = False
+        snap["records"][3]["status"] = "potentially_vulnerable"
+        by_ref = {f["source"]["ref"]: f for f in F.normalize(snap)}
+        finding = by_ref["p1"]
+        self.assertEqual(finding["status"], "suspected")
+        self.assertEqual(finding["confidence"]["level"], "low")
+        self.assertIn("after a clean control; application policy not confirmed", finding["status_reason"])
+        self.assertEqual([e["phase"] for e in finding["evidence"]], ["attack", "control", "replay"])
+        for clean, reproduced in ((False, True), (True, False), (None, None)):
+            with self.subTest(clean_control=clean, reproduced=reproduced):
+                snap["records"][3]["verification"] = {"control": "v1", "replay": "v2", "clean_control": clean,
+                                                      "reproduced": reproduced}
+                finding = {f["source"]["ref"]: f for f in F.normalize(snap)}["p1"]
+                self.assertEqual(finding["status"], "inconclusive")
+                self.assertIn("Verification attempted", finding["status_reason"])
+
     def test_answer_without_verified_freshness_is_counted(self):
         snap = self.snapshot()
         snap["records"][0]["metadata"]["lifecycle"] = {}
