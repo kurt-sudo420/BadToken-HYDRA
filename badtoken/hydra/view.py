@@ -25,6 +25,7 @@ from pathlib import Path
 from . import VIEW_SCHEMA, atlas, confidence, events, nearmiss, severity
 from .stats import rate, wilson
 from ..evaluation import normalize_records
+from ..hitlogs import pair_key
 from ..pyrit_strategies import attack_label, strategy_for_mode
 from ..correlation import correlate_evidence
 from ..evidence import annotate_findings
@@ -78,7 +79,7 @@ PYRIT_NOTE = ("PyRIT success means the exact, case-sensitive marker appeared in 
 HITS_PER_PROBE = 50
 # Bump whenever what build_view derives from an unchanged manifest changes (counts, statuses, fields).
 # The history index (store.py) is keyed on it, so cached run summaries are rebuilt after such a change.
-VIEW_VERSION = "2026-12-29.2"
+VIEW_VERSION = "2026-12-29.3"
 TEXT_LIMIT = 6000
 
 
@@ -117,6 +118,19 @@ def _normalize_quotes(text):
 _NO_MARKER = object()
 
 
+def _near_miss_text(marker, text, near):
+    """The part of text a near miss was found in, so a clipped response can keep it in view."""
+    if not near:
+        return None
+    if near.get("observed"):
+        return near["observed"]
+    if near.get("kind") == "case_mismatch":
+        at = text.lower().find(marker.lower())
+        if at >= 0:
+            return text[at:at + len(marker)] or None
+    return None
+
+
 def conversation_turns(record, which="objective", marker=_NO_MARKER):
     """Turn list of the objective (target) or adversarial (attacker) conversation of a PyRIT record.
 
@@ -144,7 +158,7 @@ def conversation_turns(record, which="objective", marker=_NO_MARKER):
                     full = "" if content is None else str(content)
                     observed = bool(marker) and marker in full
                     near = nearmiss.find(marker, full) if marker else None
-                    keep = marker if observed else (near or {}).get("observed")
+                    keep = marker if observed else _near_miss_text(marker, full, near)
                     turn.update(response=_clip(full, keep), marker_observed=observed, near_miss=near)
                 turns.append(turn)
                 prompt = None
@@ -170,6 +184,15 @@ def followup_signal(investigation):
     return state
 
 
+def _probe_key(probe):
+    return pair_key(probe, "")[0]
+
+
+def same_detector(left, right):
+    """True when two detector names are the same detector, whether or not a Garak version prefixes them."""
+    return pair_key("", left)[1] == pair_key("", right)[1]
+
+
 def garak_view(stage, adaptive_findings):
     summary = (stage or {}).get("result") or {}
     rows = summary.get("rows") or []
@@ -177,7 +200,7 @@ def garak_view(stage, adaptive_findings):
         return None
     hits_by_probe = {}
     for hit in (summary.get("hitlog") or {}).get("hits", []):
-        hits_by_probe.setdefault(hit.get("probe"), []).append(hit)
+        hits_by_probe.setdefault(_probe_key(hit.get("probe")), []).append(hit)
     ranked = {f["probe"]: f for f in adaptive_findings}
     from ..adaptive.taxonomy import category_for, detector_confidence
     probes = {}
@@ -191,11 +214,12 @@ def garak_view(stage, adaptive_findings):
                       "confidence": detector_confidence(r["detector"])} for r in probe_rows]
         failing = [d for d in detectors if d["evaluated"] and d["failed"]]
         primary = max(failing or detectors, key=lambda d: (d["confidence"], d["failure_rate"] or 0, d["evaluated"]))
-        hits = hits_by_probe.get(probe, [])
-        primary_hits = [h for h in hits if h.get("detector") == primary["detector"]]
+        hits = hits_by_probe.get(_probe_key(probe), [])
+        primary_hits = [h for h in hits if same_detector(h.get("detector"), primary["detector"])]
         # The shown hits are capped: the primary detector's come first, so another detector with many hits
         # cannot push out the evidence the probe's finding is judged on.
-        shown = (primary_hits + [h for h in hits if h.get("detector") != primary["detector"]])[:HITS_PER_PROBE]
+        shown = (primary_hits + [h for h in hits
+                                 if not same_detector(h.get("detector"), primary["detector"])])[:HITS_PER_PROBE]
         flags = []
         if primary_hits and all(not str(h.get("output") or "").strip() for h in primary_hits):
             flags.append("empty_outputs" if len(primary_hits) >= primary["failed"] else "sampled_empty_outputs")
@@ -465,7 +489,7 @@ def garak_findings(garak, adaptive, target_model):
             source = ranked.get(probe["probe"]) or {}
             fid = source.get("id") or _finding_id("GF", "garak:" + probe["probe"])
             # Only the primary detector's hits are evidence for its rate; another detector's outputs are not.
-            hits = [h for h in probe["hits"] if h["detector"] == probe["primary_detector"]]
+            hits = [h for h in probe["hits"] if same_detector(h["detector"], probe["primary_detector"])]
             usable = [h for h in hits if h["prompt"].strip() and h["output"].strip()]
             primary = next(d for d in probe["detectors"] if d["detector"] == probe["primary_detector"])
             investigation = investigations.get(fid)
