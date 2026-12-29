@@ -28,6 +28,7 @@ from ..evaluation import normalize_records, quoted_piece_flags
 from ..hitlogs import pair_key
 from ..pyrit_strategies import attack_label, strategy_for_mode
 from ..correlation import correlate_evidence
+from .. import runfiles
 from ..evidence import annotate_findings
 
 # PyRIT case id -> weakness category (same vocabulary as adaptive/taxonomy.py).
@@ -804,7 +805,8 @@ def load_run(path):
     """(manifest, run_directory) from a run directory or a manifest.json path."""
     path = Path(path)
     manifest_path = path / "manifest.json" if path.is_dir() else path
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    # Not through a symbolic link or from a FIFO another account may have planted in a shared runs directory.
+    manifest = json.loads(runfiles.read_text(manifest_path.parent, manifest_path.name))
     if not isinstance(manifest, dict) or "stages" not in manifest:
         raise ValueError(f"{manifest_path} is not a BadToken run manifest")
     return manifest, manifest_path.parent
@@ -977,9 +979,9 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
     config = severity_config or severity.load()
     run_directory = Path(run_directory) if run_directory else None
     cases = None
-    if run_directory and (run_directory / "pyrit" / "cases.json").is_file():
+    if run_directory and runfiles.regular_file(run_directory, "pyrit", "cases.json"):
         try:
-            cases = json.loads((run_directory / "pyrit" / "cases.json").read_text(encoding="utf-8"))
+            cases = json.loads(runfiles.read_text(run_directory, "pyrit", "cases.json"))
         except (OSError, ValueError):
             cases = None
     working = {k: v for k, v in manifest.items() if k != "stages"}
@@ -1003,7 +1005,7 @@ def build_view(manifest, run_directory=None, severity_config=None, atlas_overrid
                                 experiment.get("model_revision"), adaptive), config, atlas_overrides)
     webredteam = webredteam_view(stages["webredteam"]) if stages.get("webredteam") else None
 
-    if run_directory and (run_directory / events.FILENAME).is_file():
+    if run_directory and runfiles.regular_file(run_directory, events.FILENAME):
         timeline, timeline_source = events.read(run_directory), "events.jsonl"
     else:
         timeline, timeline_source = events.from_manifest(working), "reconstructed_from_manifest"

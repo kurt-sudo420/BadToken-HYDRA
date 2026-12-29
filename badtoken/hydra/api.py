@@ -19,6 +19,7 @@ import threading
 from pathlib import Path
 
 from . import events
+from .. import runfiles
 from .render import render_html
 from .view import build_view, load_run
 
@@ -33,7 +34,7 @@ def run_directory(root, run_id):
         return None
     root = Path(root).resolve()
     candidate = (root / run_id).resolve()
-    if candidate.parent != root or not (candidate / "manifest.json").is_file():
+    if candidate.parent != root or runfiles.regular_file(candidate, "manifest.json") is None:
         return None
     return candidate
 
@@ -49,7 +50,7 @@ def list_runs(root, limit=200):
         if run["status"] != "running":
             continue
         try:
-            process = json.loads((Path(entry["directory"]) / "manifest.json").read_text(encoding="utf-8")).get("process")
+            process = json.loads(runfiles.read_text(entry["directory"], "manifest.json")).get("process")
         except (OSError, ValueError, AttributeError):
             continue
         if alive(process) is False:
@@ -105,7 +106,7 @@ def _launch_alive(directory):
     directory = Path(directory)
     record = directory.parent / LAUNCH_DIR / f"{directory.name}.json"
     try:
-        process = json.loads(record.read_text(encoding="utf-8")).get("process")
+        process = json.loads(runfiles.read_text(record.parent, record.name)).get("process")
     except (OSError, ValueError, AttributeError):
         return False
     return alive(process) is True
@@ -114,7 +115,7 @@ def _launch_alive(directory):
 def _manifest_done(directory):
     from ..liveness import effective_status
     try:
-        manifest = json.loads((Path(directory) / "manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads(runfiles.read_text(directory, "manifest.json"))
     except (OSError, ValueError):
         return False
     # A run whose process is gone will never write another event, even though it still says "running".
@@ -163,7 +164,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
                browser_broker_base=None, browser_port=None):
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
-                                   StreamingResponse)
+                                   Response, StreamingResponse)
 
     from . import research_index, scanner
     root = Path(runs_directory).resolve()
@@ -286,7 +287,8 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         try:
             manifest, _ = load_run(directory)
         except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=422, detail=f"Run could not be read: {type(exc).__name__}") from exc
+            reason = exc if isinstance(exc, runfiles.UnsafeFile) else type(exc).__name__
+            raise HTTPException(status_code=422, detail=f"Run could not be read: {reason}") from exc
         return build_view(manifest, directory, live=True)
 
     @app.get("/api/runs/{run_id}/view")
@@ -718,13 +720,18 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         from .export import findings_csv, findings_export
         directory = locate(run_id)
         if fmt == "html":
-            report = directory / "report.html"
-            if not report.is_file():
-                raise HTTPException(status_code=404, detail="This run has no report yet")
-            return FileResponse(report, media_type="text/html", filename=f"hydra-{run_id}.html",
-                                # Downloaded, never rendered here; if a browser shows it anyway it runs sandboxed.
-                                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
-                                         "Content-Security-Policy": "sandbox", "Referrer-Policy": "no-referrer"})
+            try:
+                # Read only a regular file inside the run (not a link another account planted there, nor a FIFO).
+                content = runfiles.read_bytes(directory, "report.html")
+            except runfiles.UnsafeFile as exc:
+                raise HTTPException(status_code=422, detail=f"Report not served: {exc}") from exc
+            except OSError as exc:
+                raise HTTPException(status_code=404, detail="This run has no report yet") from exc
+            return Response(content, media_type="text/html",
+                            # Downloaded, never rendered here; if a browser shows it anyway it runs sandboxed.
+                            headers={"Content-Disposition": f'attachment; filename="hydra-{run_id}.html"',
+                                     "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+                                     "Content-Security-Policy": "sandbox", "Referrer-Policy": "no-referrer"})
         if fmt not in {"json", "csv"}:
             raise HTTPException(status_code=404, detail="Export formats: json, csv, html")
         view = run_view(directory)

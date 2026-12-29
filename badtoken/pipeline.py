@@ -540,6 +540,9 @@ def resume_run(path, retry_failed=False, force=False):
             or not isinstance(manifest.get("config"), dict) or not manifest.get("run_id"):
         raise ValueError(f"{manifest_path} is not a resumable BadToken run manifest")
     directory = manifest_path.parent.resolve()
+    # The user chose this run, so it continues; but a run another account owns or can change runs their config.
+    from .runfiles import warn_if_untrusted
+    warn_if_untrusted(directory, log)
     status = manifest.get("status")
     if status == "completed":
         raise ValueError(f"Run {manifest['run_id']} completed; there is nothing to resume")

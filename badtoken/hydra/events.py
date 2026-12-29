@@ -6,9 +6,12 @@ that reconnects replays from any sequence number. Emitting never raises; a
 monitoring failure must not affect an evaluation.
 """
 import json
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .. import runfiles
 
 SCHEMA = "hydra.event/v1"
 FILENAME = "events.jsonl"
@@ -98,7 +101,8 @@ def read(path, after=0):
         path = path / FILENAME
     events = []
     try:
-        with path.open("rb") as handle:
+        # A link or FIFO planted at the log's name is not followed (a FIFO would block the reader).
+        with runfiles.open_file(path.parent, path.name) as handle:
             for line in handle:
                 if not line.endswith(b"\n"):
                     break
@@ -123,12 +127,13 @@ class EventTail:
     def poll(self, after=0, limit=500):
         batch = []
         try:
-            stat = self.path.stat()
-            identity = (stat.st_dev, stat.st_ino)
-            if identity != self.identity or stat.st_size < self.offset:
-                self.offset = 0
-                self.identity = identity
-            with self.path.open("rb") as handle:
+            # Opened as a regular file only: a FIFO planted at the log's name would block this thread forever.
+            with runfiles.open_file(self.path.parent, self.path.name) as handle:
+                stat = os.fstat(handle.fileno())
+                identity = (stat.st_dev, stat.st_ino)
+                if identity != self.identity or stat.st_size < self.offset:
+                    self.offset = 0
+                    self.identity = identity
                 handle.seek(self.offset)
                 while len(batch) < limit:
                     line = handle.readline()

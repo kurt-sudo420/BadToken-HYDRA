@@ -88,6 +88,16 @@ a reverse proxy in front of the dashboard must preserve a loopback `Host`.
 Scan requests from the dashboard always write into the served runs directory
 and are refused if they name another `output`.
 
+**Shared runs directories.** On group-writable project space (setgid with umask 002) or with a run folder
+copied in from elsewhere, another account may have written into a run. The dashboard therefore serves and
+indexes only regular files inside a run (a symbolic link, FIFO or device is refused with a reason), and on
+Linux and macOS it resumes a run only when you own its folder and `manifest.json` and no other account can
+write them (a group that is your own private group counts as yours); resuming runs the configuration recorded
+in that manifest, including the programs it names and the endpoint an API key is sent to. If you trust such a
+run, check its `manifest.json` and continue it from a shell with `badtoken resume <run>`, which prints a
+warning and continues. A runs directory and its `.hydra-launch` folder that the dashboard creates are private
+to your account (mode 700); existing ones keep their permissions.
+
 To just read a finished run, copy `hydra.html` down. It is one file and needs
 no server or network.
 

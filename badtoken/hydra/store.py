@@ -22,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 
+from .. import runfiles
 from .view import VIEW_VERSION, build_view, load_run
 
 SCHEMA_VERSION = 5
@@ -190,7 +191,11 @@ def history(root, limit=500):
                 name = manifest_path.parent.name
                 seen.add(name)
                 try:
-                    stat = manifest_path.stat()
+                    stat = runfiles.check(root, name, "manifest.json")[1]
+                except runfiles.UnsafeFile as exc:
+                    # Not followed: a link or FIFO in a shared runs directory (see badtoken.runfiles).
+                    out.append({"schema": SUMMARY_SCHEMA, "run_id": name, "index_error": str(exc)})
+                    continue
                 except OSError:
                     continue
                 hit = cached.get(name)
@@ -232,7 +237,7 @@ def _apply_liveness(root, summary):
         return
     from ..liveness import alive
     try:
-        manifest = json.loads((Path(root) / summary["run_id"] / "manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads(runfiles.read_text(root, summary["run_id"], "manifest.json"))
         process = manifest.get("process")
     except (OSError, ValueError, AttributeError):
         return
