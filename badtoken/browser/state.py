@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from .privacy import sanitize, scrub
 from . import rendered
+from .findings import legacy_counts
 from ..reports import write_json
 
 TERMINAL = {"completed", "stopped", "failed", "interrupted"}
@@ -153,6 +154,10 @@ class Scan:
             self._state_flush = None
 
     def snapshot(self, *, transport=False):
+        common = self.config.get("framework") == "common"
+        # Legacy counts are the distinct findings findings.py reports: verification replays and repeated
+        # observations of one mechanism are evidence, not further findings.
+        legacy = None if common else legacy_counts({"config": self.config, "records": self.records})
         result = {"id": self.id, "config": self.config, "status": self.status,
                 "limit": self.limit, "reserved": sum(self.used.values()),
                 "allocations": self.allocations, "used": self.used, "stage": self.stage,
@@ -165,9 +170,9 @@ class Scan:
                 "progress": {"completed_observations": len(self.records), "completed_evaluations": len(self.common_findings),
                     "candidate_findings": sum(any((o.get("evidence", {}).get("marker") or "\0") in
                         (o.get("observed_behavior") or "") for o in g["observations"]) for g in self.common_findings)
-                        if self.config.get("framework") == "common" else sum(r["status"] == "potentially_vulnerable" for r in self.records),
+                        if legacy is None else legacy["suspected"],
                     "verified_findings": sum(g["status"] == "confirmed" for g in self.common_findings)
-                        if self.config.get("framework") == "common" else sum(r["status"] == "verified_vulnerable" for r in self.records)},
+                        if legacy is None else legacy["verified"]},
                 "remaining": max(0, self.limit - sum(self.used.values()))}
         result = sanitize(result, self.config, self._cache())
         # Only authenticated delivery transport receives the original pending prompt.

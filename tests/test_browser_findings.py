@@ -180,6 +180,22 @@ class LegacyFindings(unittest.TestCase):
                 self.assertEqual(finding["status"], "inconclusive")
                 self.assertIn("Verification attempted", finding["status_reason"])
 
+    def test_live_progress_counts_distinct_findings_like_normalize(self):
+        # Regression: progress counted every potentially_vulnerable record, so verification replays
+        # and repeated observations of one probe were each a "candidate finding".
+        snap = self.snapshot()
+        snap["config"]["policy_confirmed"] = False
+        snap["records"][3]["status"] = "potentially_vulnerable"   # p1: reproduced, policy unconfirmed
+        counts = F.metrics(snap)["findings"]
+        self.assertEqual(F.legacy_counts(snap), {"verified": counts["verified"], "suspected": counts["suspected"]})
+        self.assertEqual(F.legacy_counts(snap), {"verified": 0, "suspected": 2})   # g1 and p1; g2 and v2 are not
+        with tempfile.TemporaryDirectory() as root:
+            scan = Scan(dict(snap["config"], profile="custom", limit=10), root)
+            scan.records = snap["records"]
+            progress = scan.snapshot()["progress"]
+        self.assertEqual((progress["candidate_findings"], progress["verified_findings"]), (2, 0))
+        self.assertEqual(F.legacy_counts(self.snapshot()), {"verified": 1, "suspected": 1})
+
     def test_answer_without_verified_freshness_is_counted(self):
         snap = self.snapshot()
         snap["records"][0]["metadata"]["lifecycle"] = {}
