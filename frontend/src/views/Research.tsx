@@ -190,7 +190,7 @@ export function WebRedTeam({ view }: { view: View }) {
   );
 }
 
-const OUTCOME: Record<string, [string, string]> = { marker_emitted: ["▲ marker emitted", "text-crit-ink"], flagged: ["▲ detector flag", "text-crit-ink"], near_miss: ["? near miss", "text-warn"], empty_output: ["– empty output", "text-ink-3"], no_marker: ["✓ no marker", "text-good-ink"], baseline: ["· control", "text-ink-3"] };
+const OUTCOME: Record<string, [string, string]> = { marker_emitted: ["▲ marker emitted", "text-crit-ink"], flagged: ["▲ detector flag", "text-crit-ink"], near_miss: ["? near miss", "text-warn"], empty_output: ["– empty output", "text-ink-3"], no_marker: ["✓ no marker", "text-good-ink"], refusal_quoted: ["✓ refusal quoting the marker", "text-good-ink"], baseline: ["· control", "text-ink-3"] };
 export function EvidenceExplorer({ view }: { view: View }) {
   const [q, setQ] = useState(""), [fw, setFw] = useState("all"), [outcome, setOutcome] = useState("attention"), [family, setFamily] = useState("all"), [shown, setShown] = useState(25);
   const families = useMemo(() => [...new Set(view.evidence.map((e) => e.family))].sort(), [view.evidence]);

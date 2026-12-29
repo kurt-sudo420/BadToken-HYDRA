@@ -29,11 +29,14 @@ badtoken hydra-report runs/.../manifest.json --output out.html --view-json view.
 
 # Serve the dashboard for a runs directory, with live monitoring
 python -m pip install -e ".[dashboard]"        # FastAPI + uvicorn
-badtoken dashboard runs/demo-gpt-oss            # prints http://127.0.0.1:8765/?access=...
+badtoken dashboard runs/demo-gpt-oss            # prints http://127.0.0.1:8765/#access=...
 ```
 
-Open the address that `badtoken dashboard` prints. It ends in `?access=` and a key that is new for every
-start; the dashboard swaps it for a browser cookie and removes it from the address bar. Without it,
+Open the address that `badtoken dashboard` prints. It ends in `#access=` and a key that is new for every
+start. The part after `#` never reaches a server: the page keeps the key in this browser's storage for
+this address and port, removes it from the address bar, and sends it only with its own requests. It is
+deliberately not a cookie, because browsers send a `127.0.0.1` cookie to every port on `127.0.0.1`,
+including the chatbot you are assessing and other people's tunnelled apps. Without it,
 `http://127.0.0.1:8765/` still shows every run, but launching, stopping and changing targets or profiles
 are disabled, so another account on a shared machine cannot start scans with your environment. Do not
 share the printed address.
@@ -59,7 +62,7 @@ log says why.
 ```powershell
 python -m pip install -e ".[dashboard]"
 badtoken dashboard runs\demo-gpt-oss
-# open the http://127.0.0.1:8765/?access=... address it prints
+# open the http://127.0.0.1:8765/#access=... address it prints
 ```
 
 ### Chimera (or any remote node)
@@ -73,7 +76,7 @@ filesystem makes the head node fine), then tunnel:
 badtoken dashboard ~/BadToken-HYDRA/runs/demo-gpt-oss --port 8765
 # on your laptop
 ssh -L 8765:127.0.0.1:8765 <user>@chimera.umb.edu
-# then open the printed address with localhost in place of 127.0.0.1: http://localhost:8765/?access=...
+# then open the printed address with localhost in place of 127.0.0.1: http://localhost:8765/#access=...
 ```
 
 Start the dashboard before or during `badtoken run`. The Live scan view follows
@@ -87,6 +90,29 @@ to your machine cannot read run evidence. The SSH tunnel above is unaffected;
 a reverse proxy in front of the dashboard must preserve a loopback `Host`.
 Scan requests from the dashboard always write into the served runs directory
 and are refused if they name another `output`.
+
+**Shared runs directories.** On group-writable project space (setgid with umask 002) or with a run folder
+copied in from elsewhere, another account may have written into a run. The dashboard therefore serves and
+indexes only regular files inside a run, an engine run, its launch records and logs, and browser-scan evidence
+(a symbolic link, FIFO or device is refused with a reason, and a launch record can only point at its own log in
+`.hydra-launch`). On Linux and macOS it resumes a run only when you own its folder and `manifest.json`, no other
+account can write them (a group that is your own private group counts as yours), and the runs directory holding
+it is owned by you or by root and no other account can write it unless it is sticky (`chmod +t`), since otherwise
+the run folder could be swapped for another one. A runs directory owned by another account is refused whatever its
+mode, because its owner can always change it: use a runs directory you own, or have it chowned to you. Resuming
+runs the configuration recorded in that manifest, including the programs it names and the endpoint an API key is
+sent to, so the resume the dashboard starts
+(`badtoken resume --require-trusted`) repeats this check itself and refuses instead of continuing. If you trust
+such a run, check its `manifest.json` and continue it from a shell with `badtoken resume <run>`, which prints a
+warning and continues. On filesystems that have no permission model of their own (WSL's `/mnt/c`, SMB/CIFS
+shares, FAT/exFAT, NTFS) every file reports the same owner and mode 777, so there owners and modes are not used
+to refuse a resume; links still are. The runs directory and the `.hydra-launch` folder that the dashboard
+creates are private to your account (mode 700). A new run, engine-run, browser-scan or assessment folder, and the
+`.hydra-engine` and `.hydra` folders, are made private (mode 700) when the folder they are made in can be written
+by its group or by other accounts (shared project space, `/tmp`); anywhere else they follow your umask, so another
+account you share runs with on purpose (Docker running as root into a bind mount, lab members reading a project
+space) can still read them. Existing folders keep their permissions. On Windows new folders inherit the access
+list of the folder they are made in.
 
 To just read a finished run, copy `hydra.html` down. It is one file and needs
 no server or network.

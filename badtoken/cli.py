@@ -72,6 +72,9 @@ def overrides(args):
         result.setdefault("garak.probes", None)
     if args.spec:
         result["garak.spec"] = args.spec
+        # --spec replaces a probe set named in the config file (both on the command line is still an error).
+        if not getattr(args, "probe_set", None):
+            result["garak.probe_set"] = None
     if args.output:
         result["output"] = str(args.output.resolve())
     if args.fail_fast:
@@ -445,6 +448,12 @@ def _main(argv=None):
     resume.add_argument("run", type=Path, help="Run directory or its manifest.json")
     resume.add_argument("--retry-failed", action="store_true",
                         help="Also rerun Garak probes that stopped or failed to load and PyRIT case modes that errored")
+    resume.add_argument("--force", action="store_true",
+                        help="Continue a run marked running whose process on this machine cannot be inspected "
+                             "(only when you are sure it is no longer executing)")
+    resume.add_argument("--require-trusted", action="store_true",
+                        help="Refuse, instead of warning, when another account owns or can change the run directory, "
+                             "its manifest or the runs directory holding it (the dashboard resumes with this)")
     resume.add_argument("--fail-on-findings", action="store_true", help="Exit 3 when any test has a vulnerable verdict")
     resume.add_argument("--open", action="store_true", help="Open report.html in your browser when the run finishes")
     probes = commands.add_parser("probes", help="List the probes the installed Garak offers, whether it runs each by "
@@ -646,7 +655,8 @@ def _main(argv=None):
             return prioritize_command(args)
         elif args.command == "resume":
             from .pipeline import resume_run
-            manifest = resume_run(args.run, retry_failed=args.retry_failed)
+            manifest = resume_run(args.run, retry_failed=args.retry_failed, force=args.force,
+                                  require_trusted=args.require_trusted)
             print(json.dumps(run_summary(manifest), indent=2))
             return finish_run(manifest, exit_status(manifest, args.fail_on_findings), args.open)
         elif args.command == "probes":
@@ -715,9 +725,12 @@ def _main(argv=None):
             return 0 if outcome["status"] == "written" else 1
         elif args.command == "render":
             payload = json.loads(args.input.read_text(encoding="utf-8"))
-            runs = Path(payload["directory"]).parent if isinstance(payload, dict) and payload.get("stages") and payload.get("directory") else None
-            history = run_history(runs, exclude=payload.get("run_id"), relative_to=args.output.resolve().parent) if runs else None
             if args.legacy:
+                # The run history is shown only by the legacy report; the HYDRA report indexes runs itself.
+                runs = (Path(payload["directory"]).parent if isinstance(payload, dict) and payload.get("stages")
+                        and payload.get("directory") else None)
+                history = run_history(runs, exclude=payload.get("run_id"),
+                                      relative_to=args.output.resolve().parent) if runs else None
                 render_report(args.output, payload, history)
             else:
                 from .hydra.render import write_payload_report
@@ -755,9 +768,9 @@ def _main(argv=None):
             def view_of(path, with_config=True):
                 manifest, directory = load_run(path)
                 if not with_config:
-                    return build_view(manifest, directory), directory
+                    return build_view(manifest, directory, live=True), directory
                 return build_view(manifest, directory, severity.load(getattr(args, "severity_config", None)),
-                                  atlas.load_overrides(getattr(args, "atlas_overrides", None))), directory
+                                  atlas.load_overrides(getattr(args, "atlas_overrides", None)), live=True), directory
 
             if args.command == "hydra-compare":
                 result = compare_views(view_of(args.baseline, False)[0], view_of(args.other, False)[0],

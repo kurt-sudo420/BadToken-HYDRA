@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Catalog, CustomObjective, GarakProbeInfo, ScanPlan, ScanRequest } from "../types";
 import { Empty, Mono, Note, Panel, Tip, cap, words } from "../ui";
+import { launchToken } from "../lib/access";
 
-/** Every state-changing request carries the per-server token the dashboard page was served with. */
-export function launchToken() { return document.querySelector<HTMLMetaElement>('meta[name="hydra-launch-token"]')?.content ?? ""; }
+/** Every state-changing request carries the dashboard's access key (see lib/access). */
+export { launchToken };
 export async function post<T>(url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-HYDRA-Token": launchToken() }, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));

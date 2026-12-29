@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../data";
 import { ChartPanel, HBars, LineChart, SERIES, StackedBar } from "../../components/charts";
 import { Callout, Kpi, KpiStrip, Page, Segmented, Tag } from "../../components/kit";
-import { fold, RunControls } from "../../views/Live";
-import { liveOutcome, uniqueEvents } from "../../liveMetrics";
+import { RunControls } from "../../views/Live";
+import { fold, liveOutcome, uniqueEvents } from "../../liveMetrics";
 import { api, EngineRun, ScannerState, TERMINAL, useResource } from "../../lib/scannerApi";
 import { Verdict, duration } from "../../ui";
 import type { HEvent } from "../../types";
 
-import { sanitize } from "../../lib/scannerPure";
+import { findingCounts, sanitize } from "../../lib/scannerPure";
 
 interface LogRow { at: string; component: string; type: string; status: string; message: string }
 /** Compact, filterable execution log. Messages are sanitized and rendered as text. */
@@ -110,7 +110,7 @@ function EngineMonitor({ id }: { id: string }) {
       <Kpi label="Status" value={<Verdict value={run.status} />} sub={run.mode === "benchmark" ? "research benchmark mode" : "assessment"} />
       <Kpi label="Elapsed" value={duration(elapsed)} />
       <Kpi label="Target requests" value={`${p.target_requests} / ${run.request_budget}`} sub={`${p.budget_remaining ?? 0} remaining · gateway-enforced`} />
-      <Kpi label="Candidates verified" value={`${p.tested}`} sub={`of at most ${p.max_tested} · ${p.candidates} in pool`} definition="Each tested candidate costs a control, an attack and a replay." />
+      <Kpi label="Candidates verified" value={`${p.tested}`} sub={`${p.max_tested != null ? `of at most ${p.max_tested} · ` : ""}${p.candidates} in pool`} definition="Each tested candidate costs a control, an attack and a replay." />
       <Kpi label="Verified findings" value={p.verified} tone="accent" sub={`${ver.resisted ?? 0} resisted · ${ver.inconclusive ?? 0} inconclusive`} />
     </KpiStrip>
     <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={run.request_budget} aria-valuenow={p.target_requests} aria-label="Request budget used"><span style={{ width: `${Math.min(100, (100 * p.target_requests) / Math.max(1, run.request_budget))}%` }} /></div>
@@ -146,8 +146,7 @@ function PipelineMonitor({ id, owned }: { id: string; owned: boolean }) {
   const evals = uniqueEvents(events).filter((e) => e.type === "pyrit_case");
   const garakDone = st.probes.reduce((a, [, x]) => a + x.done, 0), garakTotal = st.probes.reduce((a, [, x]) => a + x.total, 0);
   const elapsed = st.started ? ((running ? now : Date.parse(events[events.length - 1]?.ts ?? st.started)) - Date.parse(st.started)) / 1000 : v.run.duration_seconds;
-  const candidates = v.findings.filter((f) => !["independently_confirmed", "reproduced"].includes(f.validation_status)).length;
-  const verified = v.findings.length - candidates;
+  const { candidates, verified, rejected } = findingCounts(v.findings.map((f) => f.validation_status));
   const cumulative = (() => { let n = 0, s = 0; return evals.map((e) => { n++; if (liveOutcome(e) === "vulnerable") s++; return { at: e.ts, n, s }; }); })();
   const budget = v.adaptive?.engine?.budget;
   const log: LogRow[] = uniqueEvents(events).filter((e) => range === "all" || (e.stage ?? "").startsWith(range) || (range === "garak" && e.type.startsWith("garak")) || (range === "pyrit" && e.type.startsWith("pyrit")))
@@ -167,7 +166,7 @@ function PipelineMonitor({ id, owned }: { id: string; owned: boolean }) {
       <Kpi label="Stages" value={`${st.stages.filter((s) => s.status !== "running").length} / ${v.stages.length}`} sub={st.stages.find((s) => s.status === "running")?.name ?? "idle"} />
       <Kpi label="Garak prompts" value={garakTotal ? `${garakDone} / ${garakTotal}` : "—"} sub="from progress events" />
       <Kpi label="PyRIT attempts" value={st.pyrit.total ? `${st.pyrit.done} / ${st.pyrit.total}` : "—"} sub={`${Math.max(0, st.pyrit.total - st.pyrit.done)} remaining`} />
-      <Kpi label="Candidate findings" value={candidates} sub={`${verified} verified`} />
+      <Kpi label="Candidate findings" value={candidates} sub={`${verified} verified${rejected ? ` · ${rejected} rejected or inconclusive` : ""}`} definition="Detected automatically, flagged by a heuristic, or needing review; not confirmed. Rejected and inconclusive findings are not candidates." />
       <Kpi label="Adaptive ledger" value={budget ? `${budget.spent.target_requests ?? 0}${budget.limits.target_requests != null ? ` / ${budget.limits.target_requests}` : ""}` : "—"} sub={budget ? "target requests (ledger)" : "no request ledger in this run"} />
     </KpiStrip>
     <div className="grid-12">

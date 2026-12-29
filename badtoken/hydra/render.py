@@ -72,7 +72,10 @@ def write_report(path, view, comparison=None, history=None):
 
 
 def write_payload_report(path, payload, directory=None):
-    """Render a saved manifest or a standalone Garak summary with the dashboard."""
+    """Render a saved manifest or a standalone Garak summary with the dashboard.
+
+    directory is the run directory a manifest was read from; when it is given the view is live (see build_view).
+    """
     from .view import build_view
     if isinstance(payload, dict) and "stages" in payload:
         manifest = payload
@@ -89,4 +92,6 @@ def write_payload_report(path, payload, directory=None):
         # Bundles, evidence-only hitlogs and history indexes use the specialist renderer.
         from ..reports import render_report
         return render_report(path, payload)
-    return write_report(path, build_view(manifest, directory))
+    # A saved run read from its directory is reported as it stands now, like hydra-report and the dashboard:
+    # "running" with a process known to be gone reads as interrupted.
+    return write_report(path, build_view(manifest, directory, live=directory is not None))

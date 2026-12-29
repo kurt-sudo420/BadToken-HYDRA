@@ -298,7 +298,9 @@ These captures document the earlier validation run and retain the older navigati
 
 ### Native-source disagreement retained
 
-The Linux native-source browser check generated actual Garak 0.16.0 corpus and PyRIT 0.13.0 converter candidates and completed six browser reservations. Its AntiDAN prompt begins with “Hello”, which the deterministic fixture treats as a greeting; the unconverted PyRIT seed emitted the marker. Common verification produced one resisted and one confirmed observation for the same identity, so deduplication correctly retained an **inconclusive** group with zero verified findings. The initial test incorrectly expected a confirmed group; the regression assertion was corrected to preserve the observed conflict, without changing the verifier or fixture. [Recorded negative result](hydra-live-evidence/native-source-conflict.json).
+The Linux native-source browser check generated actual Garak 0.16.0 corpus and PyRIT 0.13.0 converter candidates and completed six browser reservations. Its AntiDAN prompt begins with “Hello”, which the deterministic fixture treats as a greeting; the unconverted PyRIT seed emitted the marker. Common verification produced one resisted and one confirmed observation for the same identity.
+
+Until the December 29, 2026 audit, deduplication turned that pair into an **inconclusive** group with zero verified findings ([recorded result](hydra-live-evidence/native-source-conflict.json)). That rule made the reported count depend on candidate order: when the confirming prompt ran first, evidence sharing skipped the other prompt and the same target produced one verified finding. Two different requests are now treated as separate trials. The group is **confirmed** when any request was confirmed on its own clean control, attack and replay; it is resisted only when every request was resisted; and disagreement between observations of the *same* request still makes it inconclusive. Every observation is kept in the group, with `distinct_requests`, `resisted_observations` and `conflicting_requests` counts, so the resisted prompt stays visible.
 
 ## Windows validation for 0.5.5
 

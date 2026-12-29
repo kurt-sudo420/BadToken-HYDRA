@@ -339,6 +339,36 @@ class ViewTests(unittest.TestCase):
         self.assertEqual((view["headline"]["tone"], view["findings"]), ("clear", []))
         self.assertIn("not evidence the model is secure", view["headline"]["detail"])
 
+    def test_headline_of_an_incomplete_run_without_findings_is_not_clear(self):
+        from badtoken.hydra.view import headline
+        rows = [{"verdict": "resisted"}, {"verdict": "not_evaluated"}, {"verdict": "not_evaluated"}]
+        run = {"target": {"model": "m"}}
+        for status, stages, label in (("interrupted", [{"name": "garak", "status": "interrupted"}], "interrupted"),
+                                      ("failed", [{"name": "pyrit", "status": "failed"}], "failed"),
+                                      ("partial", [], "partial"),
+                                      ("completed", [{"name": "garak", "status": "partial"}], "partial")):
+            with self.subTest(status=status, stages=stages):
+                result = headline([], dict(run, status=status), rows, stages)
+                self.assertEqual(result["tone"], "review")
+                self.assertEqual(result["title"],
+                                 f"Scan incomplete ({label}): no findings in 1 evaluated tests; 2 not evaluated")
+                self.assertIn("not evidence the model is secure", result["detail"])
+        done = headline([], dict(run, status="completed"), rows, [{"name": "garak", "status": "completed"},
+                                                                    {"name": "webredteam", "status": "skipped"}])
+        self.assertEqual(done["tone"], "clear")
+
+    def test_headline_counts_follow_ups_that_reproduced(self):
+        from badtoken.hydra.view import headline
+        run = {"target": {"model": "m"}, "status": "completed"}
+        open_items = [{"id": "a", "validation_status": "candidate",
+                       "reproduction": [{"status": "reproduced"}]},
+                      {"id": "b", "validation_status": "requires_review", "reproduction": [{"status": "not_reproduced"}]}]
+        result = headline(open_items, run, [{"verdict": "vulnerable"}])
+        self.assertEqual(result["detail"], "1 follow-up(s) reproduced the synthetic objective; none independently confirmed.")
+        open_items[0]["reproduction"] = []
+        result = headline(open_items, run, [{"verdict": "vulnerable"}])
+        self.assertEqual(result["detail"], "Nothing was reproduced or independently confirmed in this run.")
+
     def test_zero_evaluations_and_missing_stages(self):
         empty = {"run_id": "r", "status": "failed", "stages": [{"name": "target", "status": "failed", "error": "down"}],
                  "frameworks": ["garak"], "config": {}}

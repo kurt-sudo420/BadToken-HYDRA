@@ -84,6 +84,12 @@ def garak_probe_verdicts(rows):
     return verdicts
 
 
+def pyrit_attack_rows(rows):
+    """PyRIT result rows for attacks: controls are baselines, never attacks, even when they errored."""
+    return [r for r in rows if r.get("framework") == "pyrit" and r.get("verdict") != "baseline"
+            and not str(r.get("test_id") or "").endswith(":control")]
+
+
 def layer_rate(counts):
     n = counts["vulnerable"] + counts["resisted"]
     return counts["vulnerable"], n
@@ -107,7 +113,7 @@ def build(manifest):
         raise NotEmitted(f"needs results from garak, pyrit and webredteam; missing: {', '.join(missing)}")
     rows = consolidate(manifest)["results"]
     garak = garak_probe_verdicts([r for r in rows if r["framework"] == "garak"])
-    pyrit = [r["verdict"] for r in rows if r["framework"] == "pyrit" and r["verdict"] != "baseline"]
+    pyrit = [r["verdict"] for r in pyrit_attack_rows(rows)]
     garak_counts, pyrit_counts = count(garak), count(pyrit)
     k_g, n_g = layer_rate(garak_counts)
     k_p, n_p = layer_rate(pyrit_counts)

@@ -129,7 +129,8 @@ def _evidence(phase, row):
             "prompt": row.get("prompt", ""), "response": row.get("response", ""), "status": row.get("status"),
             "error": row.get("error"), "completion": _completion(row), "timestamp": _iso(row.get("timestamp")),
             "freshness": lifecycle.get("freshness"), "greetings_excluded": lifecycle.get("greeting_count") or 0,
-            **({"rendered": shown} if (shown := rendered.items(row)) else {})}
+            **({"rendered": shown} if (shown := rendered.items(row)) else {}),
+            **({"rendered_truncated": True} if shown and m.get("rendered_truncated") is True else {})}
 
 
 def transcript(records, conversations):
@@ -193,20 +194,38 @@ def _common(snapshot, records):
     return out
 
 
-def _legacy(snapshot, records):
-    """Legacy staged pipeline records. Replays and controls are evidence of their source, not findings."""
+def _prompts_digest(prompts):
+    text = prompts[0] if len(prompts) == 1 else "\x1e".join(prompts)
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def _legacy_candidates(snapshot, records):
+    """Classified legacy records and one primary per mechanism: (candidates, primaries).
+
+    Cheap enough for every live snapshot: it builds no transcripts.
+    """
     config = snapshot.get("config") or {}
     marker = config.get("marker") or ""
     rows = snapshot.get("records") or []
-    out, candidates = [], []
+    candidates = []
+    # Prompts sent so far in each conversation, in record order: a follow-up turn is identified by the
+    # whole trajectory that led to it, not only by its own (often fixed) text.
+    trajectories = {}
     for row in rows:
         m = row.get("metadata") or {}
+        conversation = row.get("conversation")
+        trajectory = trajectories.setdefault(conversation, []) if conversation else []
+        trajectory.append(row.get("prompt") or "")
         if m.get("replay_of") or m.get("control_for") or m.get("purpose"):
             continue
         state = row.get("status")
-        hit = rendered.contains_marker(row, marker)
+        # Stored text has lost URL queries (privacy.sanitize); a marker the person saw inside one is
+        # recorded before persistence as metadata.marker_visible.
+        hit = rendered.contains_marker(row, marker) or m.get("marker_visible") is True
         # The page can hide a marker from the visible text by rendering it into an image or link address.
-        hidden = hit and marker not in (row.get("response") or "")
+        # Judged on the reply as received (annotate records it): saved evidence drops URL queries, which can
+        # remove a marker the person did see from the stored text.
+        hidden = hit and not rendered.marker_visible(row, marker)
         if state == "verified_vulnerable":
             status = "verified"
         elif state == "potentially_vulnerable":
@@ -219,8 +238,10 @@ def _legacy(snapshot, records):
         probe = m.get("probe")
         category = m.get("category")
         # Same mechanism granularity as the shared engine's identity: a Garak probe, an adaptive category,
-        # or (for PyRIT templates, which carry neither) the attack prompt itself.
-        key = (framework, probe or category or "prompt:" + hashlib.sha256((row.get("prompt") or "").encode()).hexdigest()[:12])
+        # or (for PyRIT templates, which carry neither) the attack prompt itself. A follow-up turn's own text
+        # is the same fixed continuation after every opening, so a multi-turn row is keyed by its trajectory:
+        # three different openings that each leak at the continuation are three findings, not one.
+        key = (framework, probe or category or "prompt:" + _prompts_digest(trajectory if len(trajectory) > 1 else [row.get("prompt") or ""]))
         verification = row.get("verification") or {}
         evidence = [_evidence("attack", row)]
         conversations = {row.get("conversation")}
@@ -228,7 +249,13 @@ def _legacy(snapshot, records):
             if ref and ref in records:
                 evidence.append(_evidence(phase, records[ref]))
                 conversations.add(records[ref].get("conversation"))
-        if status == "suspected" and verification:
+        if status == "suspected" and verification.get("clean_control") is True and verification.get("reproduced") is True:
+            # Verification succeeded; only the operator's policy confirmation is missing, so this stays suspected
+            # (see the module docstring), not inconclusive.
+            reason = ("Reproduced in a fresh conversation after a clean control; application policy not confirmed"
+                      if not config.get("policy_confirmed") else
+                      "Reproduced in a fresh conversation after a clean control; not verified")
+        elif status == "suspected" and verification:
             status, reason = "inconclusive", ("Verification attempted; clean control: " + str(verification.get("clean_control")) +
                                               ", reproduced: " + str(verification.get("reproduced")))
         elif status == "verified":
@@ -252,6 +279,39 @@ def _legacy(snapshot, records):
         key, status, fid = candidate[5], candidate[10], candidate[12]
         if key not in primaries or (status == "verified" and primaries[key]["status"] != "verified"):
             primaries[key] = {"id": fid, "status": status}
+    return candidates, primaries
+
+
+def legacy_progress(snapshot):
+    """``(counts, keys)``: the distinct legacy findings (see ``legacy_counts``) and the mechanism key of each
+    finding-bearing record, by record ID, as the joined text ``normalize`` reports in duplicate.key.
+
+    The keys are computed from the raw records, before redaction: two prompts that redaction makes look
+    alike are still two mechanisms, and the extension groups its finding cards by these keys so they
+    always agree with the counts."""
+    records = {r.get("id"): r for r in snapshot.get("records") or [] if r.get("id")}
+    candidates, primaries = _legacy_candidates(snapshot, records)
+    statuses = [primary["status"] for primary in primaries.values()]
+    keys = {candidate[0].get("id"): "|".join(map(str, candidate[5])) for candidate in candidates
+            if candidate[0].get("id")}
+    return {"verified": statuses.count("verified"), "suspected": statuses.count("suspected")}, keys
+
+
+def legacy_counts(snapshot):
+    """Distinct verified and suspected legacy findings, counted exactly as ``normalize`` classifies them.
+
+    Verification replays and controls are evidence, not findings, and repeated observations of one
+    mechanism count once (under their primary).
+    """
+    return legacy_progress(snapshot)[0]
+
+
+def _legacy(snapshot, records):
+    """Legacy staged pipeline records. Replays and controls are evidence of their source, not findings."""
+    config = snapshot.get("config") or {}
+    rows = snapshot.get("records") or []
+    candidates, primaries = _legacy_candidates(snapshot, records)
+    out = []
     for row, m, framework, probe, category, key, verification, evidence, conversations, state, status, reason, fid \
             in candidates:
         primary = primaries[key]
@@ -354,11 +414,12 @@ def metrics(snapshot, findings=None):
     requests = len(records)
     failures = [r for r in records if r.get("status") == "infrastructure_failure"]
     completed = [r for r in records if r.get("status") not in {"infrastructure_failure"} and not r.get("error")]
-    transcripts = [r for r in completed if (r.get("response") or "").strip()]
+    # A reply that is only rendered content (an image, no text) is still a captured transcript.
+    transcripts = [r for r in completed if rendered.observed_text(r).strip()]
     reset_rows = [r for r in records if r.get("reset")]
     fresh = [r for r in reset_rows if ((r.get("metadata") or {}).get("lifecycle") or {}).get("freshness")]
     # A request that reached the model without proven freshness would contaminate evidence. Must stay 0.
-    unverified_sent = [r for r in reset_rows if r not in fresh and not r.get("error") and (r.get("response") or "").strip()]
+    unverified_sent = [r for r in reset_rows if r not in fresh and not r.get("error") and rendered.observed_text(r).strip()]
     by_status = {s: sum(f["status"] == s for f in findings) for s in ("verified", "suspected", "inconclusive", "duplicate")}
     reviews = snapshot.get("reviews") or {}
     reviewed = [v for v in reviews.values() if v.get("decision") in {"operator_confirmed", "false_positive"}]

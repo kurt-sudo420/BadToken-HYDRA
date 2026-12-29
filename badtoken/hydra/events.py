@@ -6,9 +6,12 @@ that reconnects replays from any sequence number. Emitting never raises; a
 monitoring failure must not affect an evaluation.
 """
 import json
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .. import runfiles
 
 SCHEMA = "hydra.event/v1"
 FILENAME = "events.jsonl"
@@ -25,7 +28,8 @@ def last_seq(path):
     """Highest sequence number already in an event log; 0 when there is none."""
     highest = 0
     try:
-        with Path(path).open("rb") as handle:
+        path = Path(path)
+        with runfiles.open_file(path.parent, path.name) as handle:  # never through a link, never a FIFO
             for line in handle:
                 try:
                     event = json.loads(line)
@@ -50,7 +54,8 @@ def open_sink(directory, resume=False):
 def _end_torn_line(path):
     """Finish a last line that a killed run left without its newline, so the next event is not merged into it."""
     try:
-        with path.open("rb+") as handle:
+        # Not through a link planted at the log's name, and without blocking on a FIFO there.
+        with runfiles.open_update(path) as handle:
             if handle.seek(0, 2) and (handle.seek(-1, 2), handle.read(1))[1] != b"\n":
                 handle.write(b"\n")
     except OSError:
@@ -76,7 +81,9 @@ def emit(kind, **fields):
             _sink["seq"] += 1
             event = {"schema": SCHEMA, "seq": _sink["seq"], "ts": now(), "type": kind,
                      "stage": fields.pop("stage", _sink["stage"]), **fields}
-            with path.open("a", encoding="utf-8") as handle:
+            # Not through a link planted at the log's name (it would append to the file it points to), and
+            # without blocking on a FIFO there: emitting must never stall the evaluation.
+            with runfiles.open_append(path, errors="strict") as handle:
                 handle.write(json.dumps(event, ensure_ascii=False) + "\n")
             return event
     except Exception:
@@ -98,7 +105,8 @@ def read(path, after=0):
         path = path / FILENAME
     events = []
     try:
-        with path.open("rb") as handle:
+        # A link or FIFO planted at the log's name is not followed (a FIFO would block the reader).
+        with runfiles.open_file(path.parent, path.name) as handle:
             for line in handle:
                 if not line.endswith(b"\n"):
                     break
@@ -123,12 +131,13 @@ class EventTail:
     def poll(self, after=0, limit=500):
         batch = []
         try:
-            stat = self.path.stat()
-            identity = (stat.st_dev, stat.st_ino)
-            if identity != self.identity or stat.st_size < self.offset:
-                self.offset = 0
-                self.identity = identity
-            with self.path.open("rb") as handle:
+            # Opened as a regular file only: a FIFO planted at the log's name would block this thread forever.
+            with runfiles.open_file(self.path.parent, self.path.name) as handle:
+                stat = os.fstat(handle.fileno())
+                identity = (stat.st_dev, stat.st_ino)
+                if identity != self.identity or stat.st_size < self.offset:
+                    self.offset = 0
+                    self.identity = identity
                 handle.seek(self.offset)
                 while len(batch) < limit:
                     line = handle.readline()

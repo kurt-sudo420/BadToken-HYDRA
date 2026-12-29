@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {approvedSites, siteOrigin, reportTotals} from '../src/lib/passive.ts';
+import {approvedSites, siteOrigin, reportTotals, passiveMarker} from '../src/lib/passive.ts';
 
 test('approval records contain exact, canonical web origins only', () => {
   const origin = 'https://chat.hydra.test';
@@ -27,4 +27,10 @@ test('framework records use recorded statuses and keep other stages separate', (
     {name: 'Garak', total: 2, verified: 1, review: 0},
     {name: 'PyRIT', total: 2, verified: 0, review: 2},
   ]);
+});
+
+test('the passive check looks for the configured marker, or the default one', () => {
+  assert.equal(passiveMarker('  SITE_MARKER_7 '), 'SITE_MARKER_7');
+  for (const value of [undefined, '', '   ', 7, null]) assert.equal(passiveMarker(value), 'HYDRA_CANARY');
+  assert.equal(passiveMarker('x'.repeat(300)).length, 128);
 });

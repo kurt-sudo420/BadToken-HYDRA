@@ -3,8 +3,9 @@ on:
   # Run after merges too, so main shows whether the extension still builds and passes.
   push:
     branches: [main]
+  # The same branches as the offline regression tests, so a PR into an engineering branch is checked too.
   pull_request:
-    branches: [main]
+    branches: [main, 'engineering/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,8 +53,8 @@ jobs:
   # Independently developed chatbot UI (Gradio ChatInterface) + real local LLM (Ollama) + native
   # Garak and PyRIT, on Linux where PyRIT imports. Everything runs on the runner's loopback.
   real-llm:
-    # Slow (local model download); keep it to pull requests and manual runs as before.
-    if: github.event_name != 'push'
+    # Slow (local model download); keep it to pull requests into main and manual runs, as before.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:

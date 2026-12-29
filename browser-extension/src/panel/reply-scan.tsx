@@ -97,6 +97,8 @@ export function ReplyScan({api, restoring, connected, supported, onSettings}: Pr
             {engine === 'garak' ? 'Garak' : 'PyRIT'}
             <strong>{result.checks![engine] ? 'Found' : 'No match'}</strong>
           </div>) : <p>{result.note}</p>}
+        <p className="reply-scope">Text only: images, links and other content the page rendered from the reply were not
+          checked, and a marker sent in an image address does not show here. HYDRA Live scans record and check them.</p>
       </div>}
     </div>
     <div className="reply-info">

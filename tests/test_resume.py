@@ -317,7 +317,12 @@ class PipelineResumeTests(unittest.TestCase):
         with patch("badtoken.pipeline.resume_run", return_value=manifest) as resume, \
              patch("badtoken.cli.finish_run", return_value=0), patch("builtins.print"):
             self.assertEqual(main(["resume", str(self.root), "--retry-failed"]), 0)
-        resume.assert_called_once_with(self.root, retry_failed=True)
+        resume.assert_called_once_with(self.root, retry_failed=True, force=False, require_trusted=False)
+        resume.reset_mock()
+        with patch("badtoken.pipeline.resume_run", return_value=manifest) as resume, \
+             patch("badtoken.cli.finish_run", return_value=0), patch("builtins.print"):
+            self.assertEqual(main(["resume", str(self.root), "--force"]), 0)
+        resume.assert_called_once_with(self.root, retry_failed=False, force=True, require_trusted=False)
 
 
 @unittest.skipUnless(INTEGRATIONS, "Set BADTOKEN_TEST_INTEGRATIONS=1 with badtoken[scan,redteam]")

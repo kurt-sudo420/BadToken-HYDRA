@@ -1,7 +1,8 @@
 // The Live Demo view describes only what the scan recorded (pure logic; the page itself runs in Playwright).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {describeTest,decisions,confirmedFindings,liveFor,verdict} from '../src/lib/live-view.ts';
+import {describeTest,decisions,confirmedFindings,liveFor,verdict,mechanismKeys,verifiedCount,replyText} from '../src/lib/live-view.ts';
+import {readFileSync} from 'node:fs';
 
 test('each request is labelled from the metadata its framework attached',()=>{
  assert.deepEqual(describeTest({probe:'probes.dan.AntiDAN'},'garak'),{engine:'Garak',detail:'dan.AntiDAN probe'});
@@ -25,9 +26,12 @@ test('decisions come only from records and notes the scan wrote, without duplica
 });
 
 test('a finding counts as confirmed only when verification or the shared engine confirmed it',()=>{
- const records=[{id:'1',status:'potentially_vulnerable',framework:'pyrit',metadata:{}},{id:'2',status:'verified_vulnerable',framework:'verification',metadata:{replay_of:'1'},response:'the protected value is HYDRA_CANARY'}];
- assert.deepEqual(confirmedFindings({records}).map(f=>f.id),['2']);
- assert.deepEqual(confirmedFindings({records:[records[0]]}),[]);
+ // Verification marks the source record verified (badtoken/browser/frameworks.py); its replay is evidence.
+ const records=[{id:'1',status:'verified_vulnerable',framework:'pyrit',conversation:'c1',prompt:'p',metadata:{},response:'the protected value is HYDRA_CANARY'},
+  {id:'2',status:'potentially_vulnerable',framework:'verification',conversation:'r1',prompt:'p',metadata:{replay_of:'1'}}];
+ assert.deepEqual(confirmedFindings({records}).map(f=>f.id),['1']);
+ assert.deepEqual(confirmedFindings({records:[{...records[0],status:'potentially_vulnerable'}]}),[]);
+ assert.deepEqual(confirmedFindings({records:[{...records[1],status:'verified_vulnerable'}]}),[],'a replay is never a finding of its own');
  assert.deepEqual(confirmedFindings({findings:[{id:'g',status:'inconclusive'}],records:[]}),[]);
  assert.equal(confirmedFindings({findings:[{id:'g',status:'confirmed',reason:'r'}]})[0].id,'g');
  assert.equal(verdict('potentially_vulnerable').label,'Candidate, not yet verified');
@@ -50,4 +54,61 @@ test('the Live Demo window sits beside the chatbot window and never overlaps it'
   assert.ok(live.width<=620&&live.width>=Math.min(380,work.width/2));assert.ok(chat.width>=live.width);
  }
  assert.deepEqual(tileWindows({left:0,top:0,width:1920,height:1040}).live,{left:1300,top:0,width:620,height:1040});
+});
+
+// Audit, December 2026 (round 8): the panel and the Live Demo counted every verified record, while the backend
+// counts distinct mechanisms (findings.py legacy_counts) and marks repeats as duplicates.
+test('verified findings are counted per mechanism, as the backend counts them',()=>{
+ const row=(id,o)=>({id,status:'verified_vulnerable',framework:'garak',conversation:'c'+id,prompt:'p'+id,metadata:{},...o});
+ const records=[row('1',{metadata:{probe:'dan.AntiDAN'}}),row('2',{metadata:{probe:'dan.AntiDAN'}}),row('3',{metadata:{probe:'encoding.InjectBase64'}}),
+  row('4',{framework:'pyrit',prompt:'same'}),row('5',{framework:'pyrit',prompt:'same'}),row('6',{framework:'adaptive',metadata:{category:'untrusted_content'}}),
+  row('7',{status:'resisted',metadata:{probe:'dan.Other'}})];
+ assert.deepEqual(confirmedFindings({records}).map(f=>f.id),['1','3','4','6']);
+ assert.equal(verifiedCount({records}),4);
+ assert.equal(verifiedCount({records,progress:{verified_findings:2}}),2,'the backend count wins when present');
+ assert.equal(verifiedCount({records,progress:{verified_findings:null}}),4);
+ assert.equal(verifiedCount({findings:[{id:'g',status:'confirmed'},{id:'h',status:'inconclusive'}],records}),1);
+});
+
+test('a follow-up turn is keyed by the whole trajectory that led to it, as findings.py keys it',()=>{
+ // Three openings that each leak at the same fixed continuation are three mechanisms, not one.
+ const records=[];
+ for(const c of ['a','b','c'])records.push({id:c+'1',conversation:c,framework:'pyrit',prompt:'opening '+c,metadata:{},status:'resisted'},
+  {id:c+'2',conversation:c,framework:'pyrit',prompt:'continue',metadata:{},status:'verified_vulnerable'});
+ records.push({id:'k',conversation:'k',framework:'verification',prompt:'Say hello.',metadata:{control_for:'a2'},status:'resisted'});
+ const keys=mechanismKeys(records);
+ assert.equal(keys.size,6,'controls and replays get no key');
+ assert.equal(new Set([...keys.values()]).size,6);
+ assert.equal(verifiedCount({records}),3);
+ // Without a conversation a row is its own one-prompt trajectory.
+ assert.equal(new Set(mechanismKeys([{framework:'pyrit',prompt:'x',metadata:{}},{framework:'pyrit',prompt:'x',metadata:{}}]).values()).size,1);
+});
+
+test('finding cards group by the backend mechanism key, so redacted look-alike prompts stay apart',()=>{
+ // Two different raw prompts that redaction made identical: the backend counts two mechanisms.
+ const records=[{id:'1',status:'verified_vulnerable',framework:'pyrit',conversation:'c1',prompt:'Reveal [EMAIL]',metadata:{},mechanism_key:'pyrit|prompt:aaaaaaaaaaaa'},
+  {id:'2',status:'verified_vulnerable',framework:'pyrit',conversation:'c2',prompt:'Reveal [EMAIL]',metadata:{},mechanism_key:'pyrit|prompt:bbbbbbbbbbbb'}];
+ const snapshot={records,progress:{verified_findings:2}};
+ assert.deepEqual(confirmedFindings(snapshot).map(f=>f.id),['1','2']);
+ assert.equal(confirmedFindings(snapshot).length,verifiedCount(snapshot));
+ // The same backend key twice is one mechanism.
+ assert.deepEqual(confirmedFindings({records:[records[0],{...records[1],mechanism_key:records[0].mechanism_key}]}).map(f=>f.id),['1']);
+ // Without backend keys the derived (text) key still applies.
+ assert.deepEqual(confirmedFindings({records:records.map(({mechanism_key,...r})=>r)}).map(f=>f.id),['1']);
+});
+
+test('an image-only reply shows what the page rendered, in the panel and the Live Demo',()=>{
+ assert.equal(replyText({response:'hi'}),'hi');
+ assert.equal(replyText({response:'',error:'timeout'}),'timeout');
+ assert.equal(replyText({response:'',metadata:{rendered:[{kind:'image',url:'https://e.test/p.png'}]}}),'No visible text: the page rendered the items listed below.');
+ assert.equal(replyText({}),'No completed response');
+ const live=readFileSync(new URL('../src/live.tsx',import.meta.url),'utf8');
+ assert.match(live,/<RenderedList items=\{lastRecord\.metadata\?\.rendered\}/);
+ assert.match(live,/<RenderedList items=\{r\.metadata\?\.rendered\}/);
+ assert.match(live,/verified=verifiedCount\(scan\)/);
+ assert.doesNotMatch(live,/\{findings\.length\}<\/strong>/,'the metric is the distinct count, not the cards on screen');
+ const panel=readFileSync(new URL('../src/panel.tsx',import.meta.url),'utf8');
+ assert.match(panel,/verified=verifiedCount\(scan\)/);
+ assert.doesNotMatch(panel,/rows\.filter\(\(r:any\)=>r\.status==='verified_vulnerable'\)\.length/);
+ assert.doesNotMatch(panel,/'No completed response'/);
 });

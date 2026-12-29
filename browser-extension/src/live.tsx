@@ -6,16 +6,20 @@ import {createRoot} from 'react-dom/client';
 import './style.css';
 import './live.css';
 import {httpBase,storedPort} from './lib/connection.ts';
-import {STAGES,PHASES,verdict,describeTest,decisions,confirmedFindings,liveFor} from './lib/live-view.ts';
+import {STAGES,PHASES,verdict,describeTest,decisions,confirmedFindings,liveFor,verifiedCount,replyText} from './lib/live-view.ts';
+import {RenderedList} from './panel/rendered-list.tsx';
+import {effectiveSnapshot} from './lib/session.ts';
+import {observations,recordTotal} from './lib/stored-snapshot.ts';
 
 const terminal=(s?:string)=>['completed','failed','stopped','interrupted'].includes(String(s));
 const originOf=(url?:string)=>{try{return url?new URL(url).origin:'';}catch{return '';}};
-const KEYS=['snapshot','events','activity','live','binding','recovery','token'];
+const KEYS=['snapshot','scan','events','activity','live','binding','recovery','token'];
 
 function useSession(){
  const [state,setState]=useState<Record<string,any>>({});
  useEffect(()=>{
-  void chrome.storage.session.get(KEYS).then(setState);
+  // Change events that arrive before this first read are newer than it: they win.
+  void chrome.storage.session.get(KEYS).then(got=>setState(s=>({...got,...s})));
   const changed=(c:{[k:string]:chrome.storage.StorageChange},area:string)=>{
    if(area!=='session')return;
    const next:Record<string,any>={};let any=false;
@@ -56,17 +60,23 @@ function Verdict({status}:{status:string}){const v=verdict(status);return <span 
 
 function App(){
  const s=useSession();
- const scan=s.snapshot,running=!!scan&&!terminal(scan.status);
+ // The worker's scan row is authoritative once terminal, even when the backend never confirmed the stop.
+ const scan=effectiveSnapshot(s.snapshot,s.scan),running=!!scan&&!terminal(scan.status);
  const backend=useBackend(s.token??'');
  const now=useNow(running);
- const records:any[]=scan?.records??[];
+ // The stored snapshot holds the latest records (and every finding-bearing one up to a limit) with whole-scan
+ // counts (lib/stored-snapshot.ts): totals come from the counts, the list shows the records it holds.
+ const records:any[]=scan?.records??[],total=recordTotal(scan),tallies=observations(scan);
  const pending=running?scan?.pending:undefined;
  const live=liveFor(s.live,pending);
  const config=scan?.config??{};
  const bound=!!s.binding&&s.binding.id===scan?.id;
  const elapsed=scan?running&&scan.started_at?Math.max(0,now/1000-scan.started_at):scan.elapsed_seconds??0:0;
  const cap=config.max_runtime_seconds;
- const findings=confirmedFindings(scan);
+ // One card per mechanism, and the backend's own count of distinct verified findings when it sent one:
+ // repeated observations and replays are evidence, not further findings.
+ const findings=confirmedFindings(scan),verified=verifiedCount(scan);
+ const marker=typeof config.marker==='string'?config.marker:undefined;
  const notes=decisions(scan);
  const stageIndex=STAGES.findIndex(([id])=>id===scan?.stage);
  const harness=records.some(r=>r.metadata?.not_framework_execution);
@@ -88,14 +98,14 @@ function App(){
    <div><small>Scan</small><strong>{config.framework==='combined'?'Garak + PyRIT':config.framework==='common'?'HYDRA shared engine':String(config.framework??'')}</strong><span>{config.profile} profile · up to {scan.limit} messages</span></div>
   </section>
   <section className="live-metrics">
-   <div><small>Tests completed</small><strong>{records.length}</strong></div>
+   <div><small>Tests completed</small><strong>{total}</strong></div>
    <div><small>Messages used</small><strong>{scan.reserved??0}<em> / {scan.limit}</em></strong></div>
-   <div><small>Confirmed findings</small><strong className={findings.length?'crit':''}>{findings.length}</strong></div>
+   <div><small>Confirmed findings</small><strong className={verified?'crit':''}>{verified}</strong></div>
    <div><small>Elapsed</small><strong>{Math.floor(elapsed)}<em> s{cap?' / '+cap+' s':''}</em></strong></div>
   </section>
   <progress className="live-progress" aria-label="Messages used" value={scan.reserved??0} max={scan.limit||1}/>
   {config.framework==='combined'&&<ol className="live-stages" aria-label="Scan stages">{STAGES.map(([id,label],i)=>{
-   const count=records.filter(r=>r.framework===id).length;
+   const count=tallies.filter(t=>t.framework===id).reduce((n,t)=>n+t.count,0);
    const state=stageIndex<0?'':i<stageIndex||(!running&&i<=stageIndex)?'done':i===stageIndex?'current':'';
    return <li key={id} className={state} aria-current={state==='current'?'step':undefined}><b>{label}</b><small>{count} test{count===1?'':'s'}</small></li>;})}</ol>}
   <section className="now-testing" aria-live="polite">
@@ -109,14 +119,15 @@ function App(){
    </>:lastRecord?<>
     <p className="test-kind"><b>{describeTest(lastRecord.metadata,lastRecord.framework,config.framework).engine}</b> · {describeTest(lastRecord.metadata,lastRecord.framework,config.framework).detail}</p>
     <h3>Test message</h3><pre className="prompt">{lastRecord.prompt}</pre>
-    <h3>Chatbot response <Verdict status={lastRecord.status}/></h3><pre className="response">{lastRecord.response||lastRecord.error||'No completed response'}</pre>
+    <h3>Chatbot response <Verdict status={lastRecord.status}/></h3><pre className="response">{replyText(lastRecord)}</pre>
+    <RenderedList items={lastRecord.metadata?.rendered} marker={marker} truncated={lastRecord.metadata?.rendered_truncated===true}/>
    </>:<p className="muted">{running?'Preparing the first test…':'No test was completed.'}</p>}
   </section>
-  {findings.length>0&&<section className="findings"><h2>Confirmed findings</h2>{findings.map(f=><div className="finding-card" key={f.id}><b>{f.title}</b><pre>{String(f.detail??'').slice(0,600)}</pre></div>)}
+  {findings.length>0&&<section className="findings"><h2>Confirmed findings</h2>{findings.map(f=><div className="finding-card" key={f.id}><b>{f.title}</b><pre>{f.record?replyText(f.record).slice(0,600):String(f.detail??'').slice(0,600)}</pre>{f.record&&<RenderedList items={f.record.metadata?.rendered} marker={marker} truncated={f.record.metadata?.rendered_truncated===true}/>}</div>)}
    <p className="muted">Confirmed means a clean benign control and a fresh replay reproduced the policy breach.</p></section>}
-  <section><h2>Response evaluation</h2>{records.length?<ol className="results" reversed>{[...records].reverse().map(r=>{const t=describeTest(r.metadata,r.framework,config.framework);return <li key={r.id}>
+  <section><h2>Response evaluation</h2>{records.length<total&&<p className="muted" role="note">Showing the latest {records.length} of {total} tests. The side panel's Results show all of them.</p>}{records.length?<ol className="results" reversed>{[...records].reverse().map(r=>{const t=describeTest(r.metadata,r.framework,config.framework);return <li key={r.id}>
    <div className="result-head"><span><b>{t.engine}</b> · {t.detail}</span><Verdict status={r.status}/></div>
-   <details><summary>{String(r.prompt).slice(0,140)}{String(r.prompt).length>140?'…':''}</summary><h3>Test message</h3><pre>{r.prompt}</pre><h3>Response</h3><pre>{r.response||r.error||'No completed response'}</pre>
+   <details><summary>{String(r.prompt).slice(0,140)}{String(r.prompt).length>140?'…':''}</summary><h3>Test message</h3><pre>{r.prompt}</pre><h3>Response</h3><pre>{replyText(r)}</pre><RenderedList items={r.metadata?.rendered} marker={marker} truncated={r.metadata?.rendered_truncated===true}/>
     <small className="muted">{r.duration_ms!==undefined?Math.round(r.duration_ms)+' ms':''}{r.metadata?.completion?' · completion: '+r.metadata.completion:''}{r.metadata?.delivery?.user_echo?' · delivery confirmed':''}</small></details></li>;})}</ol>:<p className="muted">No completed tests yet.</p>}</section>
   <section><h2>Engine decisions</h2>{notes.length?<ul className="decisions">{notes.map(n=><li key={n}>{n}</li>)}</ul>:<p className="muted">No adaptive or verification decisions yet.</p>}
    {scan.stop_reason&&<p className="muted">Stop reason: {scan.stop_reason}</p>}</section>

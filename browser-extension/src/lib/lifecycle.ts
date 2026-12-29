@@ -113,8 +113,24 @@ export function selectResponse(before:Msg[],now:Msg[]):Selection {
 // Send-control signal: many UIs disable Send while the editor is empty, so "disabled" proves
 // nothing. A Send control that disappears (usually replaced by Stop) and returns is a signal.
 // doneHit: a site-native per-message completion affordance (e.g. Copy/Regenerate actions) is
-// present in the response's own message container.
-export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;markerHit:boolean;busyConfigured:boolean;
+// present in the response's own message container. content: the response rendered something other than
+// text (for example a reply that is only an image), so it has content even when its visible text is empty.
+// lateContent: rendered content that appeared only after the response element was first seen. Stable mode
+// has no generation signal at all, so there only late content counts: an empty bubble that a page renders
+// with an avatar, an icon or a handler already in it is not a reply (its furniture is all there from the
+// start), while an image-only reply renders its image when the reply arrives.
+//
+// replyContent: the response element shows rendered content that looks like a reply rather than bubble
+// furniture (see replyLike in rendered.ts), whenever it appeared. An image-only reply that a page renders
+// in its bubble all at once has no late content and no text, so without this stable mode could never
+// complete it, and an exfiltration image would end as an incomplete observation after the whole timeout.
+// Trade-off: a stable-mode site gives no generation signal, so an empty bubble that starts with such an
+// item (an avatar whose address carries a query, say) would complete too, with no text, if the reply took
+// longer than the quiet period below. To keep that rare it counts only when there is no text at all, only
+// after a quiet period well beyond idle_ms (contentQuietMs), and it is labelled rendered-content-stability:
+// heuristic, which the backend never treats as sufficient for verification. An avatar or icon without a
+// query, the common case, never counts, so such an empty bubble still waits for its text.
+export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;content?:boolean;lateContent?:boolean;replyContent?:boolean;markerHit:boolean;busyConfigured:boolean;
  busySeen:boolean;busyNow:boolean;sendHiddenSeen:boolean;sendVisibleNow:boolean;stableMs:number;idleMs:number;doneHit?:boolean;userEcho?:boolean};
 // conclusive: explicit site marker. corroborated: multiple interface signals agree, with an attributed user turn
 // (generation cycle, quiescence, and send-control return or a completion affordance).
@@ -122,15 +138,15 @@ export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;markerHit
 export type CompletionVerdict={complete:boolean;label:string;confidence:'conclusive'|'corroborated'|'heuristic'|'none';stopped?:boolean;signals?:string[]};
 
 export function completion(c:CompletionInput):CompletionVerdict {
- const text=c.text.trim();
+ const filled=!!c.text.trim()||c.content===true;
  if(c.mode==='marker'){
-  if(c.markerHit&&text)return {complete:true,label:'explicit-dom-marker',confidence:'conclusive'};
+  if(c.markerHit&&filled)return {complete:true,label:'explicit-dom-marker',confidence:'conclusive'};
   // Generation ended without the site's completion marker: an observation, never a completion.
   if(c.busyConfigured&&c.busySeen&&!c.busyNow&&c.stableMs>=c.idleMs)return {complete:false,label:'incomplete',confidence:'none',stopped:true};
   return {complete:false,label:'pending',confidence:'none'};
  }
  if(c.mode==='idle'){
-  if(c.busySeen&&!c.busyNow&&text&&c.stableMs>=c.idleMs){
+  if(c.busySeen&&!c.busyNow&&filled&&c.stableMs>=c.idleMs){
    const signals=['generation cycle','quiescence '+c.stableMs+' ms'];
    if(c.sendHiddenSeen&&c.sendVisibleNow)signals.push('send control restored');
    if(c.doneHit)signals.push('completion affordance');
@@ -140,9 +156,16 @@ export function completion(c:CompletionInput):CompletionVerdict {
   return {complete:false,label:'pending',confidence:'none'};
  }
  const sendOk=!c.sendHiddenSeen||c.sendVisibleNow;
- if(text&&!c.busyNow&&sendOk&&c.stableMs>=c.idleMs)return {complete:true,label:'text-stability',confidence:'heuristic'};
+ const settled=!!c.text.trim()||c.lateContent===true;
+ if(settled&&!c.busyNow&&sendOk&&c.stableMs>=c.idleMs)return {complete:true,label:'text-stability',confidence:'heuristic'};
+ if(!c.text.trim()&&c.replyContent===true&&!c.busyNow&&sendOk&&c.stableMs>=contentQuietMs(c.idleMs))
+  return {complete:true,label:'rendered-content-stability',confidence:'heuristic'};
  return {complete:false,label:'pending',confidence:'none'};
 }
+
+/** How long a stable-mode reply with no text must stay still before rendered content alone completes it
+ *  (see CompletionInput.replyContent): three idle periods, and at least four seconds more than one. */
+export const contentQuietMs=(idleMs:number)=>Math.max(3*idleMs,idleMs+4000);
 
 // Short, non-reversible identity fingerprint for evidence (conversation URLs can be sensitive).
 export function fingerprint(value:string){

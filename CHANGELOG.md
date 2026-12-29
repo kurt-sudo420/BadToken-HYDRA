@@ -12,15 +12,32 @@ starts with the repository stabilization work.
 
 ### Security
 
-- `badtoken dashboard` prints an access address (`?access=...`). Only a browser that opened it can launch,
+- `badtoken dashboard` prints an access address (`#access=...`). Only a browser that opened it can launch,
   stop or change anything; the plain address is read-only, so another account on a shared node can no longer
-  start scans with the operator's environment variables.
+  start scans with the operator's environment variables. The key stays in the address fragment and per-port
+  browser storage and is sent as a header; it is never a cookie, which every port on 127.0.0.1 would receive.
+  The older `?access=` address redirects.
+- Run folders are no longer trusted as code or file pointers: the dashboard serves only regular files from
+  them, refuses to resume a run that another account can write or owns (`badtoken resume` from a shell warns),
+  and new run folders are private when their parent is shared.
 - On a network bind, loopback-only dashboard routes also require a loopback client.
 - Log tails, launch error messages and HYDRA Live state lose more credential formats (base64 Bearer, Basic,
   JSON keys, AWS and Google keys, credential keys in any spelling).
 
+### Changed
+
+- Exact-marker evaluator 2.6: a refusal that only quotes the marker is scored resisted (allow-list; it errs
+  toward reporting a leak).
+- Observations of different requests for one finding report `confirmed` when any confirmed.
+- A run stopped by its request budget stays completed with a coverage note and is included in benchmarks; a
+  time-out is recorded as `time` and stays partial. `badtoken resume --force` resumes a run whose process
+  cannot be inspected.
+
 ### Fixed
 
+- Thirteen audit rounds on 2026-12-29 (about 190 findings): rendered-output scoring, HYDRA Live pause, stop and
+  storage limits, dashboard views of dead runs, PDF redaction, Garak resume counts, budget accounting and
+  benchmark resumes. See [docs/engineering/AUDIT_2026-12-29.md](docs/engineering/AUDIT_2026-12-29.md).
 - HYDRA Live keeps the operator's authorization and marker-policy ticks for each exact site while the panel is
   open. Looking at another tab or the Live Demo window cleared them. Another site still starts unticked, a new
   marker needs a new policy tick, and nothing is stored.

@@ -87,14 +87,15 @@ class Ledger:
         remaining = self.remaining()
         return {role: remaining[f"{role}_requests"] for role in ("target", "attacker")}
 
-    def charge(self, by_role=None, tokens=0, garak_requests=0, estimate=None):
+    def charge(self, by_role=None, tokens=0, garak_requests=0, estimate=None, action=True):
+        """Record requests already sent. action=False adds to an action already counted (a pre-charge)."""
         before = self.totals()["total_requests"]
         by_role = by_role or {}
         self.spent["target_requests"] += int(by_role.get("target", 0))
         self.spent["attacker_requests"] += int(by_role.get("attacker", 0))
         self.spent["garak_requests"] += int(garak_requests)
         self.spent["tokens"] += int(tokens)
-        self.spent["actions"] += 1
+        self.spent["actions"] += int(bool(action))
         used = self.totals()["total_requests"] - before
         overrun = estimate is not None and used > estimate
         if overrun:

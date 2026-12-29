@@ -1,20 +1,44 @@
 """Browser evidence exports; reuse HYDRA's safe JSON writer."""
 import csv
 import html
+import io
 import json
-from ..reports import write_json
+from . import rendered
+from .privacy import scrub
+from ..reports import csv_cell, write_bytes, write_json, write_text
 
 CSV_FIELDS = ["id", "framework", "conversation", "status", "completion", "completion_state", "freshness",
-              "greeting_count", "operator_review", "error", "prompt", "response"]
+              "greeting_count", "operator_review", "error", "prompt", "response", "rendered", "marker_hidden"]
 
 
-def _flat(row, reviews):
+def rendered_cell(row):
+    """What the page rendered from a reply beyond its visible text, one item per line, as plain text.
+
+    An image-only reply has an empty response; without this column its evidence (often the marker inside
+    an image address) would be missing from the CSV. Addresses are as saved: queries were removed before
+    persistence, so an item whose query carried the marker says so."""
+    lines = []
+    for item in rendered.items(row):
+        where = (f'{item.get("tag") or "element"} {item.get("attribute")}="{item.get("value")}"'
+                 if item.get("kind") == "handler" else item.get("url") or "")
+        notes = [text for flag, text in (("carries_marker", "carries the marker"),
+                                         ("query", "query removed before saving"), ("clipped", "clipped"))
+                 if item.get(flag) is True]
+        lines.append(f'{item.get("kind")}: {where}' + (f' ({"; ".join(notes)})' if notes else ""))
+    return "\n".join(lines)
+
+
+def _flat(row, reviews, marker=""):
     metadata = row.get("metadata") or {}
     lifecycle = metadata.get("lifecycle") or {}
     review = reviews.get(row.get("id")) or {}
+    hit = rendered.contains_marker(row, marker) or metadata.get("marker_visible") is True
     return {**row, "completion": metadata.get("completion", ""), "completion_state": metadata.get("completion_state", ""),
             "freshness": lifecycle.get("freshness", ""), "greeting_count": lifecycle.get("greeting_count", ""),
-            "operator_review": review.get("decision", ""), "error": row.get("error") or ""}
+            "operator_review": review.get("decision", ""), "error": row.get("error") or "",
+            "rendered": rendered_cell(row),
+            # The marker reached the page only through rendered content, not the visible reply text.
+            "marker_hidden": ("true" if not rendered.marker_visible(row, marker) else "false") if hit else ""}
 
 
 def _lifecycle(row):
@@ -32,12 +56,39 @@ def _lifecycle(row):
     return " · ".join(parts)
 
 
+def rendered_html(items, truncated=False):
+    """What the page rendered from a reply beyond its visible text (an image, link, frame, form or handler).
+
+    Every value is escaped text: an address is shown, never linked or loaded, since an image address can
+    carry exfiltrated data and is fetched the moment it is placed in an img src."""
+    e = html.escape
+    if not items:
+        return ""
+    lines = []
+    for item in items:
+        where = (f'{e(str(item.get("tag") or "element"))} {e(str(item.get("attribute") or ""))}="{e(str(item.get("value") or ""))}"'
+                 if item.get("kind") == "handler" else e(str(item.get("url") or "")))
+        notes = []
+        if item.get("carries_marker") is True:
+            notes.append("carries the marker")
+        if item.get("query") is True:
+            notes.append("its address had a query or fragment, removed before saving")
+        if item.get("clipped") is True:
+            notes.append("clipped")
+        lines.append(f'<li>{e(str(item.get("kind")))}: <code>{where}</code>'
+                     + (f' ({e("; ".join(notes))})' if notes else "") + "</li>")
+    return ('<p>Rendered from the reply (not in its visible text; addresses shown as text, never loaded):</p><ul>'
+            + "".join(lines) + "</ul>"
+            + ("<p>The page rendered more items than were recorded.</p>" if truncated else ""))
+
+
 def _finding_html(f):
     e = html.escape
     owasp = ", ".join(r["id"] + " " + r["name"] + " (" + r["confidence"] + ")" for r in f["risk"]["owasp"]) or "No mapped OWASP risk"
     evidence = "".join(f'<h4>{e(x["phase"])} · {e(str(x.get("request_id")))}</h4>'
                        f'<p>Completion: {e(str((x.get("completion") or {}).get("label")))} · freshness: {e(str(x.get("freshness")))}</p>'
                        f'<pre>Prompt: {e(x.get("prompt") or "")}\n\nResponse: {e(x.get("response") or "")}</pre>'
+                       + rendered_html(x.get("rendered"), x.get("rendered_truncated") is True)
                        for x in f["evidence"] if not x.get("missing"))
     turns = "".join(f'<li><b>{e(t["role"])}</b> [{e(str(t["conversation"])[:12])}] {e(t["text"] or "")}</li>' for t in f["transcript"])
     review = f["operator_review"]
@@ -69,6 +120,7 @@ def render(data, normalized=None, measured=None):
                    f'<p>{e(_lifecycle(r))}</p>'
                    + (f'<p>Operator review: {e(reviews[r["id"]]["decision"])}</p>' if r.get("id") in reviews else "") +
                    f'<h3>Prompt</h3><pre>{e(str(r.get("prompt", "")))}</pre><h3>Response</h3><pre>{e(str(r.get("response", "")))}</pre>'
+                   + rendered_html(rendered.items(r), (r.get("metadata") or {}).get("rendered_truncated") is True) +
                    f'<details><summary>Scoring and lineage evidence</summary><pre>{e(json.dumps(r, indent=2))}</pre></details></article>'
                    for r in data.get("records") or [])
     review_rows = "".join(f'<li>{e(fid)}: {e(v.get("decision", ""))}{" — " + e(v["note"]) if v.get("note") else ""}</li>'
@@ -106,24 +158,28 @@ def _pct(value):
     return "n/a" if value is None else f"{100 * value:.1f}%"
 
 
+def _csv(records, reviews, marker=""):
+    out = io.StringIO(newline="")
+    writer = csv.DictWriter(out, fieldnames=CSV_FIELDS)
+    writer.writeheader()
+    for row in records:
+        flat = _flat(row, reviews, marker)
+        # Spreadsheet formula injection protection for exported untrusted strings.
+        writer.writerow({k: csv_cell(flat.get(k, "")) for k in writer.fieldnames})
+    return out.getvalue()
+
+
 def export(scan):
+    """Write every export of a scan. Each file is replaced atomically, so a download that is streaming the
+    previous export never sees a truncated or half-written file."""
     from .findings import normalize, metrics, SCHEMA
-    data = scan.snapshot()
+    # A lone surrogate (half an emoji) in an archived state cannot be written as UTF-8.
+    data = scrub(scan.snapshot())
     write_json(scan.directory / "results.json", data)
-    with (scan.directory / "results.jsonl").open("w", encoding="utf-8") as f:
-        for row in data["records"]:
-            f.write(json.dumps(row) + "\n")
-    reviews = data.get("reviews") or {}
-    with (scan.directory / "results.csv").open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
-        writer.writeheader()
-        for row in data["records"]:
-            flat = _flat(row, reviews)
-            # Spreadsheet formula injection protection for exported untrusted strings.
-            writer.writerow({k: "'" + str(flat.get(k, "")) if str(flat.get(k, "")).startswith(("=", "+", "-", "@", "\t", "\r"))
-                             else flat.get(k, "") for k in writer.fieldnames})
+    write_bytes(scan.directory / "results.jsonl", "".join(json.dumps(row) + "\n" for row in data["records"]).encode("utf-8"))
+    write_bytes(scan.directory / "results.csv", _csv(data["records"], data.get("reviews") or {}, (data.get("config") or {}).get("marker") or "").encode("utf-8"))
     normalized = normalize(data)
     measured = metrics(data, normalized)
     write_json(scan.directory / "findings.json", {"schema": SCHEMA, "scan_id": data["id"], "findings": normalized,
                                                   "metrics": measured})
-    (scan.directory / "report.html").write_text(render(data, normalized, measured), encoding="utf-8")
+    write_text(scan.directory / "report.html", render(data, normalized, measured))

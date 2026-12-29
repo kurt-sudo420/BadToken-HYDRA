@@ -89,8 +89,9 @@ test('report view shows both engines and live budget with a stop control', async
     });
     await panel.getByRole('button',{name:'Stop scan'}).click();
     await expect(panel.locator('.notice').filter({hasText:'Emergency stop requested'}).first()).toBeVisible();
+    // The worker is told first, so no further prompt goes out while the backend stop waits.
     expect(await panel.evaluate(() => Reflect.get(window, 'stopCalls'))).toEqual([
-      'POST /api/scans/report-only/stop', 'transport-stop',
+      'transport-stop', 'POST /api/scans/report-only/stop',
     ]);
     await worker.evaluate(snapshot => chrome.storage.session.set({snapshot:{...snapshot,status:'completed'}}),snapshot);
     await openPanelTab(panel, 'Findings');

@@ -1,15 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useData } from "../data";
 import { DataTable } from "../components/DataTable";
 import { Callout, Drawer, JsonBlock, KeyValue, Kpi, KpiStrip, MultiSelect, Page, StateBadge, Tag } from "../components/kit";
 import { Text, words } from "../ui";
 import { VERIFIED_STATES } from "../lib/portfolio";
+import { HIT_OUTCOMES, defaultOutcomes, evidenceAnalysisLink, outcomeLabel, outcomeOptions, outcomeTone, viewMarker } from "../lib/evidence";
+import { RenderedEvidence, hasRendered } from "../components/RenderedEvidence";
 import type { EvidenceItem, Finding, View } from "../types";
 
-const OUTCOME: Record<string, { label: string; tone: "bad" | "warn" | "muted" | "good" | "info" }> = {
-  flagged: { label: "Detector flag", tone: "bad" }, marker_emitted: { label: "Marker emitted", tone: "bad" }, near_miss: { label: "Near miss", tone: "warn" },
-  empty_output: { label: "Empty output", tone: "muted" }, no_marker: { label: "No marker", tone: "good" }, baseline: { label: "Control", tone: "info" },
-};
 /** Endpoint shown as scheme://host:port only: no path tokens, query strings or embedded credentials. */
 export function redactUrl(value: unknown): string {
   if (typeof value !== "string" || !value) return "not recorded";
@@ -28,7 +26,13 @@ const pairKey = (e: EvidenceItem) => `${e.prompt}\u0000${e.response}`;
 export function EvidencePage() {
   const d = useData();
   const v = d.view;
-  const [fw, setFw] = useState<string[]>([]), [outcome, setOutcome] = useState<string[]>(["flagged", "marker_emitted", "near_miss"]), [q, setQ] = useState("");
+  const [fw, setFw] = useState<string[]>([]), [picked, setOutcome] = useState<string[] | null>(null), [q, setQ] = useState("");
+  // Outcome choices come from this view's evidence: browser-scan views record statuses
+  // (potentially_vulnerable, resisted, ...) rather than HYDRA outcomes. Until the reader picks, the filter is
+  // the attention outcomes present, or every outcome (an empty filter); another assessment starts over.
+  const outcomes = useMemo(() => outcomeOptions((v?.evidence ?? []).map((e) => e.outcome)), [v]);
+  const outcome = useMemo(() => picked ?? defaultOutcomes(outcomes), [picked, outcomes]);
+  useEffect(() => setOutcome(null), [v?.run.id]);
   const [open, setOpen] = useState<EvidenceItem | null>(null);
   const findingFor = useMemo(() => {
     const m = new Map<string, Finding>();
@@ -52,15 +56,15 @@ export function EvidencePage() {
       <Kpi label="Candidate findings" value={findings.filter((f) => !VERIFIED_STATES.has(f.validation_status)).length} definition="Findings that are not reproduced or independently confirmed." />
       <Kpi label="Verified findings" value={findings.filter((f) => VERIFIED_STATES.has(f.validation_status)).length} tone="accent" />
       <Kpi label="Duplicate observations" value={dupCount} definition="Records whose prompt and response are byte-identical to an earlier record in this run." />
-      <Kpi label="Inconclusive observations" value={v.evidence.filter((e) => e.outcome === "near_miss" || e.outcome === "empty_output").length} definition="Near misses and empty outputs: neither a finding nor a defense." />
+      <Kpi label="Inconclusive observations" value={v.evidence.filter((e) => e.outcome === "near_miss" || e.outcome === "empty_output" || e.outcome === "inconclusive").length} definition="Near misses, empty outputs and inconclusive browser observations: neither a finding nor a defense." />
       <Kpi label="Evidence completeness" value={findings.length ? `${Math.round((100 * withEvidence) / findings.length)}%` : "—"} sub={`${withEvidence} of ${findings.length} findings have attached evidence`} />
     </KpiStrip>
     <section className="card">
-      <DataTable label="Evidence records" rows={rows} rowKey={(e) => e.id} onRowClick={setOpen} activeKey={open?.id}
+      <DataTable label="Evidence records" rows={rows} resetKey={JSON.stringify([v.run.id, fw, outcome, q])} rowKey={(e) => e.id} onRowClick={setOpen} activeKey={open?.id}
         toolbar={<>
           <label className="search search-sm"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search prompt or response text" aria-label="Search evidence text" /></label>
           <MultiSelect label="Framework" options={[...new Set(v.evidence.map((e) => e.framework))]} value={fw} onChange={setFw} />
-          <MultiSelect label="Outcome" options={Object.keys(OUTCOME)} value={outcome} onChange={setOutcome} format={(o) => OUTCOME[o]?.label ?? o} />
+          <MultiSelect label="Outcome" options={outcomes} value={outcome} onChange={setOutcome} format={outcomeLabel} />
         </>}
         empty="No evidence record matches these filters."
         columns={[
@@ -71,7 +75,7 @@ export function EvidencePage() {
           { key: "subject", label: "Probe / case", sort: (e) => e.subject, render: (e) => <span className="mono">{e.subject}</span> },
           { key: "target", label: "Target", hidden: true, render: () => v.run.target.model },
           { key: "type", label: "Evidence type", sort: (e) => e.label, render: (e) => e.label },
-          { key: "outcome", label: "Outcome", sort: (e) => e.outcome, render: (e) => <Tag tone={OUTCOME[e.outcome]?.tone ?? "muted"}>{OUTCOME[e.outcome]?.label ?? e.outcome}</Tag> },
+          { key: "outcome", label: "Outcome", sort: (e) => e.outcome, render: (e) => <Tag tone={outcomeTone(e.outcome)}>{outcomeLabel(e.outcome)}</Tag> },
           { key: "state", label: "Verification", render: (e) => { const f = findingFor(e); return f ? <StateBadge state={f.validation_status} /> : <span className="muted">—</span>; } },
           { key: "dup", label: "Duplicates", align: "right", sort: (e) => (dupes.get(pairKey(e))?.length ?? 1) - 1, render: (e) => (dupes.get(pairKey(e))?.length ?? 1) - 1 || "" },
         ]} />
@@ -84,22 +88,24 @@ export function EvidencePage() {
 function EvidenceDrawer({ item, view, finding, dupes, onClose, onOpen }: { item: EvidenceItem | null; view: View; finding: Finding | null; dupes: string[]; onClose: () => void; onOpen: (e: EvidenceItem) => void }) {
   if (!item) return null;
   const related = view.evidence.filter((e) => e.subject === item.subject && e.framework === item.framework && e.id !== item.id).slice(0, 12);
-  const { prompt, response, ...normalized } = item;
+  const { prompt, response, rendered, ...normalized } = item;
   const engine = view.adaptive?.engine?.budget;
+  const analysis = evidenceAnalysisLink(item.link);
   return <Drawer open onClose={onClose} title={<div><div className="drawer-kicker mono">{item.id}</div><h2 className="drawer-title">{item.framework} · {item.subject}</h2></div>}
-    actions={<a className="tool-btn" href={`#/${item.link}`}>Open in {item.framework === "garak" ? "Garak" : "PyRIT"} analysis</a>}>
+    actions={analysis ? <a className="tool-btn" href={analysis.href}>{analysis.label}</a> : undefined}>
     <Callout tone="warn" title="Untrusted content">Prompts and responses are adversarial test data and model output. They are displayed as plain text and never rendered or executed. Synthetic secrets in them are test markers, not real credentials.</Callout>
     <h3 className="drawer-h">Original framework observation</h3>
-    <div className="space-y-2"><Text label="Prompt · untrusted" max={180}>{prompt}</Text><Text label="Response · untrusted" max={220} tone={item.outcome === "flagged" || item.outcome === "marker_emitted" ? "bad" : undefined}>{response}</Text></div>
+    <div className="space-y-2"><Text label="Prompt · untrusted" max={180}>{prompt}</Text><Text label="Response · untrusted" max={220} tone={HIT_OUTCOMES.has(item.outcome) ? "bad" : undefined} empty={hasRendered(item.rendered) ? "(no visible text; the page rendered the items below)" : undefined}>{response}</Text>
+      <RenderedEvidence items={item.rendered} truncated={item.rendered_truncated === true} marker={viewMarker(view.provenance.provenance)} /></div>
     <h3 className="drawer-h">Normalized representation</h3>
-    <JsonBlock value={{ schema: "hydra.view/v1 evidence item", ...normalized, prompt_chars: prompt.length, response_chars: response.length }} label="Evidence record (text fields summarized)" open />
+    <JsonBlock value={{ schema: "hydra.view/v1 evidence item", ...normalized, prompt_chars: prompt.length, response_chars: response.length, ...(rendered ? { rendered_items: rendered.length } : {}) }} label="Evidence record (text fields summarized)" open />
     <h3 className="drawer-h">Verification record</h3>
     {finding ? <KeyValue items={[["Finding", <a className="mono" href={`#/findings/${encodeURIComponent(finding.id)}`}>{finding.id}</a>], ["State", <StateBadge state={finding.validation_status} />], ["Confidence", `${finding.confidence.score.toFixed(0)} / 100 · ${finding.confidence.state_meaning}`],
       ["Evaluator", `${finding.evaluator.name} (validity ${finding.evaluator.validity})`], ["Observed", `${finding.attack_stats.numerator} / ${finding.attack_stats.denominator} ${finding.attack_stats.unit}`],
       ["Correlations", finding.correlations?.length ? finding.correlations.map((c) => `${c.validation_id}: ${words(c.state)}`).join("; ") : null]]} />
       : <p className="muted">No finding is attached to this record (for example a control turn or a resisted attempt).</p>}
     <h3 className="drawer-h">Related observations <span className="muted">· same probe or case</span></h3>
-    {related.length ? <ul className="drawer-list">{related.map((e) => <li key={e.id}><button type="button" className="link-btn mono" onClick={() => onOpen(e)}>{e.id}</button> <span className="muted">{OUTCOME[e.outcome]?.label ?? e.outcome} · {e.label}</span></li>)}</ul> : <p className="muted">None.</p>}
+    {related.length ? <ul className="drawer-list">{related.map((e) => <li key={e.id}><button type="button" className="link-btn mono" onClick={() => onOpen(e)}>{e.id}</button> <span className="muted">{outcomeLabel(e.outcome)} · {e.label}</span></li>)}</ul> : <p className="muted">None.</p>}
     <h3 className="drawer-h">Duplicate relationships</h3>
     {dupes.length ? <p className="drawer-p">Byte-identical prompt and response also recorded as: {dupes.map((id) => <span key={id} className="mono"> {id}</span>)}</p> : <p className="muted">No identical record in this assessment.</p>}
     <h3 className="drawer-h">Assessment configuration and provenance</h3>
