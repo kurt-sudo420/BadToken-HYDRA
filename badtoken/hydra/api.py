@@ -121,6 +121,17 @@ def _manifest_done(directory):
     return effective_status(manifest) in ("completed", "partial", "failed", "interrupted")
 
 
+def same_secret(given, expected):
+    """Constant-time comparison of a client-supplied key with the server's.
+
+    hmac.compare_digest raises TypeError for a str with non-ASCII characters, which a client controls
+    (a cookie, a header or ?access=), so both sides are compared as UTF-8 bytes.
+    """
+    if not isinstance(given, str) or not isinstance(expected, str):
+        return False
+    return hmac.compare_digest(given.encode("utf-8", "surrogateescape"), expected.encode("utf-8", "surrogateescape"))
+
+
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 ACCESS_COOKIE = "hydra_access"
 LOCKED_REASON = ("Launching and changes need the dashboard's access key. Open the address printed in the terminal when "
@@ -204,7 +215,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         return origin is None or origin == f"{request.url.scheme}://{request.headers.get('host')}"
 
     def has_access(request):
-        return launcher is not None and hmac.compare_digest(request.cookies.get(ACCESS_COOKIE, ""), token)
+        return launcher is not None and same_secret(request.cookies.get(ACCESS_COOKIE), token)
 
     def launch_info(request):
         if launcher is None:
@@ -220,7 +231,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             raise HTTPException(status_code=403, detail="Requests must come from the dashboard page itself")
         if mutating and not has_access(request):
             raise HTTPException(status_code=403, detail=LOCKED_REASON)
-        if mutating and not hmac.compare_digest(request.headers.get("x-hydra-token", ""), token):
+        if mutating and not same_secret(request.headers.get("x-hydra-token"), token):
             raise HTTPException(status_code=403, detail="Missing or invalid dashboard token; reload the page")
 
     async def body(request):
@@ -252,7 +263,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, access: str | None = None):
-        if access is not None and launcher is not None and hmac.compare_digest(access, token):
+        if access is not None and launcher is not None and same_secret(access, token):
             # Swap the one-time key in the address for a cookie, and drop it from the address bar and history.
             response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store",
                                                                         "Referrer-Policy": "no-referrer"})
@@ -320,12 +331,13 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         readable(request)
         stable = await asyncio.to_thread(list_runs, root)
         engine = await asyncio.to_thread(scanner.engine_runs, root, launcher)
-        running = launcher.active() if launcher else []
+        running = await asyncio.to_thread(launcher.active) if launcher else []
         return JSONResponse({"launch": launch_info(request),
                              "running": running, "concurrency": 1,
                              "queue": {"supported": False, "reason": "One scan runs at a time per dashboard; a second launch is refused, not queued."},
                              "stable_runs": len(stable), "engine_runs": engine,
-                             "engine": scanner.engine_capabilities(), "versions": scanner.implementation_versions(),
+                             "engine": scanner.engine_capabilities(),
+                             "versions": await asyncio.to_thread(scanner.implementation_versions),
                              "target_types": scanner.TARGET_TYPES, "browser_directory": str(browser_root) if browser_root else None},
                             headers=headers)
 
@@ -384,24 +396,26 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     @app.post("/api/engine/plan")
     async def engine_plan(request: Request):
         require_launch(request)
-        _, plan = call(scanner.build_engine_spec, root, await body(request))
+        _, plan = await asyncio.to_thread(call, scanner.build_engine_spec, root, await body(request))
         return JSONResponse(plan, headers=headers)
 
     @app.post("/api/engine/runs")
     async def engine_start(request: Request):
         require_launch(request)
         payload = await body(request)
-        spec, plan = call(scanner.build_engine_spec, root, payload)
+        spec, plan = await asyncio.to_thread(call, scanner.build_engine_spec, root, payload)
         if not plan["ok"]:
             raise HTTPException(status_code=422, detail="; ".join(plan["problems"]))
         try:
-            started = launcher.start_engine(spec, plan, profile=payload.get("profile_ref"))
+            # Launching waits for the process to start (and records versions with git): keep it off the event loop.
+            started = await asyncio.to_thread(launcher.start_engine, spec, plan, profile=payload.get("profile_ref"))
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        scanner.audit(root, "scan_started", run_id=started["run_id"], engine="hydra_common", target=payload.get("target_id"),
-                      model=spec["target"]["model"], policy=spec["policy"], request_budget=spec["request_budget"],
-                      spec_sha256=plan["spec_sha256"], profile_ref=payload.get("profile_ref"),
-                      authorization=(payload.get("authorization") or {}).get("statement"))
+        await asyncio.to_thread(scanner.audit, root, "scan_started", run_id=started["run_id"], engine="hydra_common",
+                                target=payload.get("target_id"), model=spec["target"]["model"], policy=spec["policy"],
+                                request_budget=spec["request_budget"], spec_sha256=plan["spec_sha256"],
+                                profile_ref=payload.get("profile_ref"),
+                                authorization=(payload.get("authorization") or {}).get("statement"))
         return JSONResponse(dict(started, plan=plan), headers=headers)
 
     @app.get("/api/engine/runs")
@@ -648,12 +662,14 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         # Recorded in the manifest's config next to the selection, so the report states who authorized what.
         config["scan_authorization"] = plan["authorization"]
         try:
-            started = launcher.start(payload, config)
+            # start() polls for up to 20 s until the run directory exists: keep it off the event loop.
+            started = await asyncio.to_thread(launcher.start, payload, config)
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        scanner.audit(root, "scan_started", run_id=started["run_id"], engine="pipeline", target=(registered or {}).get("id"),
-                      model=(payload.get("target") or {}).get("model"), profile=payload.get("profile"),
-                      profile_ref=payload.get("profile_ref"), authorization=(payload.get("authorization") or {}).get("statement"))
+        await asyncio.to_thread(scanner.audit, root, "scan_started", run_id=started["run_id"], engine="pipeline",
+                                target=(registered or {}).get("id"), model=(payload.get("target") or {}).get("model"),
+                                profile=payload.get("profile"), profile_ref=payload.get("profile_ref"),
+                                authorization=(payload.get("authorization") or {}).get("statement"))
         return JSONResponse(dict(started, plan=plan), headers=headers)
 
     @app.get("/api/runs/{run_id}/control")
