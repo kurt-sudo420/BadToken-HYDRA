@@ -190,6 +190,14 @@ test('diagnostics classify legacy strings and keep a greppable code',()=>{
  assert.match(text,/\[INPUT_AMBIGUOUS\]$/);assert.equal(classify(text).code,'INPUT_AMBIGUOUS');
 });
 
+// Audit, December 2026 (round 3): a bare 401 anywhere in a message was read as a refused backend token.
+test('diagnostics read 401 only as an HTTP status',()=>{
+ for(const text of ['Backend request failed (401)','HTTP 401 from the backend','HTTP/1.1 401','status 401','Status code: 401','401 Unauthorized','Authentication required'])
+  assert.equal(classify(text).code,'BACKEND_AUTH',text);
+ for(const text of ['Expected exactly one visible control for #msg-4012; found 2','Response took 4010 ms','Site reported a generation error: id a401f','Lab conversation 1401, turn 2','Order 401 not found'])
+  assert.notEqual(classify(text).code,'BACKEND_AUTH',text);
+});
+
 test('preflight summary and budget checks',()=>{
  const a=normalizeAdapter({});
  const checks=budgetChecks({engine:'common',profile:'custom',limit:2,runtime:600,interval:500,adapter:a,sources:['approved'],policy:false});
