@@ -123,6 +123,33 @@ class ScanIsolationTests(unittest.TestCase):
         self.assertEqual(rows["a.A"]["metric"]["denominator"], 0)
         self.assertEqual(rows["b.B"]["verdict"], "resisted")
 
+    def test_crash_on_the_last_queued_probe_is_partial_like_a_crash_on_an_earlier_one(self):
+        # Regression: with nothing left to restart, the scan used to fail the stage (and with
+        # orchestration.fail_fast, the whole run) although every probe had its turn.
+        queue = ["a.A", "b.B", "c.C"]
+        console = "probes.c.C:   0%|  | 0/8 [00:00<?, ?it/s]Traceback (most recent call last):\nIndexError: boom\n"
+        config = self.config(probes="a,b,c")
+        fake = FakeGarak(self, {"report": report(queue, ["a.A", "b.B"], False), "console": console, "code": 1})
+        with patch("badtoken.garak_adapter.run_logged", side_effect=fake):
+            status, summary = garak_stage(config, config["target"], Path(self.directory.name))
+        self.assertEqual(status, "partial")
+        self.assertEqual(len(fake.specs), 1)
+        self.assertTrue(summary["completed"])
+        self.assertEqual(summary["exhausted"]["stopped_at"], "c.C")
+        self.assertEqual([row["probe"] for row in summary["rows"]], ["a.A", "b.B"])
+        self.assertEqual([(g["probe"], g["status"]) for g in summary["coverage"]["not_evaluated"]],
+                         [("c.C", "stopped")])
+        self.assertIn("IndexError: boom", summary["coverage"]["not_evaluated"][0]["reason"])
+        saved = json.loads((self.path / "summary.json").read_text(encoding="utf-8"))
+        self.assertTrue(saved["completed"])
+
+    def test_crash_on_the_only_probe_still_fails_because_nothing_was_evaluated(self):
+        summary, fake, error = self.run_scan(
+            self.config(probes="a"), {"report": report(["a.A"], [], False), "console": TRACEBACK, "code": 1})
+        self.assertIsInstance(error, StageError)
+        self.assertEqual(summary["rows"], [])
+        self.assertEqual(len(fake.specs), 1)
+
     def test_isolation_can_be_turned_off_and_restarts_are_bounded(self):
         queue = ["a.A", "b.B", "c.C"]
         for options in ({"isolate_failures": False}, {"max_restarts": 0}):

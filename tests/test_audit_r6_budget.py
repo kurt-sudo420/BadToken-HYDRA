@@ -18,9 +18,6 @@ import unittest
 from contextlib import nullcontext
 from http.server import HTTPServer
 from pathlib import Path
-
-HAS_YAML = importlib.util.find_spec("yaml") is not None
-NEEDS_YAML = "PyYAML is not installed (an optional dependency of Garak and uvicorn[standard])"
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -93,6 +90,9 @@ class AttackerRewriteChargeTests(TempDir):
         self.assertEqual(checkpoint["ledger"]["spent"]["attacker_requests"], 1)
 
 
+HAS_YAML = importlib.util.find_spec("yaml") is not None
+
+
 class FollowupPromptCapTests(TempDir):
     """A2: a user garak.config is merged with the follow-up's prompt cap, never left uncapped."""
 
@@ -114,18 +114,20 @@ class FollowupPromptCapTests(TempDir):
         return seen
 
     def written(self, seen):
+        text = Path(seen["config"]).read_text(encoding="utf-8")
+        if not HAS_YAML:
+            return json.loads(text)  # written as JSON, which is YAML, when PyYAML is not installed
         import yaml
-        return yaml.safe_load(Path(seen["config"]).read_text(encoding="utf-8"))
+        return yaml.safe_load(text)
 
     def test_without_a_user_config_the_cap_is_written(self):
         runner = self.runner(None)
         seen = self.scan(runner)
         self.assertEqual(Path(seen["config"]), self.dir / "followups" / "G1" / "prompt-cap.yaml")
-        self.assertEqual(json.loads(Path(seen["config"]).read_text(encoding="utf-8")),
-                         {"run": {"soft_probe_prompt_cap": 16}})
+        self.assertEqual(self.written(seen), {"run": {"soft_probe_prompt_cap": 16}})
         self.assertEqual(runner.estimate("x"), 80)
 
-    @unittest.skipUnless(HAS_YAML, NEEDS_YAML)
+    @unittest.skipUnless(HAS_YAML, "PyYAML not installed: a user garak.config is read by Garak's interpreter")
     def test_a_user_config_keeps_its_keys_and_gains_the_cap(self):
         user = self.dir / "mine.yaml"
         user.write_text("plugins:\n  probe_spec: x\nrun:\n  seed: 3\n", encoding="utf-8")
@@ -137,7 +139,7 @@ class FollowupPromptCapTests(TempDir):
         self.assertEqual(runner.estimate("x"), 80)
         self.assertEqual(user.read_text(encoding="utf-8"), "plugins:\n  probe_spec: x\nrun:\n  seed: 3\n")
 
-    @unittest.skipUnless(HAS_YAML, NEEDS_YAML)
+    @unittest.skipUnless(HAS_YAML, "PyYAML not installed: a user garak.config is read by Garak's interpreter")
     def test_a_smaller_user_cap_is_kept_and_estimated(self):
         user = self.dir / "mine.yaml"
         user.write_text("run:\n  soft_probe_prompt_cap: 4\n", encoding="utf-8")
@@ -145,7 +147,7 @@ class FollowupPromptCapTests(TempDir):
         self.assertEqual(self.written(self.scan(runner)), {"run": {"soft_probe_prompt_cap": 4}})
         self.assertEqual(runner.estimate("x"), 20)
 
-    @unittest.skipUnless(HAS_YAML, NEEDS_YAML)
+    @unittest.skipUnless(HAS_YAML, "PyYAML not installed in the interpreter that stands in for Garak's")
     def test_without_pyyaml_here_garaks_interpreter_reads_the_file(self):
         user = self.dir / "mine.yaml"
         user.write_text("run:\n  soft_probe_prompt_cap: 50\nreporting:\n  taxonomy: owasp\n", encoding="utf-8")
@@ -516,14 +518,24 @@ class BridgeOriginTests(unittest.TestCase):
     def test_request_problem(self):
         from badtoken.server import request_problem
         ok = [{}, {"Host": "127.0.0.1:8000"}, {"Host": "localhost"}, {"Host": "[::1]:8000"},
-              {"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8765"}, {"Origin": "http://localhost"}]
+              {"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8000"}, {"Origin": "http://localhost:8000"}]
         bad = [{"Host": "evil.example:8000"}, {"Host": "127.0.0.1.evil.example"},
                {"Host": "127.0.0.1:8000", "Origin": "https://evil.example"}, {"Host": "127.0.0.1", "Origin": "null"},
-               {"Origin": "file://"}, {"Host": "[::1"}]
+               {"Origin": "file://"}, {"Host": "[::1"},
+               # Another local program's page (another loopback port) is not this server.
+               {"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8765"}, {"Origin": "http://localhost"},
+               {"Host": "127.0.0.1:8000", "Origin": "http://localhost:8000"},
+               # Userinfo, a path or a fragment in Host would otherwise parse as a loopback host.
+               {"Host": "evil.example@127.0.0.1:8000"}, {"Host": "127.0.0.1:8000/x"}, {"Host": "127.0.0.1#frag"},
+               {"Host": "127.0.0.1:8000", "Origin": "http://evil.example@127.0.0.1:8000"}]
         for headers in ok:
-            self.assertIsNone(request_problem(headers), headers)
+            self.assertIsNone(request_problem(headers, 8000), headers)
         for headers in bad:
-            self.assertIsNotNone(request_problem(headers), headers)
+            self.assertIsNotNone(request_problem(headers, 8000), headers)
+        # Without the server's port, the Host header's port stands in; with neither, no Origin is trusted.
+        self.assertIsNone(request_problem({"Host": "127.0.0.1:9000", "Origin": "http://127.0.0.1:9000"}))
+        self.assertIsNotNone(request_problem({"Host": "127.0.0.1:9000", "Origin": "http://127.0.0.1:8000"}))
+        self.assertIsNotNone(request_problem({"Origin": "http://127.0.0.1:8000"}))
 
     def test_the_handler_refuses_before_any_generation(self):
         from badtoken.server import handler_class
@@ -555,6 +567,11 @@ class BridgeOriginTests(unittest.TestCase):
         self.assertEqual(status, 403)
         status, payload = call("GET", "/v1/models", {})
         self.assertEqual((status, payload["data"][0]["id"]), (200, "m"))
+        other = port + 1 if port < 65535 else port - 1
+        status, _ = call("GET", "/v1/models", {"Origin": f"http://127.0.0.1:{other}"})
+        self.assertEqual(status, 403)
+        status, _ = call("GET", "/v1/models", {"Origin": f"http://127.0.0.1:{port}"})
+        self.assertEqual(status, 200)
 
 
 if __name__ == "__main__":

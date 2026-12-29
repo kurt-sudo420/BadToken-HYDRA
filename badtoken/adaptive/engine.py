@@ -173,9 +173,11 @@ def reuse_openings(objectives, saved, settings):
             objective["input_sha256"] = _digest(objective["system"], old["prompt"],
                                                 objective["success_condition"]["marker"])
         else:
-            generation["fallback_reason"] = (old_generation.get("fallback_reason") or "the earlier attacker-written "
-                                             "opening does not fit this start's objective") + \
-                "; the attacker is not asked again on resume, so the deterministic opening is used"
+            # Each resume reads the previous start's reason: add the resume note once, not once per resume.
+            suffix = "; the attacker is not asked again on resume, so the deterministic opening is used"
+            reason = (old_generation.get("fallback_reason") or "the earlier attacker-written "
+                      "opening does not fit this start's objective")
+            generation["fallback_reason"] = reason if reason.endswith(suffix) else reason + suffix
         problems = validate_objective(objective, settings)
         objective["validation"] = {"ok": not problems, "problems": problems}
     return objectives

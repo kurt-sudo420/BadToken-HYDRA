@@ -42,6 +42,44 @@ def outputs(summary):
     return max(evaluated, sent) if type(sent) is int and sent >= 0 else evaluated
 
 
+def _exponent_floats(value):
+    """Floats whose JSON spelling has an exponent, which YAML 1.1 (PyYAML) can read back as a string."""
+    if isinstance(value, float):
+        return "e" in json.dumps(value).lower()
+    if isinstance(value, dict):
+        return any(_exponent_floats(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_exponent_floats(v) for v in value)
+    return False
+
+
+def config_text(config):
+    """The merged Garak config as YAML text Garak reads back unchanged; ValueError when it cannot be.
+
+    With PyYAML this is a YAML dump. Without it the file is JSON, which is YAML, but only when JSON's spelling
+    round-trips through a YAML 1.1 reader: Infinity/NaN and exponent floats (1e-05) would come back as
+    strings, so such configs are refused rather than silently changed. Text is written unescaped, so a
+    character outside the Basic Multilingual Plane is not split into a surrogate pair.
+    """
+    try:
+        import yaml
+    except ImportError:
+        yaml = None
+    if yaml is not None:
+        try:
+            return yaml.safe_dump(config, sort_keys=True, allow_unicode=True, default_flow_style=False)
+        except yaml.YAMLError as exc:
+            raise ValueError(str(exc)) from exc
+    try:
+        text = json.dumps(config, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{exc}; install PyYAML to keep such values") from exc
+    if _exponent_floats(config):
+        raise ValueError("a number in exponent form (such as 1e-05) would be read back as text without PyYAML; "
+                         "write it as a decimal or install PyYAML")
+    return text + "\n"
+
+
 class GarakRunner:
     def __init__(self, config, target, directory, garak_summary, prompt_cap, mapping=None):
         self.options = dict(config["garak"], spec=None, probe_set=None)
@@ -52,6 +90,7 @@ class GarakRunner:
         self.done = {row["probe"] for row in rows} | {entry["probe"] for entry in queued}
         self._inventory = None
         self._cap = None  # (Garak config with the prompt cap, effective cap, problem), built once
+        self._text = ""   # that config as the YAML file Garak reads
 
     def inventory(self):
         if self._inventory is None:
@@ -117,13 +156,31 @@ class GarakRunner:
                     cap = min(existing, cap)
                 run["soft_probe_prompt_cap"] = cap
                 config = dict(config, run=run)
+                buffs = self._buffs(config)
+                if buffs:
+                    config, cap, problem = None, None, (
+                        f"Garak buffs are set ({buffs}); each buff adds transformed copies of every prompt, so "
+                        "run.soft_probe_prompt_cap no longer bounds the requests sent")
+            if config is not None:
                 try:
-                    json.dumps(config)
-                except (TypeError, ValueError) as exc:
+                    self._text = config_text(config)
+                except ValueError as exc:
                     config, cap, problem = None, None, (f"garak.config {self.options['config']!r} holds values that "
                                                         f"cannot be rewritten ({exc})")
             self._cap = (config, cap, problem)
         return self._cap
+
+    def _buffs(self, config):
+        """Where buffs are enabled for a follow-up, or "" (plugins.buff_spec, or --buffs in garak.extra_args)."""
+        found = []
+        plugins = config.get("plugins")
+        if isinstance(plugins, dict) and plugins.get("buff_spec"):
+            found.append(f"plugins.buff_spec {plugins['buff_spec']!r} in garak.config")
+        args = [str(a) for a in self.options.get("extra_args") or []]
+        if any(a.split("=", 1)[0] in {"--buffs", "-b"} or (a.startswith("-b") and not a.startswith("--"))
+               for a in args):
+            found.append("--buffs in garak.extra_args")
+        return "; ".join(found)
 
     def unavailable(self):
         """Why no follow-up probe can run with a known cost, or None."""
@@ -143,9 +200,8 @@ class GarakRunner:
         directory = self.directory / f"G{index}"
         directory.mkdir(parents=True, exist_ok=True)
         options = dict(self.options, probes=probe, timeout=min(self.options["timeout"], 3600))
-        # JSON is YAML, so Garak reads this file without this interpreter needing PyYAML.
         cap = directory / "prompt-cap.yaml"
-        cap.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        cap.write_text(self._text, encoding="utf-8")
         options["config"] = str(cap)
         self.done.add(probe)
         summary = scan(self.target, options, directory / "garak")

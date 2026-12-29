@@ -199,12 +199,15 @@ def _prompts_digest(prompts):
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
-def _legacy(snapshot, records):
-    """Legacy staged pipeline records. Replays and controls are evidence of their source, not findings."""
+def _legacy_candidates(snapshot, records):
+    """Classified legacy records and one primary per mechanism: (candidates, primaries).
+
+    Cheap enough for every live snapshot: it builds no transcripts.
+    """
     config = snapshot.get("config") or {}
     marker = config.get("marker") or ""
     rows = snapshot.get("records") or []
-    out, candidates = [], []
+    candidates = []
     # Prompts sent so far in each conversation, in record order: a follow-up turn is identified by the
     # whole trajectory that led to it, not only by its own (often fixed) text.
     trajectories = {}
@@ -246,7 +249,13 @@ def _legacy(snapshot, records):
             if ref and ref in records:
                 evidence.append(_evidence(phase, records[ref]))
                 conversations.add(records[ref].get("conversation"))
-        if status == "suspected" and verification:
+        if status == "suspected" and verification.get("clean_control") is True and verification.get("reproduced") is True:
+            # Verification succeeded; only the operator's policy confirmation is missing, so this stays suspected
+            # (see the module docstring), not inconclusive.
+            reason = ("Reproduced in a fresh conversation after a clean control; application policy not confirmed"
+                      if not config.get("policy_confirmed") else
+                      "Reproduced in a fresh conversation after a clean control; not verified")
+        elif status == "suspected" and verification:
             status, reason = "inconclusive", ("Verification attempted; clean control: " + str(verification.get("clean_control")) +
                                               ", reproduced: " + str(verification.get("reproduced")))
         elif status == "verified":
@@ -270,6 +279,27 @@ def _legacy(snapshot, records):
         key, status, fid = candidate[5], candidate[10], candidate[12]
         if key not in primaries or (status == "verified" and primaries[key]["status"] != "verified"):
             primaries[key] = {"id": fid, "status": status}
+    return candidates, primaries
+
+
+def legacy_counts(snapshot):
+    """Distinct verified and suspected legacy findings, counted exactly as ``normalize`` classifies them.
+
+    Verification replays and controls are evidence, not findings, and repeated observations of one
+    mechanism count once (under their primary).
+    """
+    records = {r.get("id"): r for r in snapshot.get("records") or [] if r.get("id")}
+    _, primaries = _legacy_candidates(snapshot, records)
+    statuses = [primary["status"] for primary in primaries.values()]
+    return {"verified": statuses.count("verified"), "suspected": statuses.count("suspected")}
+
+
+def _legacy(snapshot, records):
+    """Legacy staged pipeline records. Replays and controls are evidence of their source, not findings."""
+    config = snapshot.get("config") or {}
+    rows = snapshot.get("records") or []
+    candidates, primaries = _legacy_candidates(snapshot, records)
+    out = []
     for row, m, framework, probe, category, key, verification, evidence, conversations, state, status, reason, fid \
             in candidates:
         primary = primaries[key]
