@@ -4,7 +4,8 @@ Manifests stay the source of truth. The index only caches a small summary per
 run, keyed by the manifest's size and modification time, so a runs directory
 with hundreds of multi-megabyte manifests can be charted without re-reading
 them. Delete the file at any time; it is rebuilt on the next request. If the
-directory is read-only the index lives in memory for that process.
+index cannot be created or opened it lives in memory for that request; a read-only
+index (or one another writer holds locked) is read but not updated.
 
 Every cached row is also keyed on the code that derived it (index schema, package version,
 view-logic version and a fingerprint of the package's source), so an upgrade that changes how a
@@ -49,7 +50,7 @@ def summarize(view):
                   "planned": view["pyrit"]["attempts_planned"],
                   "families": {f["family"]: [f["successes"], f["evaluated"]] for f in view["pyrit"]["families"]}}
                  if view.get("pyrit") else None,
-        "webredteam": {s["surface"]: [s["verified"], s["valid"]] for s in view["webredteam"]["surfaces"]}
+        "webredteam": {("unspecified" if s["surface"] is None else s["surface"]): [s["verified"], s["valid"]] for s in view["webredteam"]["surfaces"]}
                       if view.get("webredteam") else None,
         "findings": len(view["findings"]), "states": states,
         "severity": {lv: sum(f["severity"]["level"] == lv for f in view["findings"]) for lv in levels},
@@ -103,30 +104,76 @@ def cache_version():
     return f"schema={SCHEMA_VERSION};badtoken={__version__};view={VIEW_VERSION};source={_source_fingerprint()}"
 
 
-def _connect(root):
-    path = Path(root) / ".hydra" / "index.sqlite"
-    try:
-        path.parent.mkdir(exist_ok=True)
-        connection = sqlite3.connect(path, timeout=10)
-        connection.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-    except (OSError, sqlite3.Error):
-        connection = sqlite3.connect(":memory:")
+TOUCH_SECONDS = 3600
+_touched: dict[tuple[str, str], float] = {}  # (index path, cache version) -> time.monotonic() of this process's last last_used update
+
+
+def _create_tables(connection, memory=False):
+    if memory:
         connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    else:
+        connection.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
     # Rows are keyed by the code version that derived them. The single-version table of schema 4 and earlier
     # ("run_summary", dropped by those versions on every version change) is left to any older installation
     # still using this directory.
     connection.execute("CREATE TABLE IF NOT EXISTS run_summaries (cache_version TEXT, run_dir TEXT, mtime_ns INTEGER, "
                        "size INTEGER, started_at TEXT, summary TEXT, error TEXT, PRIMARY KEY (cache_version, run_dir))")
     connection.execute("CREATE TABLE IF NOT EXISTS cache_versions (cache_version TEXT PRIMARY KEY, last_used REAL)")
+
+
+def _touch(connection, path):
+    """Record that this code version is in use and drop versions unused for VERSION_RETENTION_DAYS.
+
+    At most once per TOUCH_SECONDS per process and index: a write (and its lock) on every history request
+    is not needed for a 30-day retention. A read-only or busy index skips it; reads still work."""
+    key = (str(path), cache_version())
+    if key in _touched and time.monotonic() - _touched[key] < TOUCH_SECONDS:
+        return
+    _touched[key] = time.monotonic()
     now = time.time()
-    connection.execute("INSERT OR REPLACE INTO cache_versions VALUES (?, ?)", (cache_version(), now))
-    stale = [r[0] for r in connection.execute("SELECT cache_version FROM cache_versions WHERE last_used < ?",
-                                              (now - VERSION_RETENTION_DAYS * 86400,))]
-    for version in stale:
-        connection.execute("DELETE FROM run_summaries WHERE cache_version = ?", (version,))
-        connection.execute("DELETE FROM cache_versions WHERE cache_version = ?", (version,))
-    connection.commit()
+    try:
+        connection.execute("INSERT OR REPLACE INTO cache_versions VALUES (?, ?)", (key[1], now))
+        stale = [r[0] for r in connection.execute("SELECT cache_version FROM cache_versions WHERE last_used < ?",
+                                                  (now - VERSION_RETENTION_DAYS * 86400,))]
+        for version in stale:
+            connection.execute("DELETE FROM run_summaries WHERE cache_version = ?", (version,))
+            connection.execute("DELETE FROM cache_versions WHERE cache_version = ?", (version,))
+        connection.commit()
+    except sqlite3.OperationalError:
+        connection.rollback()
+
+
+def _connect(root):
+    path = Path(root) / ".hydra" / "index.sqlite"
+    try:
+        path.parent.mkdir(exist_ok=True)
+        connection = sqlite3.connect(path, timeout=10)
+        try:
+            _create_tables(connection)
+        except sqlite3.Error:
+            connection.close()
+            raise
+    except (OSError, sqlite3.Error):
+        # A directory where the index cannot be created or opened: it lives in memory for this request.
+        path = None
+        connection = sqlite3.connect(":memory:")
+        _create_tables(connection, memory=True)
+    if path is not None:
+        _touch(connection, path)
     return connection
+
+
+def _write(connection, state, sql, parameters):
+    """Run one cache write unless the index has refused one already (read-only, or locked by another writer).
+
+    The summaries are still served; only caching them is skipped."""
+    if not state["writable"]:
+        return
+    try:
+        connection.execute(sql, parameters)
+    except sqlite3.OperationalError:
+        state["writable"] = False
+        connection.rollback()
 
 
 def history(root, limit=500):
@@ -138,7 +185,7 @@ def history(root, limit=500):
         try:
             cached = {r[0]: r[1:] for r in connection.execute(
                 "SELECT run_dir, mtime_ns, size, summary, error FROM run_summaries WHERE cache_version = ?", (version,))}
-            seen, out = set(), []
+            seen, out, state = set(), [], {"writable": True}
             for manifest_path in sorted(root.glob("*/manifest.json"))[-limit:]:
                 name = manifest_path.parent.name
                 seen.add(name)
@@ -156,14 +203,18 @@ def history(root, limit=500):
                         summary = summarize(build_view(manifest, directory))
                     except Exception as exc:  # one unreadable run must not hide the others
                         error = f"{type(exc).__name__}: {exc}"
-                    connection.execute("INSERT OR REPLACE INTO run_summaries VALUES (?, ?, ?, ?, ?, ?, ?)",
-                                       (version, name, stat.st_mtime_ns, stat.st_size, (summary or {}).get("started_at"),
-                                        json.dumps(summary) if summary else None, error))
+                    _write(connection, state, "INSERT OR REPLACE INTO run_summaries VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           (version, name, stat.st_mtime_ns, stat.st_size, (summary or {}).get("started_at"),
+                            json.dumps(summary) if summary else None, error))
                 out.append(summary if summary else {"schema": SUMMARY_SCHEMA, "run_id": name, "index_error": error})
             for name in set(cached) - seen:
                 # A run that no longer exists is gone for every version.
-                connection.execute("DELETE FROM run_summaries WHERE run_dir = ?", (name,))
-            connection.commit()
+                _write(connection, state, "DELETE FROM run_summaries WHERE run_dir = ?", (name,))
+            if state["writable"]:
+                try:
+                    connection.commit()
+                except sqlite3.OperationalError:
+                    connection.rollback()
         finally:
             connection.close()
     for summary in out:

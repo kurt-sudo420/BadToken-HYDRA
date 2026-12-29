@@ -199,6 +199,77 @@ class MarkerVisibleTests(unittest.TestCase):
         self.assertNotIn("rendered_truncated", row["metadata"])
 
 
+class UnnamedSurfaceTests(unittest.TestCase):
+    """F8: an unnamed WebRedTeam surface is keyed "unspecified" (as the dashboard keys it), not JSON null."""
+
+    def test_summary_key(self):
+        from badtoken.hydra import store
+        from badtoken.hydra.view import build_view
+        view = build_view(_base_manifest())
+        view["webredteam"] = {"surfaces": [{"surface": None, "verified": 1, "valid": 2},
+                                           {"surface": "chat", "verified": 0, "valid": 1}]}
+        summary = store.summarize(view)
+        self.assertEqual(summary["webredteam"], {"unspecified": [1, 2], "chat": [0, 1]})
+        self.assertNotIn("null", json.loads(json.dumps(summary))["webredteam"])
+
+
+class ReadOnlyIndexTests(Runs):
+    """Q4: history works on a read-only index, and last_used is not rewritten on every request."""
+
+    def test_a_read_only_index_is_read_not_written(self):
+        from badtoken.hydra import store
+        self.write_run(dict(_base_manifest(), run_id=RUN_ID, status="completed"))
+        self.assertEqual(store.history(self.root)["runs"][0]["run_id"], RUN_ID)
+        path = self.root / ".hydra" / "index.sqlite"
+        second = dict(_base_manifest(), run_id="20261229T000001Z-0000dddd", status="completed")
+        self.write_run(second)
+        real = sqlite3.connect
+
+        def read_only(database, *args, **kwargs):
+            if Path(str(database)) == path:
+                return real(f"{path.resolve().as_uri()}?mode=ro", *args, uri=True, **kwargs)
+            return real(database, *args, **kwargs)
+        store._touched.clear()
+        with patch.object(store.sqlite3, "connect", read_only):
+            runs = store.history(self.root)["runs"]
+        self.assertEqual(sorted(r["run_id"] for r in runs), sorted([RUN_ID, second["run_id"]]))
+        self.assertFalse(any(r.get("index_error") for r in runs))
+
+    def test_last_used_is_written_at_most_once_an_hour(self):
+        from badtoken.hydra import store
+        store._touched.clear()
+        store._connect(self.root).close()
+        path = self.root / ".hydra" / "index.sqlite"
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE cache_versions SET last_used = 1")
+        store.history(self.root)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT last_used FROM cache_versions").fetchone()[0], 1)
+        with patch.object(store.time, "monotonic", return_value=time.monotonic() + store.TOUCH_SECONDS + 1):
+            store.history(self.root)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            self.assertGreater(db.execute("SELECT last_used FROM cache_versions").fetchone()[0], 1)
+
+    def test_a_locked_index_still_serves_history(self):
+        from badtoken.hydra import store
+        self.write_run(dict(_base_manifest(), run_id=RUN_ID, status="completed"))
+        store.history(self.root)
+        (self.root / RUN_ID / "manifest.json").write_text(
+            json.dumps(dict(_base_manifest(), run_id=RUN_ID, status="partial")), encoding="utf-8")
+        path = self.root / ".hydra" / "index.sqlite"
+        real = sqlite3.connect
+
+        def quick(database, *args, **kwargs):
+            kwargs["timeout"] = 0.05
+            return real(database, *args, **kwargs)
+        with contextlib.closing(sqlite3.connect(path)) as holder:
+            holder.execute("BEGIN IMMEDIATE")
+            with patch.object(store.sqlite3, "connect", quick):
+                runs = store.history(self.root)["runs"]
+            holder.rollback()
+        self.assertEqual(runs[0]["status"], "partial")
+
+
 class UncheckableStartTests(unittest.TestCase):
     """Q5: only Windows access denied is unknown; a failure to read the start time of a process that exists is
     alive, and an unknown process on this machine blocks a resume or a second scan unless forced."""
