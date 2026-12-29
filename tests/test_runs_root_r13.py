@@ -1,6 +1,7 @@
 """Round 13: follow-ups to the shared-runs-directory hardening (test_runs_root_hardening).
 
 * F13-1 a runs directory owned by another account gets a refusal that says what fixes it (no chmod does);
+* F13-4 the trust check of a run given as a relative path ("." from inside it) inspects the real runs directory.
 
 No target is contacted and nothing is executed.
 """
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_run_directory_trust import POSIX, Runs  # noqa: E402
+from test_run_directory_trust import POSIX, RUN_ID, Runs  # noqa: E402
 
 from badtoken import runfiles  # noqa: E402
 
@@ -55,6 +56,41 @@ class RunsDirectoryOwnerTests(Runs):
             os.chmod(self.root, 0o755)
         self.assertIn("chmod +t", message)
         self.assertNotIn("chowned", message)
+
+
+@unittest.skipUnless(POSIX and hasattr(os, "geteuid"), "ownership and mode bits are POSIX")
+class RelativeRunDirectoryTests(Runs):
+    """F13-4: "." (resuming from inside the run) is checked against the runs directory, not against itself."""
+
+    def setUp(self):
+        super().setUp()
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+
+    def test_dot_inside_the_run_checks_the_runs_directory(self):
+        run = self.write_run()
+        os.chdir(run)
+        self.assertIsNone(runfiles.untrusted(Path(".")))
+        os.chmod(self.root, 0o777)
+        try:
+            reason = runfiles.untrusted(Path("."))
+            refusal = runfiles.resume_refusal(".")
+        finally:
+            os.chmod(self.root, 0o755)
+        self.assertIsNotNone(reason, "the runs directory holding '.' is writable by every account")
+        self.assertIn("runs directory holding it", reason)
+        self.assertIn(str(self.root), reason)
+        self.assertIn("chmod +t", refusal)
+
+    def test_a_relative_path_from_the_runs_directory_is_the_same_run(self):
+        run = self.write_run()
+        os.chdir(self.root)
+        os.chmod(self.root, 0o777)
+        try:
+            self.assertEqual(runfiles.untrusted(Path(RUN_ID)), runfiles.untrusted(run))
+            self.assertEqual(runfiles.untrusted(Path(RUN_ID) / ".." / RUN_ID), runfiles.untrusted(run))
+        finally:
+            os.chmod(self.root, 0o755)
 
 
 if __name__ == "__main__":

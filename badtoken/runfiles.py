@@ -274,10 +274,12 @@ def untrusted(directory):
         if who:
             problems.append(f"its {label} can be changed by {who} (mode {stat.S_IMODE(info.st_mode):o})")
     if not no_model:
-        parent = directory.parent
         try:
+            # Resolved first: the parent of "." (or of "run/..") is not the runs directory until the path is
+            # absolute. The run directory's own lstat above still sees a link at its name.
+            parent = directory.resolve().parent
             info = os.stat(parent)
-        except OSError as exc:
+        except (OSError, RuntimeError) as exc:  # RuntimeError: a symbolic-link loop before Python 3.13
             problems.append(f"the runs directory holding it cannot be checked ({type(exc).__name__})")
         else:
             who = "" if info.st_mode & stat.S_ISVTX else _who_can_write(info, me)
