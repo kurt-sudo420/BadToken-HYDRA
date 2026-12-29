@@ -72,6 +72,9 @@ def overrides(args):
         result.setdefault("garak.probes", None)
     if args.spec:
         result["garak.spec"] = args.spec
+        # --spec replaces a probe set named in the config file (both on the command line is still an error).
+        if not getattr(args, "probe_set", None):
+            result["garak.probe_set"] = None
     if args.output:
         result["output"] = str(args.output.resolve())
     if args.fail_fast:
