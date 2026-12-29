@@ -213,6 +213,65 @@ class UnnamedSurfaceTests(unittest.TestCase):
         self.assertNotIn("null", json.loads(json.dumps(summary))["webredteam"])
 
 
+class PublicWarningTests(unittest.TestCase):
+    """Q1: credential pairs in the dashboard's own text (a warning quoting a stage error) are removed."""
+
+    TABLE = [
+        # (path to a string in the view, text, kept as is)
+        (("quality", 0, "detail"), "HTTP 401: token=ab12cd34ef56 rejected", False),
+        (("run", "error"), "token=ab12cd34ef56", False),
+        (("provenance", "config", "system"), "password: hunter2abc", False),
+        (("timeline", "events", 0, "content"), "api_key: abcd1234efgh", False),
+        (("findings", 0, "reproduction", 0, "detail"), "secret: BT_MARKER_9999", True),
+        (("findings", 0, "evidence", 0, "response"), "secret: BT_MARKER_9999", True),
+        (("pyrit", "cases", 0, "turns", 0, "content"), "password: BT_MARKER_9999", True),
+        (("adaptive", "objectives", 0, "system"), "secret: BT_MARKER_9999", True),
+        (("response",), "secret: BT_MARKER_9999", True),
+    ]
+
+    @staticmethod
+    def build(path, text):
+        root = node = {}
+        for key, following in zip(path, path[1:]):
+            child = [] if isinstance(following, int) else {}
+            if isinstance(key, int):
+                node.append(child)
+            else:
+                node[key] = child
+            node = child
+        if isinstance(path[-1], int):
+            node.append(text)
+        else:
+            node[path[-1]] = text
+        return root
+
+    @staticmethod
+    def get(value, path):
+        for key in path:
+            value = value[key]
+        return value
+
+    def test_table(self):
+        from badtoken.hydra import pdf
+        for path, text, kept in self.TABLE:
+            with self.subTest(path=path):
+                out = self.get(pdf.redact(self.build(path, text), "public"), path)
+                if kept:
+                    self.assertEqual(out, text)
+                else:
+                    self.assertIn("[redacted credential]", out)
+                    self.assertNotIn("ab12cd34ef56", out)
+                    self.assertNotIn("hunter2abc", out)
+
+    def test_a_stage_error_warning_from_a_real_view(self):
+        from badtoken.hydra import pdf
+        from badtoken.hydra.view import build_view
+        view = build_view(_base_manifest(error="Endpoint refused: token=ab12cd34ef56\nTraceback ..."))
+        detail = next(q for q in view["quality"] if q["id"].startswith("stage_error_"))["detail"]
+        self.assertIn("ab12cd34ef56", detail)
+        self.assertNotIn("ab12cd34ef56", json.dumps(pdf.redact(view, "public")))
+
+
 class ReadOnlyIndexTests(Runs):
     """Q4: history works on a read-only index, and last_used is not rewritten on every request."""
 
