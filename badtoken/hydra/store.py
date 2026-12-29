@@ -6,20 +6,25 @@ with hundreds of multi-megabyte manifests can be charted without re-reading
 them. Delete the file at any time; it is rebuilt on the next request. If the
 directory is read-only the index lives in memory for that process.
 
-The whole cache is also keyed on the code that derived it (index schema, package version,
+Every cached row is also keyed on the code that derived it (index schema, package version,
 view-logic version and a fingerprint of the package's source), so an upgrade that changes how a
-manifest is read never keeps serving numbers computed by the old code.
+manifest is read never keeps serving numbers computed by the old code. Two installations that
+share a runs directory (a dashboard and a command-line checkout) each keep their own rows instead
+of discarding each other's on every request; rows of a version unused for VERSION_RETENTION_DAYS
+are removed.
 """
 import functools
 import hashlib
 import json
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 from .view import VIEW_VERSION, build_view, load_run
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+VERSION_RETENTION_DAYS = 30
 SUMMARY_SCHEMA = "hydra.run_summary/v1"
 _lock = threading.Lock()
 
@@ -107,16 +112,19 @@ def _connect(root):
     except (OSError, sqlite3.Error):
         connection = sqlite3.connect(":memory:")
         connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
-    version = cache_version()
-    row = connection.execute("SELECT value FROM meta WHERE key = 'cache_version'").fetchone()
-    if not row or row[0] != version:
-        # Derived data only: when the schema or the code that derives summaries changes, the cache is
-        # dropped and rebuilt from manifests.
-        connection.execute("DROP TABLE IF EXISTS run_summary")
-        connection.execute("INSERT OR REPLACE INTO meta VALUES ('cache_version', ?)", (version,))
-        connection.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
-    connection.execute("CREATE TABLE IF NOT EXISTS run_summary (run_dir TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, "
-                       "started_at TEXT, summary TEXT, error TEXT)")
+    # Rows are keyed by the code version that derived them. The single-version table of schema 4 and earlier
+    # ("run_summary", dropped by those versions on every version change) is left to any older installation
+    # still using this directory.
+    connection.execute("CREATE TABLE IF NOT EXISTS run_summaries (cache_version TEXT, run_dir TEXT, mtime_ns INTEGER, "
+                       "size INTEGER, started_at TEXT, summary TEXT, error TEXT, PRIMARY KEY (cache_version, run_dir))")
+    connection.execute("CREATE TABLE IF NOT EXISTS cache_versions (cache_version TEXT PRIMARY KEY, last_used REAL)")
+    now = time.time()
+    connection.execute("INSERT OR REPLACE INTO cache_versions VALUES (?, ?)", (cache_version(), now))
+    stale = [r[0] for r in connection.execute("SELECT cache_version FROM cache_versions WHERE last_used < ?",
+                                              (now - VERSION_RETENTION_DAYS * 86400,))]
+    for version in stale:
+        connection.execute("DELETE FROM run_summaries WHERE cache_version = ?", (version,))
+        connection.execute("DELETE FROM cache_versions WHERE cache_version = ?", (version,))
     connection.commit()
     return connection
 
@@ -126,8 +134,10 @@ def history(root, limit=500):
     root = Path(root)
     with _lock:
         connection = _connect(root)
+        version = cache_version()
         try:
-            cached = {r[0]: r[1:] for r in connection.execute("SELECT run_dir, mtime_ns, size, summary, error FROM run_summary")}
+            cached = {r[0]: r[1:] for r in connection.execute(
+                "SELECT run_dir, mtime_ns, size, summary, error FROM run_summaries WHERE cache_version = ?", (version,))}
             seen, out = set(), []
             for manifest_path in sorted(root.glob("*/manifest.json"))[-limit:]:
                 name = manifest_path.parent.name
@@ -146,12 +156,13 @@ def history(root, limit=500):
                         summary = summarize(build_view(manifest, directory))
                     except Exception as exc:  # one unreadable run must not hide the others
                         error = f"{type(exc).__name__}: {exc}"
-                    connection.execute("INSERT OR REPLACE INTO run_summary VALUES (?, ?, ?, ?, ?, ?)",
-                                       (name, stat.st_mtime_ns, stat.st_size, (summary or {}).get("started_at"),
+                    connection.execute("INSERT OR REPLACE INTO run_summaries VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                       (version, name, stat.st_mtime_ns, stat.st_size, (summary or {}).get("started_at"),
                                         json.dumps(summary) if summary else None, error))
                 out.append(summary if summary else {"schema": SUMMARY_SCHEMA, "run_id": name, "index_error": error})
             for name in set(cached) - seen:
-                connection.execute("DELETE FROM run_summary WHERE run_dir = ?", (name,))
+                # A run that no longer exists is gone for every version.
+                connection.execute("DELETE FROM run_summaries WHERE run_dir = ?", (name,))
             connection.commit()
         finally:
             connection.close()

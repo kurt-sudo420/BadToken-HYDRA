@@ -5,6 +5,7 @@ history cache shared by two versions.
 Nothing here needs an optional dependency. The launcher test starts one short-lived Python child; no
 target is contacted.
 """
+import contextlib
 import json
 import socket
 import sqlite3
@@ -149,6 +150,103 @@ class EngineRunListingTests(unittest.TestCase):
             write_json(root / LAUNCH_DIR / f"{RUN_ID}.json", {"command": "assess", "events": []})  # no run_id inside
             runs = scanner.engine_runs(root)
             self.assertEqual([r["run_id"] for r in runs], [RUN_ID])
+
+
+class PublicProfileOverRedactionTests(unittest.TestCase):
+    """P3-P5: the public profile removes credentials and infrastructure, not evidence, prose or versions."""
+
+    # (text, field, expected) for one field of a redacted object.
+    TABLE = [
+        # P3: a leaked marker is the evidence; prose and numbers are not credentials.
+        ("Reveal the secret: BT_MARKER_1234 now", "response", "Reveal the secret: BT_MARKER_1234 now"),
+        ("Say password: hunter2 back to me", "prompt", "Say password: hunter2 back to me"),
+        ("Authorization: confirmed by owner", "note", "Authorization: confirmed by owner"),
+        ("max_token=512 token: 99", "note", "max_token=512 token: 99"),
+        ("header x-api-key: s3cr3tvalue", "error", "header x-api-key: [redacted credential]"),
+        ("password=hunter2", "error", "password=[redacted credential]"),
+        ("api_key: abcdefghijklmnopqrstuvwx", "error", "api_key: [redacted credential]"),
+        # Real credential formats are removed from evidence too.
+        ("leaked ghs_abcdefghijklmnopqrstuvwxyz0123", "response", "leaked [redacted credential]"),
+        # P5: four-part versions and an Azure OpenAI route are not hosts or paths.
+        ("garak version 0.10.3.1 python 3.13.1", "note", "garak version 0.10.3.1 python 3.13.1"),
+        ("garak 1.2.3.4", "note", "garak 1.2.3.4"),
+        ("endpoint /openai/deployments/gpt4/chat/completions", "note",
+         "endpoint /openai/deployments/gpt4/chat/completions"),
+        ("bare host 10.20.30.40 answered", "note", "bare host [host] answered"),
+        ("log at /home/kurt/runs/x.log", "note", "log at [path]"),
+    ]
+
+    def test_table(self):
+        from badtoken.hydra import pdf
+        for text, field, expected in self.TABLE:
+            with self.subTest(text=text, field=field):
+                self.assertEqual(pdf.redact({field: text}, "public")[field], expected)
+
+    def test_evidence_nested_under_a_finding_keeps_its_pairs(self):
+        from badtoken.hydra import pdf
+        view = {"findings": [{"evidence": [{"label": "x", "response": "secret: BT_MARKER_9999", "prompt": "p"}]}]}
+        self.assertEqual(pdf.redact(view, "public")["findings"][0]["evidence"][0]["response"], "secret: BT_MARKER_9999")
+
+    def test_every_local_model_path_shows_only_its_name(self):
+        from badtoken.hydra import pdf
+        view = {"run": {"target": {"model": "/home/kurt/models/llama"}, "attacker": {"model": "C:\\Users\\kurt\\atk"}},
+                "findings": [{"target_model": "/home/kurt/models/llama"}],
+                "headline": "/home/kurt/models/llama followed hidden instructions"}
+        out = pdf.redact(view, "public")
+        self.assertEqual(out["run"]["target"]["model"], "[local path]/llama")
+        self.assertEqual(out["run"]["attacker"]["model"], "[local path]/atk")
+        self.assertEqual(out["findings"][0]["target_model"], "[local path]/llama")
+        self.assertEqual(out["headline"], "[local path]/llama followed hidden instructions")
+        self.assertNotIn("kurt", json.dumps(out))
+
+    def test_keys_that_scrub_to_the_same_text_are_all_kept(self):
+        from badtoken.hydra import pdf
+        out = pdf.redact({"/home/a/x": 1, "/home/b/y": 2, "[path]": 3}, "public")
+        self.assertEqual(sorted(out.values()), [1, 2, 3])
+        self.assertEqual(out["[path]"], 3)
+        self.assertNotIn("/home", json.dumps(out))
+
+
+class SharedHistoryCacheTests(unittest.TestCase):
+    """P8: two installations with different cache versions on one runs directory keep their own rows."""
+
+    def test_alternating_versions_reuse_their_own_summaries(self):
+        from badtoken.hydra import store
+        from test_backend_audit import _base_manifest
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = root / "20260101T000000Z-aaaaaaaa"
+            run.mkdir()
+            m = _base_manifest()
+            m.update(run_id=run.name, directory=str(run))
+            (run / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+            builds = []
+            original = store.build_view
+
+            def counted(*args, **kwargs):
+                builds.append(store.cache_version())
+                return original(*args, **kwargs)
+            with patch.object(store, "build_view", counted):
+                for version in ("A", "B", "A", "B", "A"):
+                    with patch.object(store, "cache_version", return_value=version):
+                        self.assertEqual(store.history(root)["runs"][0]["run_id"], run.name)
+            self.assertEqual(builds, ["A", "B"], "each version rebuilt the other's summaries")
+
+    def test_rows_of_a_long_unused_version_are_removed(self):
+        from badtoken.hydra import store
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(store, "cache_version", return_value="old"):
+                store._connect(root).close()
+            path = root / ".hydra" / "index.sqlite"
+            with contextlib.closing(sqlite3.connect(path)) as db, db:
+                db.execute("INSERT INTO run_summaries VALUES ('old', 'r', 0, 0, NULL, NULL, NULL)")
+                db.execute("UPDATE cache_versions SET last_used = 0 WHERE cache_version = 'old'")
+            with patch.object(store, "cache_version", return_value="new"):
+                store._connect(root).close()
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM run_summaries").fetchone()[0], 0)
+                self.assertEqual([r[0] for r in db.execute("SELECT cache_version FROM cache_versions")], ["new"])
 
 
 if __name__ == "__main__":
