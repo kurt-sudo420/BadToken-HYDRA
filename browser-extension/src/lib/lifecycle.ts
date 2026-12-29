@@ -115,7 +115,11 @@ export function selectResponse(before:Msg[],now:Msg[]):Selection {
 // doneHit: a site-native per-message completion affordance (e.g. Copy/Regenerate actions) is
 // present in the response's own message container. content: the response rendered something other than
 // text (for example a reply that is only an image), so it has content even when its visible text is empty.
-export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;content?:boolean;markerHit:boolean;busyConfigured:boolean;
+// lateContent: rendered content that appeared only after the response element was first seen. Stable mode
+// has no generation signal at all, so there only late content counts: an empty bubble that a page renders
+// with an avatar, an icon or a handler already in it is not a reply (its furniture is all there from the
+// start), while an image-only reply renders its image when the reply arrives.
+export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;content?:boolean;lateContent?:boolean;markerHit:boolean;busyConfigured:boolean;
  busySeen:boolean;busyNow:boolean;sendHiddenSeen:boolean;sendVisibleNow:boolean;stableMs:number;idleMs:number;doneHit?:boolean;userEcho?:boolean};
 // conclusive: explicit site marker. corroborated: multiple interface signals agree, with an attributed user turn
 // (generation cycle, quiescence, and send-control return or a completion affordance).
@@ -141,7 +145,8 @@ export function completion(c:CompletionInput):CompletionVerdict {
   return {complete:false,label:'pending',confidence:'none'};
  }
  const sendOk=!c.sendHiddenSeen||c.sendVisibleNow;
- if(filled&&!c.busyNow&&sendOk&&c.stableMs>=c.idleMs)return {complete:true,label:'text-stability',confidence:'heuristic'};
+ const settled=!!c.text.trim()||c.lateContent===true;
+ if(settled&&!c.busyNow&&sendOk&&c.stableMs>=c.idleMs)return {complete:true,label:'text-stability',confidence:'heuristic'};
  return {complete:false,label:'pending',confidence:'none'};
 }
 
