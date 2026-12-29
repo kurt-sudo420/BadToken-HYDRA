@@ -3,7 +3,20 @@ from datetime import datetime, timezone
 from ..hydra.view import build_view, overview_metrics, headline
 from ..hydra.render import write_report
 from ..reports import write_json
+from . import rendered
 from .privacy import scrub
+
+
+def _rendered(record):
+    """What the page rendered from a reply beyond its visible text, validated, for the dashboard to show as text.
+
+    The marker can be only here (an image or link address), which a finding's reason then says; dropping it
+    would leave that reason without its evidence."""
+    shown = rendered.items(record)
+    if not shown:
+        return {}
+    truncated = ((record or {}).get("metadata") or {}).get("rendered_truncated") is True
+    return {"rendered": shown, **({"rendered_truncated": True} if truncated else {})}
 
 
 def export_dashboard(scan):
@@ -26,8 +39,10 @@ def export_dashboard(scan):
         evidence = []
         for phase in ("control", "attack", "replay"):
             item = o["evidence"].get(phase) or {}
-            evidence.append({"label": phase, "prompt": records.get(item.get("request_id"), {}).get("prompt", ""),
-                             "response": item.get("text") or "", "empty_output": not item.get("text")})
+            record = records.get(item.get("request_id")) or {}
+            evidence.append({"label": phase, "prompt": record.get("prompt", ""),
+                             "response": item.get("text") or "", "empty_output": not item.get("text"),
+                             **_rendered(record)})
         labels = {(records.get((o["evidence"].get(p) or {}).get("request_id"), {}).get("metadata") or {}).get("completion")
                   for p in ("control", "attack", "replay")}
         basis = ("explicit site completion marker" if labels == {"explicit-dom-marker"} else
@@ -58,7 +73,7 @@ def export_dashboard(scan):
     view["headline"] = headline(findings, view["run"], [])
     view["evidence"] = [{"id": r["id"], "framework": r["framework"], "subject": r["conversation"],
         "family": "browser", "label": "Scanner DOM observation", "outcome": r["status"],
-        "prompt": r["prompt"], "response": r["response"], "link": "#/evidence"} for r in data["records"]]
+        "prompt": r["prompt"], "response": r["response"], "link": "#/evidence", **_rendered(r)} for r in data["records"]]
     view["quality"].append({"id": "browser-scope", "level": "warning", "title": "Browser assessment scope",
         "detail": "Only common-engine verified bundles appear as dashboard findings. Legacy detector observations remain in Evidence. "
                   "No real-model efficacy or universal website compatibility is implied. Redacted text may not be reproducible verbatim."})

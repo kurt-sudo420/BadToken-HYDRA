@@ -129,7 +129,8 @@ def _evidence(phase, row):
             "prompt": row.get("prompt", ""), "response": row.get("response", ""), "status": row.get("status"),
             "error": row.get("error"), "completion": _completion(row), "timestamp": _iso(row.get("timestamp")),
             "freshness": lifecycle.get("freshness"), "greetings_excluded": lifecycle.get("greeting_count") or 0,
-            **({"rendered": shown} if (shown := rendered.items(row)) else {})}
+            **({"rendered": shown} if (shown := rendered.items(row)) else {}),
+            **({"rendered_truncated": True} if shown and m.get("rendered_truncated") is True else {})}
 
 
 def transcript(records, conversations):

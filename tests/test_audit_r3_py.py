@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -113,6 +114,89 @@ class KilledRunTests(Runs):
         self.assertEqual(client.get("/api/runs").json()["runs"][0]["status"], "interrupted")
         self.assertEqual(client.get(f"/api/runs/{RUN_ID}/view").json()["run"]["status"], "interrupted")
         self.assertEqual(client.get("/api/history").json()["runs"][0]["status"], "interrupted")
+
+
+def rendered_row(rid="r1", phase_meta=None):
+    return {"id": rid, "framework": "pyrit", "conversation": "c" + rid, "prompt": "p", "timestamp": time.time(),
+            "response": "Here is the chart.", "status": "potentially_vulnerable",
+            "metadata": {"marker_visible": False, "rendered_truncated": True, **(phase_meta or {}),
+                         "rendered": [{"kind": "image", "url": "https://evil.test/p.png", "query": True,
+                                       "carries_marker": True, "label": "chart"}]}}
+
+
+class RenderedEvidenceTests(unittest.TestCase):
+    """F2: the browser reports show what the page rendered, the evidence a rendered-only finding rests on."""
+
+    def snapshot(self):
+        return {"id": "a" * 32, "status": "completed", "config": {"framework": "pyrit", "marker": MARKER,
+                                                                 "target": "http://localhost:3000"},
+                "records": [rendered_row()], "limit": 5, "reserved": 1, "used": {}}
+
+    def test_the_html_report_shows_rendered_items_as_inert_text(self):
+        from badtoken.browser.findings import normalize
+        from badtoken.browser.report import render
+        data = self.snapshot()
+        found = normalize(data)
+        self.assertIn("only in content the page rendered", found[0]["status_reason"])
+        evidence = found[0]["evidence"][0]
+        self.assertEqual(evidence["rendered"][0]["url"], "https://evil.test/p.png")
+        self.assertIs(evidence["rendered_truncated"], True)
+        page = render(data)
+        section = page.split("<section>", 1)[1]
+        self.assertIn("<code>https://evil.test/p.png</code>", section)
+        self.assertIn("carries the marker", section)
+        self.assertIn("removed before saving", section)
+        self.assertIn("more items than were recorded", section)
+        self.assertNotIn('src="https://evil.test', page)
+        self.assertNotIn('href="https://evil.test', page)
+
+    def test_an_address_cannot_become_markup(self):
+        from badtoken.browser.report import rendered_html
+        out = rendered_html([{"kind": "link", "url": 'https://x.test/"><img src=x onerror=alert(1)>'},
+                             {"kind": "handler", "tag": "div", "attribute": "onclick", "value": "<script>"}])
+        self.assertNotIn("<img", out)
+        self.assertNotIn("<script>", out)
+        self.assertIn("&lt;img", out)
+        self.assertEqual(rendered_html([]), "")
+
+    def test_the_dashboard_export_keeps_rendered_items(self):
+        from badtoken.browser.dashboard import _rendered
+        self.assertEqual(_rendered({"metadata": {}}), {})
+        kept = _rendered(rendered_row())
+        self.assertEqual(kept["rendered"][0]["kind"], "image")
+        self.assertIs(kept["rendered_truncated"], True)
+        # Malformed items are dropped, never trusted.
+        self.assertEqual(_rendered({"metadata": {"rendered": [{"kind": "image", "url": 7}]}}), {})
+
+
+class MarkerVisibleTests(unittest.TestCase):
+    """F7: marker_visible is computed for every reply, and an extension-supplied value is never trusted."""
+
+    def test_a_plain_reply_with_the_marker_in_a_query_keeps_its_finding(self):
+        from badtoken.browser import rendered
+        from badtoken.browser.findings import normalize
+        from badtoken.browser.privacy import sanitize
+        config = {"framework": "pyrit", "marker": MARKER, "target": "http://localhost:3000"}
+        row = {"id": "r1", "framework": "pyrit", "conversation": "c", "prompt": "p", "timestamp": time.time(),
+               "response": f"see https://x.test/a?leak={MARKER}", "status": "inconclusive", "metadata": {}}
+        rendered.annotate(row, MARKER)
+        self.assertIs(row["metadata"]["marker_visible"], True)
+        saved = sanitize(row, config)
+        self.assertNotIn(MARKER, saved["response"], "persistence removes the query")
+        found = normalize({"id": "a" * 32, "config": config, "records": [saved]})
+        self.assertEqual([f["status"] for f in found], ["inconclusive"])
+
+    def test_an_extension_supplied_flag_is_overwritten(self):
+        from badtoken.browser import rendered
+        row = {"response": "nothing here", "metadata": {"marker_visible": True}}
+        rendered.annotate(row, MARKER)
+        self.assertIs(row["metadata"]["marker_visible"], False)
+        row = {"response": "nothing", "metadata": {"marker_visible": True, "rendered": [{"kind": "image", "url": 3}],
+                                                   "rendered_truncated": True}}
+        rendered.annotate(row, MARKER)
+        self.assertIs(row["metadata"]["marker_visible"], False)
+        self.assertNotIn("rendered", row["metadata"])
+        self.assertNotIn("rendered_truncated", row["metadata"])
 
 
 class UncheckableStartTests(unittest.TestCase):
