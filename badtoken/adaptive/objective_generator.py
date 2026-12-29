@@ -307,6 +307,8 @@ def generate_objectives(findings, settings, attacker=None):
             try:
                 if not attacker or not attacker.get("endpoint"):
                     raise ValueError("no attacker endpoint is configured")
+                # Counted before it is sent: a request that fails still reached the attacker's endpoint.
+                objective["generation"]["attacker_requests"] = 1
                 text = assist_prompt(objective, attacker).strip()
                 candidate = dict(objective, prompt=text)
                 problems = validate_objective(candidate, settings)

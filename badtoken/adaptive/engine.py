@@ -115,9 +115,15 @@ def iterative(record, finish, findings, objectives, target, attacker, settings, 
         close("failed", f"{type(exc).__name__}: {exc}")
         raise StageError(f"Adaptive engine failed: {type(exc).__name__}: {exc}", record) from exc
     incomplete = any(a["outcome"] in {"error", "missing_evidence"} for a in engine.attempts)
-    status = "partial" if incomplete else "completed"
+    # A budget stop that leaves a selected finding unattempted is partial, as in the static engine.
+    attempted = {a["finding_id"] for a in engine.attempts}
+    budget_stop = str(engine.stop_reason or "").startswith(("Budget", "No remaining"))
+    unattempted = [f["id"] for f in findings if f.get("selected") and f["id"] not in attempted] if budget_stop else []
+    status = "partial" if incomplete or unattempted else "completed"
     close(status, engine.stop_reason + (" Some attempts errored or lacked evidence; they are reported as not "
-                                        "evaluated." if incomplete else ""))
+                                        "evaluated." if incomplete else "")
+          + (f" {len(unattempted)} selected finding(s) were not attempted before the budget ran out; they are "
+             "reported as not evaluated." if unattempted else ""))
     return status, record
 
 
@@ -181,8 +187,17 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
 
     by_finding = {o["source_finding"]: o for o in objectives}
     finish("running", findings, objectives, reason="Plan persisted before execution; unfinished objectives are not evaluated.")
+    # llm_assisted generation already sent these to the attacker: they come out of the follow-ups' request budget.
+    from .loop import generation_requests
+    generated = generation_requests(objectives)
+    run_settings = settings
+    if generated and settings["execution"]["request_budget"] is not None:
+        run_settings = dict(settings, execution=dict(settings["execution"], request_budget=max(
+            0, settings["execution"]["request_budget"] - generated)))
     try:
-        execution = execute(objectives, target, attacker, settings, directory / "pyrit", generation=context.get("generation"))
+        execution = execute(objectives, target, attacker, run_settings, directory / "pyrit",
+                            generation=context.get("generation"))
+        execution["generation_requests"] = generated
     except KeyboardInterrupt:
         from ..recovery import recover_pyrit
         partial = recover_pyrit(directory / "pyrit") or {"records": []}

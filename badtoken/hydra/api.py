@@ -278,12 +278,16 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         return JSONResponse({"runs_directory": str(root), "runs": list_runs(root)}, headers=headers)
 
     def run_view(directory):
-        """The live view of one run; a missing or damaged manifest is a 422 that says so, not a server error."""
+        """The live view of one run; a missing or damaged manifest is a 422 that says so, not a server error.
+
+        Only reading the manifest is covered: an error while building the view is a fault in the view code,
+        and reporting it as an unreadable run would hide it.
+        """
         try:
             manifest, _ = load_run(directory)
-            return build_view(manifest, directory, live=True)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=f"Run could not be read: {type(exc).__name__}") from exc
+        return build_view(manifest, directory, live=True)
 
     @app.get("/api/runs/{run_id}/view")
     def view(run_id: str):

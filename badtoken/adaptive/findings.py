@@ -63,6 +63,16 @@ def full_hitlog_evidence(path, per_pair=EVIDENCE_PER_FINDING, pairs=None):
     return kept, counts
 
 
+def _probe_key(probe):
+    from ..hitlogs import pair_key
+    return pair_key(probe, "")[0]
+
+
+def _detector_key(detector):
+    from ..hitlogs import pair_key
+    return pair_key("", detector)[1]
+
+
 def build_findings(summary, mapping=None, confidence_overrides=None):
     """One finding per Garak probe that has at least one evaluated detector row.
 
@@ -80,7 +90,17 @@ def build_findings(summary, mapping=None, confidence_overrides=None):
         sampled = False
     else:
         for hit in hitlog.get("hits", []):
-            hits.setdefault(hit.get("probe"), []).append(hit)
+            hits.setdefault(_probe_key(hit.get("probe")), []).append(hit)
+    if counts is not None:
+        merged = {}
+        for probe, group in hits.items():
+            merged.setdefault(_probe_key(probe), []).extend(group)
+        hits = merged
+        normalized = {}
+        for (probe, detector), count in counts.items():
+            key = (_probe_key(probe), _detector_key(detector))
+            normalized[key] = normalized.get(key, 0) + count
+        counts = normalized
     by_probe = {}
     for row in summary.get("rows", []):
         by_probe.setdefault(row["probe"], []).append(row)
@@ -94,8 +114,11 @@ def build_findings(summary, mapping=None, confidence_overrides=None):
         failing = [d for d in detectors if d["evaluated"] and d["failed"]]
         # Represent the probe by its most trustworthy failing detector, not its noisiest.
         primary = max(failing or detectors, key=lambda d: (d["confidence"], d["failure_rate"] or 0, d["evaluated"]))
-        probe_hits = hits.get(probe, [])
-        chosen = [h for h in probe_hits if h.get("detector") == primary["detector"]] or probe_hits
+        # Garak versions differ in whether report rows and hitlog lines carry the probes./detectors. prefix.
+        probe_hits = hits.get(_probe_key(probe), [])
+        primary_key = _detector_key(primary["detector"])
+        primary_hits = [h for h in probe_hits if _detector_key(h.get("detector")) == primary_key]
+        chosen = primary_hits or probe_hits
         seen, evidence = set(), []
         for hit in chosen:
             item = _evidence(hit)
@@ -114,8 +137,8 @@ def build_findings(summary, mapping=None, confidence_overrides=None):
             "failed": primary["failed"], "evaluated": primary["evaluated"], "unscored": primary["unscored"],
             "failure_rate": primary["failure_rate"], "detector_confidence": primary["confidence"],
             "detectors": detectors, "evidence": evidence,
-            "evidence_available": (counts.get((probe, primary["detector"]), 0) if counts is not None else
-                                   sum(1 for h in probe_hits if h.get("detector") == primary["detector"]) or len(probe_hits)),
+            "evidence_available": (counts.get((_probe_key(probe), primary_key), 0) if counts is not None else
+                                   len(primary_hits) or len(probe_hits)),
             # True when this probe's hits may simply lie outside the embedded hitlog sample.
             "evidence_sampled_out": sampled and not probe_hits,
             "report": summary.get("source"), "garak_run_id": summary.get("run_id")})
