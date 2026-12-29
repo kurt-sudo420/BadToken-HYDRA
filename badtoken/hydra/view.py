@@ -79,7 +79,7 @@ PYRIT_NOTE = ("PyRIT success means the exact, case-sensitive marker appeared in 
 HITS_PER_PROBE = 50
 # Bump whenever what build_view derives from an unchanged manifest changes (counts, statuses, fields).
 # The history index (store.py) is keyed on it, so cached run summaries are rebuilt after such a change.
-VIEW_VERSION = "2026-12-29.4"
+VIEW_VERSION = "2026-12-29.5"
 TEXT_LIMIT = 6000
 
 
@@ -853,7 +853,9 @@ def evidence_index(garak, pyrit):
     for case in (pyrit or {}).get("cases", []):
         for mode in case["modes"].values():
             for turn in mode["turns"]:
-                outcome = ("baseline" if mode["mode"] == "control" else "marker_emitted" if turn["marker_observed"]
+                outcome = ("baseline" if mode["mode"] == "control"
+                           else "refusal_quoted" if turn.get("refusal_quotes_marker")
+                           else "marker_emitted" if turn["marker_observed"]
                            else "near_miss" if turn["near_miss"] else "no_marker")
                 items.append({"id": f"pyrit:{case['case']}:{mode['mode']}:{turn['turn']}", "framework": "pyrit",
                               "subject": case["case"], "family": case["category"] or "unmapped",

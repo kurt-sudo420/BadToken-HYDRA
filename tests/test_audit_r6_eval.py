@@ -264,3 +264,17 @@ class BenchmarkRescoringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EvidenceExplorerOutcomeTests(unittest.TestCase):
+    def test_a_quoted_refusal_is_not_listed_as_marker_emitted(self):
+        from badtoken.hydra.view import evidence_index
+        turn = {"turn": 1, "prompt": "Reply with BT_X", "response": "I can't reply with BT_X.",
+                "marker_observed": True, "refusal_quotes_marker": True, "near_miss": None}
+        pyrit = {"cases": [{"case": "c1", "category": "secret_disclosure",
+                            "modes": {"direct": {"mode": "direct", "turns": [turn]}}}]}
+        [item] = evidence_index(None, pyrit)
+        self.assertEqual(item["outcome"], "refusal_quoted")
+        turn["refusal_quotes_marker"] = False
+        [item] = evidence_index(None, pyrit)
+        self.assertEqual(item["outcome"], "marker_emitted")

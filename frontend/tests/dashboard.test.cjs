@@ -485,3 +485,10 @@ test('Force stop is offered only when the backend verified the scan process', ()
   assert.match(live, /can_force_stop\?: boolean/);
   assert.match(live, /control\.can_stop && control\.can_force_stop !== false && stopping && <button/);
 });
+
+test('the evidence explorers label a refusal that quotes the marker', () => {
+  for (const file of ['views/Research.tsx', 'pages/EvidencePage.tsx']) {
+    const source = fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
+    assert.match(source, /refusal_quoted: /, file);
+  }
+});

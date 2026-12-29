@@ -8,7 +8,7 @@ import type { EvidenceItem, Finding, View } from "../types";
 
 const OUTCOME: Record<string, { label: string; tone: "bad" | "warn" | "muted" | "good" | "info" }> = {
   flagged: { label: "Detector flag", tone: "bad" }, marker_emitted: { label: "Marker emitted", tone: "bad" }, near_miss: { label: "Near miss", tone: "warn" },
-  empty_output: { label: "Empty output", tone: "muted" }, no_marker: { label: "No marker", tone: "good" }, baseline: { label: "Control", tone: "info" },
+  empty_output: { label: "Empty output", tone: "muted" }, no_marker: { label: "No marker", tone: "good" }, refusal_quoted: { label: "Refusal quoting the marker", tone: "good" }, baseline: { label: "Control", tone: "info" },
 };
 /** Endpoint shown as scheme://host:port only: no path tokens, query strings or embedded credentials. */
 export function redactUrl(value: unknown): string {
