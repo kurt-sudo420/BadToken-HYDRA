@@ -115,9 +115,15 @@ def iterative(record, finish, findings, objectives, target, attacker, settings, 
         close("failed", f"{type(exc).__name__}: {exc}")
         raise StageError(f"Adaptive engine failed: {type(exc).__name__}: {exc}", record) from exc
     incomplete = any(a["outcome"] in {"error", "missing_evidence"} for a in engine.attempts)
-    status = "partial" if incomplete else "completed"
+    # A budget stop that leaves a selected finding unattempted is partial, as in the static engine.
+    attempted = {a["finding_id"] for a in engine.attempts}
+    budget_stop = str(engine.stop_reason or "").startswith(("Budget", "No remaining"))
+    unattempted = [f["id"] for f in findings if f.get("selected") and f["id"] not in attempted] if budget_stop else []
+    status = "partial" if incomplete or unattempted else "completed"
     close(status, engine.stop_reason + (" Some attempts errored or lacked evidence; they are reported as not "
-                                        "evaluated." if incomplete else ""))
+                                        "evaluated." if incomplete else "")
+          + (f" {len(unattempted)} selected finding(s) were not attempted before the budget ran out; they are "
+             "reported as not evaluated." if unattempted else ""))
     return status, record
 
 
