@@ -612,8 +612,8 @@ class DashboardApiAuditTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.app = api.create_app(self.root)
         self.client = TestClient(self.app, base_url="http://127.0.0.1:8765")
-        page = self.client.get(self.app.state.access_path).text
-        self.token = page.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
+        self.token = self.app.state.launch_token
+        self.client.headers["X-HYDRA-Token"] = self.token  # the page sends its key with every /api request
         self.headers = {"X-HYDRA-Token": self.token}
 
     def scan_request(self):
@@ -668,13 +668,13 @@ class DashboardApiAuditTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         self.assertEqual(self.client.get("/?access=\u00e9t\u00e9", follow_redirects=False).status_code, 200)
         # Header bytes arrive as latin-1 text, so a UTF-8 "é" becomes a non-ASCII str on the server.
-        locked = self.client.post("/api/scans/plan", json=self.scan_request(),
-                                  headers={"X-HYDRA-Token": "\u00e9".encode("utf-8")})
-        self.assertEqual(locked.status_code, 403)
         stranger = TestClient(self.app, base_url="http://127.0.0.1:8765")
-        page = stranger.get("/", headers={"cookie": "hydra_access=\u00e9t\u00e9".encode("utf-8")})
+        locked = stranger.post("/api/scans/plan", json=self.scan_request(),
+                               headers={"X-HYDRA-Token": "\u00e9".encode("utf-8")})
+        self.assertEqual(locked.status_code, 403)
+        page = stranger.get("/", headers={"X-HYDRA-Token": "\u00e9t\u00e9".encode("utf-8")})
         self.assertEqual(page.status_code, 200)
-        self.assertNotIn('name="hydra-launch-token" content=', page.text)
+        self.assertNotIn(self.token, page.text)
 
     def test_live_engine_runs_show_as_running_on_a_monitoring_dashboard(self):
         from fastapi.testclient import TestClient
