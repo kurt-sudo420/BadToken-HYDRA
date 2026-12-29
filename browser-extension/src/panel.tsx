@@ -71,11 +71,12 @@ function learnedChange(a:Adapter,r:any):Partial<Adapter>{
  return change;
 }
 const CANDIDATE_RECHECK_MS=1000;
+const DETECT_ATTEMPTS=3;
 function App(){
  const [page_,setPage]=useState<Tab>('Passive'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
  const [error,setError]=useState<Diagnostic|null>(null),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
  const [moreOpen,setMoreOpen]=useState(false),[setupEdit,setSetupEdit]=useState<number|null>(null);
- const discoveryGeneration=useRef(0),startLock=useRef(false),candidateRef=useRef<chrome.tabs.Tab>();
+ const discoveryGeneration=useRef(0),startLock=useRef(false),candidateRef=useRef<chrome.tabs.Tab>(),detecting=useRef(false);
  const [restoring,setRestoring]=useState(true);
  const connectionGeneration=useRef(0);
  const [name,setName]=useState('Authorized chatbot'),[target,setTarget]=useState(''),[tab,setTab]=useState<number>();
@@ -143,11 +144,23 @@ function App(){
  }
  // A tab switch that lands while the panel is starting can raise no event the panel sees yet, which left
  // "No chatbot tab detected" until the next switch. While nothing is detected, look again each second.
- useEffect(()=>{if(candidate)return;const t=setInterval(()=>{void refreshCandidate();},CANDIDATE_RECHECK_MS);return()=>clearInterval(t);},[candidate]);
+ // A tick never runs during the Detect gesture's own look, so it cannot overtake that look and fail it.
+ useEffect(()=>{if(candidate)return;const t=setInterval(()=>{if(!detecting.current)void refreshCandidate();},CANDIDATE_RECHECK_MS);return()=>clearInterval(t);},[candidate]);
  async function detectActiveTab(){
   // Request only tab metadata, from an explicit user gesture; site access is separate.
   if(!await chrome.permissions.request({permissions:['tabs']}))throw new HydraError('SITE_PERMISSION','Tab discovery permission was declined. No site access was granted.');
-  if(!await refreshCandidate())throw new HydraError('TARGET_CHANGED','Select an HTTP(S) chatbot tab in a normal browser window, then click Detect active chatbot tab.');
+  detecting.current=true;
+  try{
+   // A tab or focus event that starts a newer look overtakes this one, which then answers nothing. That is not
+   // "no tab": look again (the newest look reads the current active tab), and after that take what the newest look found.
+   for(let attempt=0;attempt<DETECT_ATTEMPTS;attempt++){
+    const generation=discoveryGeneration.current+1;
+    const found=await refreshCandidate();
+    if(found)return;
+    if(generation===discoveryGeneration.current)break;
+   }
+   if(!candidateRef.current)throw new HydraError('TARGET_CHANGED','Select an HTTP(S) chatbot tab in a normal browser window, then click Detect active chatbot tab.');
+  }finally{detecting.current=false;}
  }
  async function saveProfiles(next:Record<string,Profile>){profilesRef.current=next;setProfiles(next);await chrome.storage.local.set({siteProfiles:next});}
  useEffect(()=>{
