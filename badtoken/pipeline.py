@@ -467,6 +467,36 @@ def overall_status(manifest, frameworks):
     return "completed" if all(s == "completed" for s in states) else "partial"
 
 
+def budget_stop_only(manifest):
+    """True when a partial run's only gap is an expected stop at its request cap.
+
+    Every stage that did not complete (or was not skipped) must be a PyRIT stage, standalone or the
+    static adaptive engine's, that sent without error and stopped only because the request budget ran
+    out. Under a matched budget that is how a capped arm ends, so the run is finished, not broken:
+    resuming it would only find the budget spent again.
+    """
+    if not isinstance(manifest, dict) or manifest.get("status") != "partial":
+        return False
+    stopped = False
+    for stage in manifest.get("stages") or []:
+        if stage.get("status") in {"completed", "skipped"}:
+            continue
+        if stage.get("status") != "partial" or stage.get("name") not in {"pyrit", "adaptive"}:
+            return False
+        result = stage.get("result") or {}
+        hit = (result.get("budget_exhausted") or 0) > 0
+        if stage["name"] == "adaptive":
+            result = result.get("execution") or {}
+            skipped = result.get("skipped_objectives") or []
+            if any(item.get("cause") != "budget" for item in skipped):
+                return False
+            hit = (result.get("budget_exhausted") or 0) > 0 or bool(skipped)
+        if result.get("errors") != 0 or not hit:
+            return False
+        stopped = True
+    return stopped
+
+
 IDENTITY_KEYS = ("model", "weights_fingerprint", "metadata_sha256")
 
 
@@ -690,6 +720,9 @@ def run_pipeline(config, resume=None, run_id=None):
                 manifest["provenance"]["model"] = identity
             finish(stage, "completed", {"endpoint": target.get("endpoint"), "model": target["model"]})
             halted = None
+            if c["orchestration"].get("total_request_budget") and "garak" not in frameworks:
+                # Without Garak nothing is deducted first; the later stages share the whole total as their cap.
+                manifest["budget_share"] = share_budget(c, None)
             for name in frameworks:
                 kept = prior.get(name) == "completed"
                 if kept:
@@ -767,8 +800,11 @@ def run_pipeline(config, resume=None, run_id=None):
         # Setup failure (preparation or target): nothing could be evaluated.
         log.debug("setup failure traceback", exc_info=True)
         manifest.update(status="failed", error_type=type(exc).__name__, error=str(exc))
-        if manifest["stages"] and manifest["stages"][-1]["status"] == "running":
-            finish(manifest["stages"][-1], "failed", error=f"{type(exc).__name__}: {exc}")
+        # The stage that was running when setup failed; on a resume it is not the last entry (the target
+        # stage keeps its earlier place, before the framework stages).
+        running = next((s for s in reversed(manifest["stages"]) if s["status"] == "running"), None)
+        if running:
+            finish(running, "failed", error=f"{type(exc).__name__}: {exc}")
         for name in frameworks:
             if not any(s["name"] == name for s in manifest["stages"]):
                 manifest["stages"].append({"name": name, "status": "not_run", "error": "Setup failed before this stage"})
