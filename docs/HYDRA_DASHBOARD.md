@@ -96,10 +96,12 @@ copied in from elsewhere, another account may have written into a run. The dashb
 indexes only regular files inside a run, an engine run, its launch records and logs, and browser-scan evidence
 (a symbolic link, FIFO or device is refused with a reason, and a launch record can only point at its own log in
 `.hydra-launch`). On Linux and macOS it resumes a run only when you own its folder and `manifest.json`, no other
-account can write them (a group that is your own private group counts as yours), and no other account can write
-the runs directory holding it unless that directory is sticky (`chmod +t`), since otherwise the run folder could
-be swapped for another one. Resuming runs the configuration recorded in that manifest, including the programs it
-names and the endpoint an API key is sent to, so the resume the dashboard starts
+account can write them (a group that is your own private group counts as yours), and the runs directory holding
+it is owned by you or by root and no other account can write it unless it is sticky (`chmod +t`), since otherwise
+the run folder could be swapped for another one. A runs directory owned by another account is refused whatever its
+mode, because its owner can always change it: use a runs directory you own, or have it chowned to you. Resuming
+runs the configuration recorded in that manifest, including the programs it names and the endpoint an API key is
+sent to, so the resume the dashboard starts
 (`badtoken resume --require-trusted`) repeats this check itself and refuses instead of continuing. If you trust
 such a run, check its `manifest.json` and continue it from a shell with `badtoken resume <run>`, which prints a
 warning and continues. On filesystems that have no permission model of their own (WSL's `/mnt/c`, SMB/CIFS

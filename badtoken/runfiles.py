@@ -239,6 +239,9 @@ def _who_can_write(info, me):
                                          ("other accounts", 0o002)) if writable & bit)
 
 
+_OWNER_CAN_REPLACE = "who can replace the run directory whatever its mode"
+
+
 def untrusted(directory):
     """Why a run directory should not be resumed without the user's explicit say-so, or None (POSIX only).
 
@@ -279,8 +282,8 @@ def untrusted(directory):
         else:
             who = "" if info.st_mode & stat.S_ISVTX else _who_can_write(info, me)
             if info.st_uid not in (me, 0):
-                problems.append(f"the runs directory holding it ({parent}) is owned by {_owner(info.st_uid)}, who "
-                                "can replace the run directory")
+                problems.append(f"the runs directory holding it ({parent}) is owned by {_owner(info.st_uid)}, "
+                                + _OWNER_CAN_REPLACE)
             elif who:
                 problems.append(f"the runs directory holding it ({parent}) can be changed by {who} (mode "
                                 f"{stat.S_IMODE(info.st_mode):o}, not sticky), who could replace the run directory "
@@ -296,7 +299,11 @@ def resume_refusal(directory):
     if reason is None:
         return None
     hints = ""
-    if "the runs directory holding it" in reason:
+    if _OWNER_CAN_REPLACE in reason:
+        # Owned by another account: that account can change the folder whatever its mode, so no chmod helps.
+        hints += (" A runs directory owned by another account stays in that account's control whatever its mode: "
+                  "use a runs directory you own, or have this one chowned to you.")
+    elif "the runs directory holding it" in reason:
         hints += (" A shared runs directory is safe for resuming once it is sticky (chmod +t) or writable by you "
                   "alone.")
     if "mode 777" in reason:
