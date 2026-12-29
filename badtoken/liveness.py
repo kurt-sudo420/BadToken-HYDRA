@@ -137,6 +137,23 @@ def _access_denied(pid: int) -> bool:
     return error == ERROR_ACCESS_DENIED
 
 
+def _foreign(pid: int) -> bool:
+    """Whether this account may not signal the process (POSIX): it exists but belongs to another user.
+
+    Such a process is often unreadable too (Linux hidepid hides its /proc entry), so its start time cannot be
+    compared with a record's; a dead run's PID reused by another user's process looks exactly like this.
+    """
+    if sys.platform == "win32":
+        return False  # Windows reports the same case as access denied (see _access_denied)
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def same_host(process: Any) -> bool:
     """Whether a recorded process belongs to this machine and names a usable PID."""
     if not isinstance(process, dict) or process.get("host") != socket.gethostname():
@@ -160,8 +177,9 @@ def _looks_like_badtoken(pid: int) -> bool | None:
 def alive(process: Any) -> bool | None:
     """True/False when it can be told whether a recorded process still runs; None when it cannot.
 
-    None means another machine, a record without a usable PID, or (Windows) a process this
-    account may not open, whose start time therefore cannot be compared. A PID that now
+    None means another machine, a record without a usable PID, or a process of another account
+    (Windows: one this account may not open; Linux and macOS: one it may not signal) whose start
+    time could not be read and therefore cannot be compared. A PID that now
     belongs to a different process (start time differs) counts as not alive.
     """
     if not isinstance(process, dict) or process.get("host") != socket.gethostname():
@@ -181,12 +199,12 @@ def alive(process: Any) -> bool | None:
         if current is None:
             if _exists(pid) is False:
                 return False  # it ended while being checked
-            if _access_denied(pid):
-                # On Windows, a process of another account or a protected one, which is what a crashed run's
+            if _access_denied(pid) or _foreign(pid):
+                # A process of another account (or, on Windows, a protected one), which is what a crashed run's
                 # reused PID usually becomes. Whether it is still the recorded process cannot be told.
                 return None
-            # The process exists and only reading its start time failed (a `ps` timeout on macOS, a /proc
-            # entry that could not be read): a transient failure says nothing about reuse, so it still runs.
+            # A process of this account exists and only reading its start time failed (a `ps` timeout on macOS,
+            # a /proc entry that could not be read): a transient failure says nothing about reuse, so it runs.
             return True
         if current != recorded and _legacy_start(pid) != recorded:
             # A record written before tokens were read in a fixed zone and locale (macOS) still matches the
@@ -195,7 +213,9 @@ def alive(process: Any) -> bool | None:
         return True
     # Older records have no start time: on Linux, a PID that is not even a Python process was reused.
     looks = _looks_like_badtoken(pid)
-    return True if looks is None else looks
+    if looks is None:
+        return None if _foreign(pid) else True
+    return looks
 
 
 def effective_status(manifest: Any) -> str | None:

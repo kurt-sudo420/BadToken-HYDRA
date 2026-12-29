@@ -28,6 +28,16 @@ def write_json(path, value, ensure_ascii=False):
 
 def write_text(path, text):
     """Replace a text file atomically, retrying while Windows readers hold it open."""
+    _replace(path, text, "w", "utf-8")
+
+
+def write_bytes(path, data):
+    """Replace a file atomically with exactly these bytes (no newline translation on Windows), retrying
+    while a Windows reader holds it open."""
+    _replace(path, data, "wb", None)
+
+
+def _replace(path, data, mode, encoding):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # A unique temporary file per write: two writers of one file (threads, or a dashboard and a scan)
@@ -35,8 +45,8 @@ def write_text(path, text):
     handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     temporary = Path(name)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
+        with os.fdopen(handle, mode, encoding=encoding) as stream:
+            stream.write(data)
         try:
             os.chmod(temporary, path.stat().st_mode & 0o777 if path.exists() else _FILE_MODE)
         except OSError:
@@ -56,6 +66,15 @@ def write_text(path, text):
                 temporary.unlink(missing_ok=True)
                 raise
             time.sleep(delay)
+
+
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_cell(value):
+    """A CSV cell for untrusted text: a leading formula character is escaped so spreadsheets show it as text."""
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(FORMULA_PREFIXES) else text
 
 
 def parse_garak_eval(item):

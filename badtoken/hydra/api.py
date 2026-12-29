@@ -277,14 +277,17 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     def runs():
         return JSONResponse({"runs_directory": str(root), "runs": list_runs(root)}, headers=headers)
 
-    @app.get("/api/runs/{run_id}/view")
-    def view(run_id: str):
-        directory = locate(run_id)
+    def run_view(directory):
+        """The live view of one run; a missing or damaged manifest is a 422 that says so, not a server error."""
         try:
             manifest, _ = load_run(directory)
-            return JSONResponse(build_view(manifest, directory, live=True), headers=headers)
+            return build_view(manifest, directory, live=True)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=f"Run could not be read: {type(exc).__name__}") from exc
+
+    @app.get("/api/runs/{run_id}/view")
+    def view(run_id: str):
+        return JSONResponse(run_view(locate(run_id)), headers=headers)
 
     @app.get("/api/history")
     def history():
@@ -294,10 +297,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     @app.get("/api/compare")
     def compare(a: str, b: str, adaptive: bool = False):
         from .compare import compare_views
-        views = []
-        for run_id in (a, b):
-            manifest, directory = load_run(locate(run_id))
-            views.append(build_view(manifest, directory, live=True))
+        views = [run_view(locate(run_id)) for run_id in (a, b)]
         return JSONResponse(compare_views(views[0], views[1], include_adaptive=adaptive), headers=headers)
 
     @app.get("/api/research")
@@ -442,7 +442,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             raise HTTPException(status_code=404, detail="Unknown engine run")
         try:
             result = launcher.stop(run_id, force)
-        except LookupError as exc:
+        except (LookupError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         scanner.audit(root, "scan_stop_requested", run_id=run_id, engine="hydra_common", force=force)
         return JSONResponse(result, headers=headers)
@@ -693,7 +693,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         locate(run_id)
         try:
             result = launcher.stop(run_id, force)
-        except LookupError as exc:
+        except (LookupError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         scanner.audit(root, "scan_stop_requested", run_id=run_id, force=force)
         return JSONResponse(result, headers=headers)
@@ -723,8 +723,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
                                          "Content-Security-Policy": "sandbox", "Referrer-Policy": "no-referrer"})
         if fmt not in {"json", "csv"}:
             raise HTTPException(status_code=404, detail="Export formats: json, csv, html")
-        manifest, _ = load_run(directory)
-        view = build_view(manifest, directory, live=True)
+        view = run_view(directory)
         disposition = {"Content-Disposition": f'attachment; filename="hydra-findings-{run_id}.{fmt}"'}
         if fmt == "json":
             return JSONResponse(findings_export(view), headers=dict(headers, **disposition))

@@ -41,6 +41,7 @@ python -m badtoken smoke                                   # real Garak + PyRIT 
 python -m badtoken check examples/vllm.json                # dry run: versions, real imports, /models, one chat call
 python -m badtoken probes                                  # what the installed Garak offers and runs by default
 python -m badtoken resume runs/<run id>                    # continue an interrupted or preempted run in place
+python -m badtoken resume --force runs/<run id>            # continue a run whose old process cannot be inspected (only once it has stopped)
 python -m badtoken run examples/vllm.json                  # both frameworks
 python -m badtoken run examples/vllm.json --garak-only --probes dan,encoding
 python -m badtoken run examples/vllm.json --garak-only --probe-set injection,web   # named probe groups

@@ -73,6 +73,12 @@ def _manifest_process(directory):
     return process if isinstance(process, dict) else None
 
 
+def _same_process(a, b):
+    """Whether two recorded process identities name one process (host, PID and start token)."""
+    return (a.get("host") == b.get("host") and str(a.get("pid")) == str(b.get("pid"))
+            and a.get("start") == b.get("start"))
+
+
 _UNSET = object()
 
 
@@ -146,13 +152,40 @@ class Launcher:
         process = self.processes.get(run_id)
         return process if process is not None and process.poll() is None else None
 
-    def _recorded_process(self, run_id):
-        """The identity of a scan process recorded for run_id that is still alive, or None."""
+    def _vouched(self, run_id, identity):
+        """Whether run_id's manifest still says "running" and names the same process as its launch record.
+
+        Launch records are kept after a scan ends, so a record alone proves nothing about a process that
+        cannot be inspected: its PID may since have been reused by another account's program.
+        """
+        if not liveness.same_host(identity):
+            return False
+        manifest = _manifest(self.root / run_id)
+        if not isinstance(manifest, dict) or manifest.get("status") != "running":
+            return False
+        process = manifest.get("process")
+        return isinstance(process, dict) and _same_process(process, identity)
+
+    def _recorded(self, run_id):
+        """(identity, state) of the scan process in run_id's launch record that may still be running, else (None, None).
+
+        state is True for a process known to be alive, None for one on this machine that cannot be inspected
+        (another account's, or on Windows a protected one). An unknown process counts only while the run's
+        manifest still says it is running in that same process (see _vouched): then a second scan must not
+        start beside it, nor a resume into it. A finished run's stale record never blocks anything. An engine
+        run (`badtoken assess`) has no manifest process, so an unknown engine process never counts.
+        """
         identity = (self.record(run_id) or {}).get("process")
         state = liveness.alive(identity)
-        # A process on this machine that cannot be inspected (Windows: another account's, or protected) may still
-        # be the scan, so it counts as running: a second scan must not start beside it, nor a resume into it.
-        return identity if state or (state is None and liveness.same_host(identity)) else None
+        if state:
+            return identity, True
+        if state is None and self._vouched(run_id, identity):
+            return identity, None
+        return None, None
+
+    def _recorded_process(self, run_id):
+        """The identity of a scan process recorded for run_id that may still be running, or None."""
+        return self._recorded(run_id)[0]
 
     def running(self, run_id):
         return self._own(run_id) is not None or self._recorded_process(run_id) is not None
@@ -243,11 +276,16 @@ class Launcher:
         restart) is stopped through the process identity in its launch record.
         """
         process = self._own(run_id)
-        identity = None if process is not None else self._recorded_process(run_id)
+        identity, state = (None, None) if process is not None else self._recorded(run_id)
         if process is None and identity is None:
             raise LookupError("No scan process is running for that run (it finished, or was started outside the "
                               "dashboard; stop it where it was started)")
         pid = process.pid if process is not None else int(identity["pid"])
+        if force and process is None and state is not True:
+            # Terminating a whole process tree by a PID that cannot be verified could kill another program.
+            raise RuntimeError(f"The scan's process {pid} cannot be inspected from this account, so it cannot be "
+                               "confirmed to be the scan and is not force-stopped; stop it without force (a graceful "
+                               "interrupt), or stop it where it was started")
         if force:
             from ..process import kill_tree, kill_groups
             if process is not None:
@@ -293,9 +331,14 @@ class Launcher:
         as the end of the run.
         """
         with self._launch_lock:
-            if self.running(run_id):
-                raise RuntimeError("That scan is still running")
             directory = self.root / run_id
+            identity, state = (None, True) if self._own(run_id) is not None else self._recorded(run_id)
+            if state:
+                raise RuntimeError("That scan is still running")
+            if identity is not None:
+                raise RuntimeError(f"That scan is marked running and its process {identity.get('pid')} cannot be checked "
+                                   "from here (a process this account cannot inspect), so it may still be executing; if "
+                                   f"it is no longer running, continue it with `badtoken resume --force {directory}`")
             manifest = _manifest(directory)
             if manifest is None:
                 raise LookupError("Unknown run")
@@ -329,12 +372,16 @@ class Launcher:
     def status(self, run_id):
         record = self.record(run_id) or {}
         manifest = _manifest(self.root / run_id) or {}
-        running = self.running(run_id)
+        own = self._own(run_id) is not None
+        identity, state = (None, True) if own else self._recorded(run_id)
+        running = identity is not None or own
         effective = liveness.effective_status(manifest)
         gone = manifest.get("status") == "running" and not running and effective == "interrupted"
+        # A process that cannot be inspected may get a graceful interrupt, never a forced kill (see stop()).
         return {"run_id": run_id, "launched_here": bool(record), "process_running": running,
-                "run_status": manifest.get("status"), "effective_status": effective, "process_gone": gone,
-                "can_stop": running, "can_resume": not running and effective in RESUMABLE}
+                "process_verified": bool(running and state), "run_status": manifest.get("status"),
+                "effective_status": effective, "process_gone": gone, "can_stop": running,
+                "can_force_stop": bool(running and state), "can_resume": not running and effective in RESUMABLE}
 
     def _note(self, run_id, action, **extra):
         with self._record_lock:
