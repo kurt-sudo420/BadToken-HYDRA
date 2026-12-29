@@ -198,6 +198,9 @@ class PublicProfileOverRedactionTests(unittest.TestCase):
         self.assertEqual(out["findings"][0]["target_model"], "[local path]/llama")
         self.assertEqual(out["headline"], "[local path]/llama followed hidden instructions")
         self.assertNotIn("kurt", json.dumps(out))
+        # A degenerate model "path" never rewrites the rest of the report.
+        out = pdf.redact({"run": {"target": {"model": "~"}}, "note": "a ~ b"}, "public")
+        self.assertEqual(out["note"], "a ~ b")
 
     def test_keys_that_scrub_to_the_same_text_are_all_kept(self):
         from badtoken.hydra import pdf

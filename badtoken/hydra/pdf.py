@@ -217,7 +217,9 @@ def _model_name_only(view):
         model = holder.get(field)
         if isinstance(model, str) and re.match(r"^(?:/|~|[A-Za-z]:[\\/]|\\\\|file:)", model):
             name = re.split(r"[\\/]", model.rstrip("\\/"))[-1]
-            holder[field] = replaced[model] = f"[local path]/{name}" if name else "[local path]"
+            holder[field] = short = f"[local path]/{name}" if name else "[local path]"
+            if len(model) > 3 and name and model != name:
+                replaced[model] = short  # never a bare "/" or "~", which would rewrite all other text
     return sorted(replaced.items(), key=lambda pair: len(pair[0]), reverse=True)
 
 
