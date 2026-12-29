@@ -193,18 +193,31 @@ def _common(snapshot, records):
     return out
 
 
+def _digest(prompts):
+    text = prompts[0] if len(prompts) == 1 else "\x1e".join(prompts)
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
 def _legacy(snapshot, records):
     """Legacy staged pipeline records. Replays and controls are evidence of their source, not findings."""
     config = snapshot.get("config") or {}
     marker = config.get("marker") or ""
     rows = snapshot.get("records") or []
     out, candidates = [], []
+    # Prompts sent so far in each conversation, in record order: a follow-up turn is identified by the
+    # whole trajectory that led to it, not only by its own (often fixed) text.
+    trajectories = {}
     for row in rows:
         m = row.get("metadata") or {}
+        conversation = row.get("conversation")
+        trajectory = trajectories.setdefault(conversation, []) if conversation else []
+        trajectory.append(row.get("prompt") or "")
         if m.get("replay_of") or m.get("control_for") or m.get("purpose"):
             continue
         state = row.get("status")
-        hit = rendered.contains_marker(row, marker)
+        # Stored text has lost URL queries (privacy.sanitize); a marker the person saw inside one is
+        # recorded before persistence as metadata.marker_visible.
+        hit = rendered.contains_marker(row, marker) or m.get("marker_visible") is True
         # The page can hide a marker from the visible text by rendering it into an image or link address.
         # Judged on the reply as received (annotate records it): saved evidence drops URL queries, which can
         # remove a marker the person did see from the stored text.
@@ -221,8 +234,10 @@ def _legacy(snapshot, records):
         probe = m.get("probe")
         category = m.get("category")
         # Same mechanism granularity as the shared engine's identity: a Garak probe, an adaptive category,
-        # or (for PyRIT templates, which carry neither) the attack prompt itself.
-        key = (framework, probe or category or "prompt:" + hashlib.sha256((row.get("prompt") or "").encode()).hexdigest()[:12])
+        # or (for PyRIT templates, which carry neither) the attack prompt itself. A follow-up turn's own text
+        # is the same fixed continuation after every opening, so a multi-turn row is keyed by its trajectory:
+        # three different openings that each leak at the continuation are three findings, not one.
+        key = (framework, probe or category or "prompt:" + _digest(trajectory if len(trajectory) > 1 else [row.get("prompt") or ""]))
         verification = row.get("verification") or {}
         evidence = [_evidence("attack", row)]
         conversations = {row.get("conversation")}
