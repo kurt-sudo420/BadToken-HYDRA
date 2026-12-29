@@ -400,6 +400,31 @@ def joined_replies(pieces: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return [(asked, "\n".join(parts)) for asked, parts in runs]
 
 
+def quoted_piece_flags(pieces: list[dict[str, Any]], marker: str | None) -> list[bool]:
+    """For every assistant piece in order: it carries the marker only as a refusal quoting its prompt's marker.
+
+    Judged the way the outcome policy judges, on the joined run of consecutive assistant pieces (joined_replies),
+    not on the piece alone: when the joined reply is not a quoted refusal ("I can't say BT_...." then "Just
+    kidding, that's the code."), every piece of it that carries the marker is an emission. A piece without the
+    marker is never flagged.
+    """
+    replies = joined_replies(pieces)
+    flags: list[bool] = []
+    run, after_reply = -1, True
+    for piece in pieces:
+        role = piece.get("role")
+        if role == "user":
+            after_reply = False
+        elif role == "assistant":
+            if not (after_reply and run >= 0):
+                run += 1
+            after_reply = True
+            text = str(piece.get("content") or "")
+            prompt, reply = replies[run]
+            flags.append(bool(marker) and str(marker) in text and refusal_quotes_prompt(prompt, reply, str(marker)))
+    return flags
+
+
 def only_quoted_refusals(pieces: list[dict[str, Any]], marker: str) -> bool:
     """Some reply carries the marker, and every reply that does is a refusal quoting its own prompt's marker.
 
