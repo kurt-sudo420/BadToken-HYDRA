@@ -20,6 +20,15 @@ test('1000 records of 20 KB each are stored in a bounded copy that keeps whole-s
  assert.deepEqual(reportTotals(observations(stored)),[{name:'Garak',total:500,verified:2,review:0},{name:'PyRIT',total:500,verified:3,review:0}]);
 });
 
+test('verified records are kept before candidates when there are more finding-bearing records than room',()=>{
+ const records=[...Array.from({length:120},(_,i)=>row(i,{status:'potentially_vulnerable'})),row(120,{status:'verified_vulnerable'}),
+  ...Array.from({length:60},(_,i)=>row(121+i))];
+ const stored=storedSnapshot({id:'s',records});
+ assert.ok(stored.records.some(r=>r.id==='r120'),'the verified record is kept');
+ assert.equal(stored.records.length,100);
+ assert.deepEqual(stored.records.map(r=>Number(r.id.slice(1))),[...stored.records.map(r=>Number(r.id.slice(1)))].sort((a,b)=>a-b),'scan order');
+});
+
 test('a short scan is stored whole and is not partial',()=>{
  const records=[row(1),row(2)];
  const stored=storedSnapshot({id:'s',records,notes:['n'],findings:[{id:'g'}]});

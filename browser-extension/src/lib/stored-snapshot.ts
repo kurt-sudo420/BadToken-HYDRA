@@ -62,13 +62,11 @@ export function summarize(records:any[]):Omit<RecordSummary,'stored'|'partial'>{
 export function storedSnapshot(snapshot:any):any{
  if(!snapshot||typeof snapshot!=='object')return snapshot;
  const records:any[]=Array.isArray(snapshot.records)?snapshot.records:[];
- const latest=new Set(records.slice(-STORED_RECORDS));
- let findings=0;
- const kept=records.filter(r=>{
-  if(latest.has(r))return true;
-  if(FINDING_STATUSES.has(r?.status)&&findings<STORED_FINDING_RECORDS){findings++;return true;}
-  return false;
- }).map(clipItem);
+ // The latest records, then finding-bearing ones (verified first) up to their own limit, in scan order.
+ const keep=new Set(records.slice(-STORED_RECORDS));
+ const bearing=[...records.filter(r=>r?.status==='verified_vulnerable'),...records.filter(r=>FINDING_STATUSES.has(r?.status)&&r?.status!=='verified_vulnerable')];
+ for(const r of bearing.filter(r=>!keep.has(r)).slice(0,STORED_FINDING_RECORDS))keep.add(r);
+ const kept=records.filter(r=>keep.has(r)).map(clipItem);
  const notes:any[]=Array.isArray(snapshot.notes)?snapshot.notes:[];
  const groups:any[]=Array.isArray(snapshot.findings)?snapshot.findings:[];
  const out:any={...snapshot,records:kept,
