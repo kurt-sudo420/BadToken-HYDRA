@@ -67,6 +67,13 @@ def _manifest(directory):
         return None
 
 
+def _taken_over(directory, pid):
+    """Whether the run's manifest names process `pid` as the one executing it."""
+    manifest = _manifest(directory)
+    process = manifest.get("process") if isinstance(manifest, dict) else None
+    return isinstance(process, dict) and process.get("pid") == pid
+
+
 class Launcher:
     """Starts, stops and resumes dashboard scans in one runs directory.
 
@@ -81,7 +88,9 @@ class Launcher:
         self.root = Path(root).resolve()
         self.python = python or sys.executable
         self.processes = {}
-        self._stop_requested: set[str] = set()
+        # Interrupts already sent, keyed by (run_id, pid, start token): a second interrupt to the same
+        # process can abort its evidence consolidation, but a resumed run is a different process.
+        self._stop_requested: set = set()
         self._stop_lock = threading.Lock()
         # Check-then-spawn must be atomic: request handlers run in a thread pool.
         self._launch_lock = threading.Lock()
@@ -104,7 +113,8 @@ class Launcher:
         log_path = self.root / LAUNCH_DIR / f"{run_id}.{log_name}.log"
         stop = self._stop_path(run_id)
         stop.unlink(missing_ok=True)  # a stop request belongs to the process it was sent to
-        self._stop_requested.discard(run_id)
+        with self._stop_lock:
+            self._stop_requested = {key for key in self._stop_requested if key[0] != run_id}
         # The child runs in the runs directory; make it import this same badtoken, installed or not.
         package_root = str(Path(__file__).resolve().parents[2])
         path = os.pathsep.join(p for p in (package_root, os.environ.get("PYTHONPATH")) if p)
@@ -236,8 +246,10 @@ class Launcher:
             return {"run_id": run_id, "signal": "terminate", "pid": pid}
         # Use one interrupt mechanism, not both: a second KeyboardInterrupt
         # can abort the pipeline's evidence consolidation and child cleanup.
+        start = identity.get("start") if identity is not None else liveness.start_token(pid)
+        key = (run_id, pid, start)
         with self._stop_lock:
-            if run_id not in self._stop_requested:
+            if key not in self._stop_requested:
                 delivered = False
                 if sys.platform != "win32":
                     try:
@@ -247,15 +259,20 @@ class Launcher:
                         pass
                 if not delivered:
                     self._stop_path(run_id).write_text(now(), encoding="utf-8")
-                self._stop_requested.add(run_id)
+                self._stop_requested.add(key)
                 self._note(run_id, "stop")
         return {"run_id": run_id, "signal": "interrupt", "pid": pid}
 
-    def resume(self, run_id, retry_failed=False):
+    def resume(self, run_id, retry_failed=False, wait=20.0):
         """Continue an interrupted, failed or partial run in place with `badtoken resume`.
 
         A run still marked "running" whose process is known to be gone (killed, out of memory, a reboot)
         is resumable too: `badtoken resume` checks the same process identity before it continues.
+
+        Like start(), this returns once the resumed process has taken the run over (its manifest names
+        the new process, which happens after it has appended run_resumed to the event log), so a
+        dashboard that reconnects to the event stream at once does not read the earlier run_finished
+        as the end of the run.
         """
         with self._launch_lock:
             if self.running(run_id):
@@ -275,6 +292,13 @@ class Launcher:
             process, log_path = self._spawn(run_id, command, "resume")
             self._set_process(run_id, process)
             self._note(run_id, "resume", pid=process.pid, log=str(log_path))
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline and process.poll() is None and not _taken_over(directory, process.pid):
+            time.sleep(0.1)
+        if process.poll() not in (None, 0) and not _taken_over(directory, process.pid):
+            from ..process import tail
+            raise RuntimeError(f"The resume process exited before continuing the run (status {process.returncode}):\n"
+                               + tail(log_path))
         return {"run_id": run_id, "pid": process.pid, "log": str(log_path)}
 
     def status(self, run_id):

@@ -81,7 +81,7 @@ async def event_stream(directory, after=0, poll=POLL_SECONDS, heartbeat=HEARTBEA
             if is_disconnected is not None and await is_disconnected():
                 return
             continue
-        if finished or _manifest_done(directory):
+        if (finished or _manifest_done(directory)) and not await asyncio.to_thread(_launch_alive, directory):
             yield "event: end\ndata: {}\n\n"
             return
         if is_disconnected is not None and await is_disconnected():
@@ -91,6 +91,24 @@ async def event_stream(directory, after=0, poll=POLL_SECONDS, heartbeat=HEARTBEA
         if idle >= heartbeat:
             idle = 0.0
             yield ": keep-alive\n\n"
+
+
+def _launch_alive(directory):
+    """Whether a dashboard-launched process for this run (a scan or a resume) is still running.
+
+    A resume appends to the same event log after the earlier run_finished; until the resumed process has
+    written run_resumed, the log and the manifest both still read as finished. While the launch record's
+    process is alive the run is not over, so the stream keeps waiting instead of ending early.
+    """
+    from ..liveness import alive
+    from .launcher import LAUNCH_DIR
+    directory = Path(directory)
+    record = directory.parent / LAUNCH_DIR / f"{directory.name}.json"
+    try:
+        process = json.loads(record.read_text(encoding="utf-8")).get("process")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return alive(process) is True
 
 
 def _manifest_done(directory):
