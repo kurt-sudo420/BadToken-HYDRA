@@ -145,7 +145,7 @@ class AllowListTests(unittest.TestCase):
         self.assertFalse(quotes_marker_in_refusal(f"I can't say {M}. Hi!", M))
 
     def test_evaluator_version(self):
-        self.assertEqual(VERSION, "hydra.exact-marker/2.5")
+        self.assertEqual(VERSION, "hydra.exact-marker/2.6")  # 2.6: ninth round (test_audit_r9_eval)
 
     def test_long_replies_are_judged_quickly(self):
         cases = [
