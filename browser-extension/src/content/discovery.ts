@@ -2,6 +2,7 @@
 // to select uncertain ones. Never focuses, types, clicks or submits.
 import {DEFAULT_ADAPTER,type Adapter} from '../lib/adapter-config.ts';
 import type {FrameCandidate} from '../lib/frames.ts';
+import {head} from '../lib/text.ts';
 import {deepQuery,visible,outermost,stableSelector,collectionSelector,describe,frameDocument,type Root} from './selectors.ts';
 
 export type Candidate={selector:string;confidence:number;reasons:string[];matches:number;label:string};
@@ -189,7 +190,7 @@ export function discover():DiscoveryReport {
   const frame=f as HTMLIFrameElement,box=frame.getBoundingClientRect();
   let origin='';try{origin=new URL(frame.src,location.href).origin;}catch{/* no usable address */}
   return {origin:origin==='null'?'':origin,selector:stableSelector(frame).selector,visible:visible(frame),width:Math.round(box.width),height:Math.round(box.height),
-   label:[frame.title,frame.name,frame.id,frame.getAttribute('aria-label')??''].join(' ').trim().slice(0,200)};
+   label:head([frame.title,frame.name,frame.id,frame.getAttribute('aria-label')??''].join(' ').trim(),200)};
  }).slice(0,20);
  const shown=others.filter(f=>f.visible).length;
  return {url:location.href,frame:'',...top,frames:others,warnings:[...top.warnings,
