@@ -70,3 +70,9 @@ test('the panel uses the shared session decisions, not a private copy',()=>{
  assert.match(panel,/pairingBlocked\(latest,key\)/);
  assert.match(panel,/restorePlan\(session\)/);
 });
+
+test('while no chatbot tab is detected the panel looks again, so a tab switch during startup is not missed',()=>{
+ const panel=readFileSync(new URL('../src/panel.tsx',import.meta.url),'utf8');
+ assert.match(panel,/const CANDIDATE_RECHECK_MS=1000;/);
+ assert.match(panel,/useEffect\(\(\)=>\{if\(candidate\)return;const t=setInterval\(\(\)=>\{void refreshCandidate\(\);\},CANDIDATE_RECHECK_MS\);return\(\)=>clearInterval\(t\);\},\[candidate\]\);/);
+});

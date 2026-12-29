@@ -70,6 +70,7 @@ function learnedChange(a:Adapter,r:any):Partial<Adapter>{
  change.timeout_ms=Math.min(300000,Math.max(a.timeout_ms,120000,Math.ceil(r.elapsed_ms*15/1000)*1000));
  return change;
 }
+const CANDIDATE_RECHECK_MS=1000;
 function App(){
  const [page_,setPage]=useState<Tab>('Passive'),[port,setPort]=useState(8766),[token,setToken]=useState(''),[connected,setConnected]=useState(false),[caps,setCaps]=useState<any>();
  const [error,setError]=useState<Diagnostic|null>(null),[recovery,setRecovery]=useState(''),[busy,setBusy]=useState(false),[candidate,setCandidate]=useState<chrome.tabs.Tab>();
@@ -140,6 +141,9 @@ function App(){
   if(generation===discoveryGeneration.current){candidateRef.current=found;setCandidate(found);}
   return generation===discoveryGeneration.current?found:undefined;
  }
+ // A tab switch that lands while the panel is starting can raise no event the panel sees yet, which left
+ // "No chatbot tab detected" until the next switch. While nothing is detected, look again each second.
+ useEffect(()=>{if(candidate)return;const t=setInterval(()=>{void refreshCandidate();},CANDIDATE_RECHECK_MS);return()=>clearInterval(t);},[candidate]);
  async function detectActiveTab(){
   // Request only tab metadata, from an explicit user gesture; site access is separate.
   if(!await chrome.permissions.request({permissions:['tabs']}))throw new HydraError('SITE_PERMISSION','Tab discovery permission was declined. No site access was granted.');
