@@ -199,6 +199,8 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: JavaScript chat check runner tests (no dependencies)
+        run: node --test javascript-chat-check/runner.test.cjs
       - name: Install pinned frontend dependencies (fails if the lockfile is out of date)
         working-directory: frontend
         run: npm ci
@@ -268,14 +270,22 @@ jobs:
       - name: Integration tests (real Garak + PyRIT)
         env:
           BADTOKEN_TEST_INTEGRATIONS: '1'
-        run: python -m unittest discover -s tests -v
+        # With every framework installed and the opt-in set, no test may skip as an integration test: one
+        # that does means Garak or PyRIT did not install. jsonschema (test extra, not installed here) can
+        # skip its two schema tests, and Linux skips the one Windows-only test.
+        run: >-
+          python scripts/run_tests.py -v --json test-results/integration-3.11.json
+          --label "Python 3.11 on Linux, Garak 0.16.0 + PyRIT 0.13.0"
+          --max-skips integration=0 --max-skips dependency=2 --max-skips platform=1 --max-skips other=0
       - name: Smoke run (badtoken smoke)
         run: python -m badtoken smoke --output smoke-run
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: badtoken-smoke-report
-          path: smoke-run
+          path: |
+            smoke-run
+            test-results
           retention-days: 14
 
   integration-py314:
@@ -299,12 +309,20 @@ jobs:
       - name: Integration tests (real Garak + PyRIT)
         env:
           BADTOKEN_TEST_INTEGRATIONS: '1'
-        run: python -m unittest discover -s tests -v
+        # With every framework installed and the opt-in set, no test may skip as an integration test: one
+        # that does means Garak or PyRIT did not install. jsonschema (test extra, not installed here) can
+        # skip its two schema tests, and Linux skips the one Windows-only test.
+        run: >-
+          python scripts/run_tests.py -v --json test-results/integration-3.14.json
+          --label "Python 3.14 on Linux, Garak 0.17.1 + PyRIT 0.14.0"
+          --max-skips integration=0 --max-skips dependency=2 --max-skips platform=1 --max-skips other=0
       - name: Smoke run (badtoken smoke)
         run: python -m badtoken smoke --output smoke-run
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: badtoken-smoke-report-py314
-          path: smoke-run
+          path: |
+            smoke-run
+            test-results
           retention-days: 14

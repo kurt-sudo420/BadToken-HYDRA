@@ -64,10 +64,24 @@ def start_token(pid: int) -> str | None:
                 stat = handle.read()
             # Field 22 (start time in clock ticks); the command name in field 2 may contain spaces.
             return stat.rsplit(")", 1)[1].split()[19]
-        result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
-                                timeout=5, check=False, env=dict(os.environ, **PS_ENVIRONMENT))
-        return result.stdout.strip() or None
+        return _ps_start(pid, dict(os.environ, **PS_ENVIRONMENT))
     except (OSError, IndexError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _ps_start(pid: int, environment: dict[str, str]) -> str | None:
+    result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                            timeout=5, check=False, env=environment)
+    return result.stdout.strip() or None
+
+
+def _legacy_start(pid: int) -> str | None:
+    """The start token as recorded before PS_ENVIRONMENT existed: `ps` in the caller's own zone and locale."""
+    if sys.platform == "win32" or sys.platform.startswith("linux"):
+        return None  # these platforms' tokens never depended on the environment
+    try:
+        return _ps_start(pid, dict(os.environ))
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
 
@@ -139,8 +153,15 @@ def alive(process: Any) -> bool | None:
     recorded = process.get("start")
     if recorded:
         current = start_token(pid)
-        if current is not None and current != recorded:
-            return False  # the PID was reused by another process
+        if current is None:
+            # The PID exists but its start time cannot be read: on Windows, a process of another account or a
+            # protected one, which is what a crashed run's reused PID usually becomes. Whether it is still the
+            # recorded process cannot be told, so this is unknown rather than alive.
+            return False if _exists(pid) is False else None
+        if current != recorded and _legacy_start(pid) != recorded:
+            # A record written before tokens were read in a fixed zone and locale (macOS) still matches the
+            # same process read the old way; any other difference means the PID was reused.
+            return False
         return True
     # Older records have no start time: on Linux, a PID that is not even a Python process was reused.
     looks = _looks_like_badtoken(pid)

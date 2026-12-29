@@ -177,6 +177,19 @@ def markdown(summary: dict, label: str, problems: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _use_checkout() -> None:
+    """Make this checkout's badtoken importable when the package is not installed.
+
+    The tests, and the Python children some of them start, then import the same sources as an
+    editable install would. An installed badtoken is left in charge.
+    """
+    import importlib.util
+    if importlib.util.find_spec("badtoken") is not None:
+        return
+    sys.path.insert(0, str(ROOT))
+    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (str(ROOT), os.environ.get("PYTHONPATH")) if p)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("-s", "--start", default="tests", help="directory to discover tests in (default: tests)")
@@ -190,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="fail when more than N tests skip for this category (or 'total')")
     args = parser.parse_args(argv)
     budget = parse_budget(args.max_skips)
+    _use_checkout()
 
     start = Path(args.start)
     if not start.is_absolute():

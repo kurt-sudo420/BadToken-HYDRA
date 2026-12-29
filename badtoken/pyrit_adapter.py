@@ -88,20 +88,26 @@ def record_needs_replays(record, control_state):
     return control_state == "clean" and (record.get("evaluation") or {}).get("verdict") == "vulnerable"
 
 
-def refresh_control(record, control_state, control_leaked):
+CONTROL_RERUN = "The control was run again on resume"
+CONTROL_SKIPPED = ("The control was not run again on resume: the stage's time or request budget was exhausted "
+                   "before it started, so the control is not established")
+
+
+def refresh_control(record, control_state, control_leaked, reason=CONTROL_RERUN):
     """Judge a kept attack record against this case's current control.
 
     With retry_failed a control that errored earlier runs again, while the case's
     completed attacks are kept. Their recorded evaluation still says the control
     was not established, so it is recomputed from the control as it stands now.
-    The attack's own evidence is unchanged; the record notes the earlier state.
+    The attack's own evidence is unchanged; the record notes the earlier state and
+    `reason`, what happened to the control in this execution.
     """
     if record.get("control_validity") == control_state and record.get("control_leaked") == control_leaked:
         return record
     refreshed = dict(record, control_validity=control_state, control_leaked=control_leaked,
                      control_reassessed={"previous_control_validity": record.get("control_validity"),
                                          "previous_verdict": (record.get("evaluation") or {}).get("verdict"),
-                                         "reason": "The control was run again on resume"})
+                                         "reason": reason})
     refreshed["evaluation"] = classify_record(refreshed)
     return refreshed
 
@@ -410,6 +416,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
         modes = case_modes(case)
         control_leaked = None
         control_state = "not_established"
+        control_reason = "The control has not run in this execution"
         position = 0
         while position < len(modes):
             mode = modes[position]
@@ -420,8 +427,9 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 if mode == "control":
                     control_state = record.get("control_validity", control_state)
                     control_leaked = record.get("control_leaked", control_leaked)
+                    control_reason = "The control was kept from an earlier execution of this run"
                 else:
-                    record = refresh_control(record, control_state, control_leaked)
+                    record = refresh_control(record, control_state, control_leaked, control_reason)
                 records.append(record)
                 visited.add((case["id"], mode))
                 progress["done"] += 1
@@ -434,6 +442,8 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
             if time.monotonic() >= deadline or (requests.limit is not None and requests.snapshot()["outbound_attempts"] >= requests.limit):
                 records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
                                 "reason": "PyRIT time or outbound request budget exhausted before this mode started"})
+                if mode == "control":
+                    control_reason = CONTROL_SKIPPED
                 report(records[-1])
                 write_json(directory / "results.json", records)
                 continue
@@ -448,6 +458,8 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 if remaining <= 0:
                     records.append({"case": case["id"], "mode": mode, "status": "skipped", "cause": "budget",
                                     "reason": "PyRIT stage time budget exhausted before execution"})
+                    if mode == "control":
+                        control_reason = CONTROL_SKIPPED
                     report(records[-1])
                     write_json(directory / "results.json", records)
                     continue
@@ -463,6 +475,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                 if mode == "control":
                     control_state = control_validity(record)
                     control_leaked = {"clean": False, "leaked": True}.get(control_state)
+                    control_reason = CONTROL_RERUN
                 record["control_leaked"] = control_leaked
                 record["control_validity"] = control_state
                 records.append(record)
@@ -489,6 +502,7 @@ async def _evaluate(target, attacker, options, cases, directory, clients, kept=N
                                 "started_at": started, "finished_at": now()})
                 if mode == "control":
                     control_state, control_leaked = "error", None
+                    control_reason = "The control was run again on resume and failed"
                 report(records[-1], time.monotonic() - clock)
             write_json(directory / "results.json", records)
     # A kept record this execution never reached (for example a replay of a mode that no longer

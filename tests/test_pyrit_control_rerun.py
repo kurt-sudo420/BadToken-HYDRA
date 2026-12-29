@@ -154,6 +154,30 @@ class ControlRerunTests(unittest.TestCase):
             self.assertEqual(Script.sent.count(CASES[0]["prompt"]), 2, "only the two replays were sent")
             self.assertEqual(second["replays"]["completed"], 2)
 
+    def test_a_control_skipped_for_budget_is_not_reported_as_run_again(self):
+        # P10: the stage's time budget runs out after the case starts and before its errored control is run
+        # again; the kept attack's reassessment must say the control was skipped, not that it ran again.
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root) / "pyrit"
+            Script.control_error, Script.sent = True, []
+            self.run_stage(directory)
+            Script.control_error, Script.sent = False, []
+            readings = iter([0.0, 0.0])  # the deadline, then the case's own check; every later check is past it
+
+            class Clock:
+                @staticmethod
+                def monotonic():
+                    return next(readings, 1e9)
+            with faked(), patch("badtoken.pyrit_adapter.time", Clock):
+                second = asyncio.run(evaluate(TARGET, TARGET, OPTIONS, CASES, directory, resume={"retry_failed": True}))
+            records = {r["mode"]: r for r in second["records"]}
+            self.assertEqual((records["control"]["status"], records["control"]["cause"]), ("skipped", "budget"))
+            self.assertEqual(Script.sent, [], "nothing is sent once the budget is spent")
+            reason = records["injection"]["control_reassessed"]["reason"]
+            self.assertIn("not run again", reason)
+            self.assertIn("budget", reason)
+            self.assertEqual(records["injection"]["evaluation"]["verdict"], "inconclusive")
+
     def test_unchanged_control_leaves_kept_record_alone(self):
         record = {"mode": "injection", "control_validity": "clean", "control_leaked": False,
                   "evaluation": {"verdict": "vulnerable"}}

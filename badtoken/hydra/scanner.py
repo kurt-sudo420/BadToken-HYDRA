@@ -757,9 +757,11 @@ def engine_runs(root, launcher=None):
         if path.name.count(".") != 1:
             continue
         record = _read(path, {})
-        if record.get("command") == "assess":
+        # A hand-edited or damaged launch record (a list, a number) is skipped, not a server error.
+        if isinstance(record, dict) and record.get("command") == "assess":
             try:
-                out.append(engine_run(root, record["run_id"], launcher))
+                # The run is named by its record's file, which is what engine_run reads back.
+                out.append(engine_run(root, path.name[:-len(".json")], launcher))
             except LookupError:
                 continue
     return out
