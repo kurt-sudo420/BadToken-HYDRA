@@ -16,23 +16,32 @@ from typing import Any
 
 STILL_ACTIVE = 259
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+ERROR_ACCESS_DENIED = 5
+# `ps -o lstart` prints local time in the locale's words; a fixed zone and locale make the same
+# process give the same start token to every caller (a dashboard, a resume, another account's shell).
+PS_ENVIRONMENT = {"TZ": "UTC0", "LC_ALL": "C"}
 
 
 def _windows_process(pid: int):
-    """(handle, kernel32) for a process on Windows, or (None, kernel32) when it does not exist."""
+    """(handle, kernel32, error) for a process on Windows; handle is None when it cannot be opened.
+
+    error is the Windows error code from OpenProcess (ERROR_ACCESS_DENIED for a process that exists but
+    belongs to another account or is protected), or 0.
+    """
     import ctypes
     from ctypes import wintypes
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    return handle or None, kernel32
+    error = 0 if handle else ctypes.get_last_error()  # type: ignore[attr-defined]
+    return handle or None, kernel32, error
 
 
 def _windows_start(pid: int) -> str | None:
     import ctypes
     from ctypes import wintypes
-    handle, kernel32 = _windows_process(pid)
+    handle, kernel32, _ = _windows_process(pid)
     if handle is None:
         return None
     try:
@@ -51,11 +60,12 @@ def start_token(pid: int) -> str | None:
         if sys.platform == "win32":
             return _windows_start(pid)
         if sys.platform.startswith("linux"):
-            stat = open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace").read()
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as handle:
+                stat = handle.read()
             # Field 22 (start time in clock ticks); the command name in field 2 may contain spaces.
             return stat.rsplit(")", 1)[1].split()[19]
         result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
-                                timeout=5, check=False)
+                                timeout=5, check=False, env=dict(os.environ, **PS_ENVIRONMENT))
         return result.stdout.strip() or None
     except (OSError, IndexError, ValueError, subprocess.SubprocessError):
         return None
@@ -71,9 +81,10 @@ def _exists(pid: int) -> bool | None:
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
-        handle, kernel32 = _windows_process(pid)
+        handle, kernel32, error = _windows_process(pid)
         if handle is None:
-            return False
+            # Access denied means the process exists (another account's, or a protected one).
+            return True if error == ERROR_ACCESS_DENIED else False
         try:
             code = wintypes.DWORD()
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
@@ -91,7 +102,8 @@ def _exists(pid: int) -> bool | None:
         return None
     try:
         # A zombie has exited and only waits to be reaped (common in containers without an init).
-        state = open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace").read().rsplit(")", 1)[1].split()[0]
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as handle:
+            state = handle.read().rsplit(")", 1)[1].split()[0]
         return state != "Z"
     except (OSError, IndexError):
         return True
@@ -99,7 +111,8 @@ def _exists(pid: int) -> bool | None:
 
 def _looks_like_badtoken(pid: int) -> bool | None:
     try:
-        command = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            command = handle.read().replace(b"\0", b" ").decode("utf-8", "replace")
     except OSError:
         return None
     command = command.lower()
