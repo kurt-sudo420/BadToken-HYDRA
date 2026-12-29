@@ -695,7 +695,13 @@ class Engine:
                 rows = json.loads((Path(attempt["directory"]) / "results.json").read_text(encoding="utf-8"))
                 record = next((r for r in rows if r.get("mode") == attempt["mode"]), None)
                 control = next((r for r in rows if r.get("mode") == "control"), None)
-                if control and attempt["objective_id"] not in self.controls and control.get("status") == "completed":
+                objective = self.objectives.get(attempt["finding_id"]) or {}
+                marker = (objective.get("success_condition") or {}).get("marker")
+                # With objectives.seed null a resumed plan draws new markers: a control that ran for the old
+                # marker says nothing about the new one, so it is not reused.
+                same_marker = not control or not control.get("marker") or not marker or control["marker"] == marker
+                if control and same_marker and attempt["objective_id"] not in self.controls \
+                        and control.get("status") == "completed":
                     self.controls[attempt["objective_id"]] = {"record": control, "validity": control_validity(control),
                                                               "attempt": attempt["id"]}
             attempt = dict(attempt, record=record)
