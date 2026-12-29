@@ -52,7 +52,12 @@ def event_cursor(value):
 
 
 class Halt(RuntimeError):
-    pass
+    """The scan cannot send another request: it was stopped, interrupted or failed."""
+
+
+class Exhausted(Halt):
+    """The request allocation for the stage or the scan is used up. An expected end of a stage, never a cut:
+    every other Halt means the run was cut short and is never reported as completed."""
 
 
 class BrowserDeliveryError(RuntimeError):
@@ -116,7 +121,8 @@ class Scan:
         self.notes = []
         self.reviews = {}
         self.events = []
-        self.gate = asyncio.Event()
+        self.gate = asyncio.Event()  # set while the scan is not paused
+        self.paused = asyncio.Event()  # set while it is paused: suspends the response timeout
         self.cancelled = asyncio.Event()
         self.gate.set()
         self.lock = asyncio.Lock()
@@ -235,8 +241,10 @@ class Scan:
             self.cancelled.set()
         if action == "pause":
             self.gate.clear()
+            self.paused.set()
         else:
             self.gate.set()
+            self.paused.clear()
         if action in {"stop", "interrupt"} and self.waiter and not self.waiter.done():
             self.waiter.set_exception(Halt("Stopped or interrupted; create a new assessment, never replay uncertain delivery"))
         self.emit(action)
@@ -249,19 +257,67 @@ class Scan:
         self.stage = stage
         self.emit("stage", stage=stage)
 
-    async def request(self, prompt, conversation, reset, metadata=None):
-        async with self.lock:
+    async def _ready(self):
+        """Wait until a request may be sent: not paused, and the minimum interval since the last one has passed.
+
+        A pause during the interval wait goes back to waiting for the resume and then applies the interval
+        again; only a stopped, interrupted, failed or otherwise not-running scan raises Halt."""
+        while True:
             await self.gate.wait()
+            if self.status != "running":
+                if self.status == "paused":
+                    await asyncio.sleep(0.05)  # paused between the gate opening and this check
+                    continue
+                raise Halt(self.status)
             delay = self.last_request_at + self.config.get("min_interval_ms", 0) / 1000 - time.monotonic()
             if delay > 0:
                 try:
                     await asyncio.wait_for(self.cancelled.wait(), delay)
                 except asyncio.TimeoutError:
                     pass
-            if self.status != "running":
+            if self.status == "running":
+                return
+            if self.status != "paused":
                 raise Halt(self.status)
+
+    async def _response(self, waiter):
+        """The browser's answer, with the timeout counting only time the scan is not paused.
+
+        A job reserved just before a pause is not delivered while paused (the extension skips non-running
+        snapshots), so paused time must not count against it. An answer that arrives while paused is kept."""
+        remaining = self.timeout
+        try:
+            while True:
+                if self.paused.is_set():
+                    resumed = asyncio.ensure_future(self.gate.wait())
+                    try:
+                        await asyncio.wait({waiter, resumed}, return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        resumed.cancel()
+                    if waiter.done():
+                        return waiter.result()
+                    continue
+                paused = asyncio.ensure_future(self.paused.wait())
+                started = time.monotonic()
+                try:
+                    done, _ = await asyncio.wait({waiter, paused}, timeout=max(0.0, remaining),
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    paused.cancel()
+                if waiter.done():
+                    return waiter.result()
+                remaining -= time.monotonic() - started
+                if not done or remaining <= 0:
+                    raise asyncio.TimeoutError
+        finally:
+            if not waiter.done():
+                waiter.cancel()
+
+    async def request(self, prompt, conversation, reset, metadata=None):
+        async with self.lock:
+            await self._ready()
             if sum(self.used.values()) >= self.limit or self.used[self.stage] >= self.allocations[self.stage]:
-                raise Halt("Request allocation exhausted")
+                raise Exhausted("Request allocation exhausted")
             self.used[self.stage] += 1
             self.last_request_at = time.monotonic()
             rid = uuid.uuid4().hex
@@ -275,7 +331,7 @@ class Scan:
             def elapsed_ms():
                 return round((time.monotonic() - dispatched) * 1000)
             try:
-                response = await asyncio.wait_for(self.waiter, self.timeout)
+                response = await self._response(self.waiter)
                 row = {**self.pending, "response": response.get("text", ""), "framework": self.stage,
                        "timestamp": time.time(), "duration_ms": elapsed_ms(),
                        "provenance": "scanner-generated browser observation",
