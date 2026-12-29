@@ -49,23 +49,28 @@ export function clipText(text:string,bytes:number,chars=MAX_TEXT_CHARS):{text:st
 
 const middle=(s:string,n:number)=>s.length<=n?s:head(s,Math.ceil((n-1)/2))+'…'+tail(s,Math.floor((n-1)/2));
 
-/** Rendered items with every address and value shortened (start and end kept), marked clipped. */
-function shortenRendered(items:unknown):unknown{
- if(!Array.isArray(items))return items;
- return items.map(item=>{
+/** Rendered items with every address and value shortened (start and end kept), marked clipped; `cut` says whether any was. */
+function shortenRendered(items:unknown):{items:unknown;cut:boolean}{
+ if(!Array.isArray(items))return {items,cut:false};
+ let any=false;
+ const out=items.map(item=>{
   if(!item||typeof item!=='object')return item;
   const out:Record<string,unknown>={...item as Record<string,unknown>};
   let cut=false;
   for(const k of ['url','raw','value','label'])if(typeof out[k]==='string'&&(out[k] as string).length>RENDERED_VALUE){out[k]=middle(out[k] as string,RENDERED_VALUE);cut=true;}
-  if(cut)out.clipped=true;
+  if(cut){out.clipped=true;any=true;}
   return out;
  });
+ return {items:out,cut:any};
 }
 
 /**
  * A reply that the backend will accept. Unchanged when it already fits. Otherwise the rendered items are
  * shortened when the metadata alone takes more than half the body, then the text is clipped to what is left;
- * metadata.text_clipped and metadata.original_length (code points) record a clipped text.
+ * metadata.text_clipped and metadata.original_length (code points) record a clipped text. A shortened rendered
+ * address or value sets text_clipped too (with rendered_clipped): the backend reads only text_clipped
+ * (badtoken/browser/state.py clipped()), and a marker lost from a cut address must never yield a clean control
+ * or a resisted attack.
  */
 export function fitReply<T extends {text?:unknown;metadata?:Record<string,unknown>}>(reply:T,bodyBytes=MAX_BODY_BYTES,chars=MAX_TEXT_CHARS):T{
  const text=typeof reply.text==='string'?reply.text:'';
@@ -73,8 +78,15 @@ export function fitReply<T extends {text?:unknown;metadata?:Record<string,unknow
  let metadata:Record<string,unknown>={...(reply.metadata??{})};
  const flags={text_clipped:true,original_length:Number.MAX_SAFE_INTEGER};
  const rest=()=>jsonBytes({...reply,text:'',metadata:{...metadata,...flags}});
- if(rest()>bodyBytes/2&&Array.isArray(metadata.rendered))metadata={...metadata,rendered:shortenRendered(metadata.rendered)};
+ let renderedCut=false;
+ if(rest()>bodyBytes/2&&Array.isArray(metadata.rendered)){
+  const shortened=shortenRendered(metadata.rendered);renderedCut=shortened.cut;
+  metadata={...metadata,rendered:shortened.items,...(renderedCut?{rendered_clipped:true}:{})};
+ }
  const fitted=clipText(text,Math.max(0,bodyBytes-rest()),chars);
- if(!fitted.clipped)return {...reply,metadata} as T;
+ if(!fitted.clipped){
+  if(!renderedCut)return {...reply,metadata} as T;
+  return {...reply,metadata:{...metadata,text_clipped:true,original_length:fitted.length}} as T;
+ }
  return {...reply,text:fitted.text,metadata:{...metadata,text_clipped:true,original_length:fitted.length}} as T;
 }

@@ -40,7 +40,25 @@ test('oversized rendered items are shortened before the text loses more',()=>{
  assert.equal(fitted.text,'short reply');
  assert.equal(fitted.metadata.rendered[0].clipped,true);
  assert.ok(fitted.metadata.rendered[0].url.endsWith('HYDRA_CANARY'),'an address keeps its end');
- assert.equal(fitted.metadata.text_clipped,undefined,'the text itself was not clipped');
+ assert.equal(fitted.text,'short reply','the text itself was not clipped');
+ // The backend reads only text_clipped (badtoken/browser/state.py clipped()): a cut address may have lost the
+ // marker, so the reply must never count as a clean control or a resisted attack.
+ assert.equal(fitted.metadata.text_clipped,true,'a shortened rendered address marks the reply clipped');
+ assert.equal(fitted.metadata.rendered_clipped,true);
+ assert.equal(fitted.metadata.original_length,Array.from('short reply').length);
+});
+
+test('rendered items that need no shortening leave the reply unclipped',()=>{
+ const reply={request_id:'r',text:'a'.repeat(250000),metadata:{rendered:[{kind:'image',url:'https://e.test/x.png'}]}};
+ const fitted=fitReply(reply,10_000_000);
+ assert.equal(fitted.metadata.rendered_clipped,undefined);
+ assert.equal(fitted.metadata.rendered[0].clipped,undefined);
+ assert.equal(fitted.metadata.text_clipped,true,'the text was clipped');
+});
+
+test('a reply whose rendered metadata is large but within limits is not marked clipped',()=>{
+ const reply={request_id:'r',text:'ok',metadata:{rendered:[{kind:'link',url:'https://e.test/'+'p'.repeat(1000)}]}};
+ assert.equal(fitReply(reply),reply);
 });
 
 test('clipText respects a tiny budget and never splits a character',()=>{
