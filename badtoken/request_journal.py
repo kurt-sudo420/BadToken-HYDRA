@@ -14,8 +14,23 @@ from pathlib import Path
 class RequestJournal:
     @staticmethod
     def read_counts(path):
-        """Read an existing journal without creating a database or changing its identity."""
-        db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        """Read an existing journal without creating a database or changing its identity.
+
+        Read-only first. A writer killed mid-transaction leaves a hot rollback journal that only a read-write
+        connection may roll back, and a Windows UNC path (file://server/share/...) is not a URI SQLite accepts:
+        both fall back to a read-write open of the existing file, which still never creates a database.
+        """
+        path = Path(path)
+        try:
+            return RequestJournal._counts(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
+        except sqlite3.OperationalError:
+            if not path.is_file():
+                raise
+        # Only an existing file is opened, so a missing journal is never created here.
+        return RequestJournal._counts(sqlite3.connect(str(path), timeout=30))
+
+    @staticmethod
+    def _counts(db):
         try:
             return dict(db.execute("SELECT role,n FROM counts"))
         finally:

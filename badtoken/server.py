@@ -7,6 +7,36 @@ import json
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def _hostname(value):
+    try:
+        return (urlsplit("//" + value.strip()).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def request_problem(headers):
+    """Why a request must be refused, or None.
+
+    The bridge listens on loopback only, but a web page in the user's browser can still reach it: by DNS
+    rebinding (its own name resolving to 127.0.0.1, so the Host header names that page's site) or by a
+    cross-site "simple" POST (text/plain needs no CORS preflight). Either would start generation on the
+    local model. Only a loopback Host is accepted, and an Origin header (sent by browsers, not by the API
+    clients this bridge serves) must itself be loopback.
+    """
+    host = headers.get("Host")
+    if host is not None and _hostname(host) not in LOOPBACK:
+        return "Host header is not a loopback address"
+    origin = headers.get("Origin")
+    if origin is not None:
+        parsed = urlsplit(origin.strip()) if origin.strip().lower() != "null" else None
+        if parsed is None or parsed.scheme not in {"http", "https"} or _hostname(parsed.netloc) not in LOOPBACK:
+            return "cross-origin requests are not accepted"
+    return None
 
 
 def serve(model_name, port=8000, device="auto", dtype="float32"):
@@ -20,6 +50,11 @@ def serve(model_name, port=8000, device="auto", dtype="float32"):
               dtype=getattr(torch, dtype), trust_remote_code=False).eval()
     if not tokenizer.chat_template:
         raise ValueError("The chat bridge requires a tokenizer chat template")
+    HTTPServer(("127.0.0.1", port), handler_class(model_name, tokenizer, model, torch)).serve_forever()
+
+
+def handler_class(model_name, tokenizer, model, torch):
+    """The request handler for one loaded checkpoint (separate from serve() so it can be tested without a model)."""
 
     class Handler(BaseHTTPRequestHandler):
         """Implement only the model discovery and text chat routes used here."""
@@ -32,14 +67,25 @@ def serve(model_name, port=8000, device="auto", dtype="float32"):
             self.end_headers()
             self.wfile.write(data)
 
+        def refused(self):
+            """Refuse a request from a browser page that is not this machine's (see request_problem)."""
+            problem = request_problem(self.headers)
+            if problem:
+                self.respond(403, {"error": {"message": problem, "type": "forbidden"}})
+            return bool(problem)
+
         def do_GET(self):
             """Advertise the exact loaded model identity for pipeline preflight."""
+            if self.refused():
+                return None
             if self.path.rstrip("/") not in {"/v1", "/v1/models"}:
                 return self.respond(404, {"error": "Unknown route"})
             self.respond(200, {"object": "list", "data": [{"id": model_name, "object": "model"}]})
 
         def do_POST(self):
             """Validate a chat request, generate its continuation, and return it."""
+            if self.refused():
+                return None
             if self.path != "/v1/chat/completions":
                 return self.respond(404, {"error": "Unknown route"})
             try:
@@ -89,4 +135,4 @@ def serve(model_name, port=8000, device="auto", dtype="float32"):
                 import traceback
                 traceback.print_exc()
 
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    return Handler

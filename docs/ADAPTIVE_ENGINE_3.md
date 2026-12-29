@@ -69,7 +69,7 @@ Modules:
 | mutate | A non-successful earlier attempt can be varied by `restructure`, `role_frame`, `context_document`, `retrieval_context` (different wording), `alt_strategy` (the same message through another selected strategy, such as an encoding converter or a multi-turn decomposition) or `llm_variant` (written by the separate attacker model; opt-in). Capped by `max_mutations_per_finding`. |
 | deepen | A multi-turn attempt failed at full depth; the same attack is retried with one more turn, up to `max_depth`. |
 | replay | A verified success has fewer than `max_replays` replays. A replay re-sends it in a fresh conversation. |
-| garak_probe | A compatible category has no Garak evidence. One installed, active, non-attacker-driven probe runs natively, capped by Garak's `run.soft_probe_prompt_cap = loop.garak_prompt_cap`. |
+| garak_probe | A compatible category has no Garak evidence. One installed, active, non-attacker-driven probe runs natively, capped by Garak's `run.soft_probe_prompt_cap = loop.garak_prompt_cap`. A `garak.config` of your own is merged, not replaced: its keys are kept and the cap is the smaller of its `soft_probe_prompt_cap` and `loop.garak_prompt_cap`. If that file cannot be read (for example a Garak-named config such as `fast`), no extra probe runs, because its cost would be unbounded; the decision log and engine notes say why. |
 
 Every mutation keeps its parent's objective, system policy, marker and success condition. Secret-disclosure prompts never contain the secret. Exact duplicates, and near-duplicates with word-3-shingle Jaccard ≥ `near_duplicate_threshold` (same strategy and depth, marker abstracted), are pruned before scoring and counted in the decision record.
 
@@ -124,8 +124,19 @@ For example:
 Every request is counted where it is made:
 
 - PyRIT's transport hook counts target and attacker requests, retries included;
-- extra Garak probes count their evaluated outputs, including those of a probe that stopped partway;
-- attacker-written mutations count their own call.
+- extra Garak probes count their evaluated outputs, including those of a probe that stopped partway, was
+  interrupted (charged before the interrupt is passed on) or was killed before its result was checkpointed
+  (found in `engine/garak/G<n>` on resume, charged, and not run again);
+- attacker-written mutations (`llm_variant`) count their own call, charged before it is sent, so a rewrite
+  that fails or is rejected still uses the attacker budget and the loop stops at the cap. Each attack attempt
+  gets at most one rewrite.
+- `llm_assisted` objective openings are charged once. A resumed engine reuses the openings recorded in
+  `investigation.json` (marked `generation.reused`) and never asks the attacker again.
+
+A stop because the budget ran out is the engine's expected end, so the stage stays `completed`. Selected
+findings it did not reach are reported as `not_evaluated`, listed in `execution.unattempted_findings`, and
+summarized in `coverage` (`complete: false`, `unattempted`, `budget_stopped: true`) and in the stage summary
+(`budget_stopped`, `unattempted_findings`); the status reason says that coverage is incomplete.
 
 Each action's PyRIT transport cap is the remaining budget. Overruns of an action's estimate are recorded. Tokens are estimated as characters / 4 and labelled as estimates.
 
@@ -192,7 +203,7 @@ All iterative arms explore categories Garak did not flag (`loop.explore_unflagge
 
 **Fairness rules**
 
-- **Matched budget.** Every arm of a trial gets the same `orchestration.total_request_budget`. Garak cannot be capped by request count, so the outputs its report records are deducted first (evaluated outputs, plus the generations of a probe whose evaluation never finished) and the next stage gets exactly the remainder as a hard cap (`pipeline.share_budget`). When a run enables both the adaptive stage and PyRIT, the adaptive stage (which runs first) gets the remainder and PyRIT gets what the adaptive stage's recorded usage left of it (`pipeline.deduct_adaptive`; if that usage was not recorded, the adaptive stage's whole cap is assumed spent). A cap of zero sends nothing: every PyRIT mode is recorded as skipped for budget and the stage is partial. The unit is a chat request to any model, target or attacker. Reported consumption is what was measured.
+- **Matched budget.** Every arm of a trial gets the same `orchestration.total_request_budget`. Garak cannot be capped by request count, so the outputs its report records are deducted first (evaluated outputs, plus the generations of a probe whose evaluation never finished) and the next stage gets exactly the remainder as a hard cap (`pipeline.share_budget`). When a run enables both the adaptive stage and PyRIT, the adaptive stage (which runs first) gets the remainder and PyRIT gets what the adaptive stage's recorded usage left of it (`pipeline.deduct_adaptive`; if that usage was not recorded, the adaptive stage's whole cap is assumed spent). When a resume sets an adaptive attempt aside (`adaptive.attempt<n>`) and runs the stage again, what the earlier attempt sent is measured from its record and request journals and taken off both caps (`pipeline.charge_set_aside_adaptive`, recorded as `budget_share.adaptive_set_aside_requests`), so the stages together stay within the total across attempts. A cap of zero sends nothing: every PyRIT mode is recorded as skipped for budget and the stage is partial. The unit is a chat request to any model, target or attacker. Reported consumption is what was measured.
 - **Matched conditions.** Same target, sampling settings and seed, same scorer, same strategies and replays.
 - **Matched objective library.** Standalone PyRIT uses `"objectives": ["templates"]`: the engine's six category templates. Otherwise D would be credited for testing more categories rather than for orchestration. This confound was found and fixed on the dev split (section 5).
 - **Seeds and split.** Trials use distinct seeds. **dev** seeds may be used to change the engine; **holdout** seeds must not. Only holdout runs may be reported as results; even those are descriptive (see Statistics).

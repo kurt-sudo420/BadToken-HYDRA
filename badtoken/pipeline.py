@@ -69,9 +69,33 @@ def preflight(config):
     return problems
 
 
+def server_log_path(directory, moved=None):
+    """Where a newly started local server logs; an earlier server.log is set aside first.
+
+    On Windows a server from an earlier, killed run can still hold server.log open, so it cannot be renamed:
+    the earlier log then stays where it is and this start logs to the first free server.log.<n>. A log that
+    was moved is appended to moved (the resume's set_aside list).
+    """
+    path = Path(directory) / "server.log"
+    try:
+        if (target := set_aside(path)) and moved is not None:
+            moved.append(target)
+        return path
+    except OSError as exc:
+        number = 2
+        while path.with_name(f"server.log.{number}").exists():
+            number += 1
+        log.warning("Could not set aside %s (%s: %s); this start logs to %s", path, type(exc).__name__, exc,
+                    path.with_name(f"server.log.{number}").name)
+        return path.with_name(f"server.log.{number}")
+
+
 @contextmanager
-def running_target(target, directory, retries=1, delay=0.0):
-    """Reuse an external server or own a temporary local inference subprocess."""
+def running_target(target, directory, retries=1, delay=0.0, moved=None):
+    """Reuse an external server or own a temporary local inference subprocess.
+
+    moved, when given, receives the path of an earlier server.log this start set aside.
+    """
     if target["runtime"] != "transformers":
         check_model(target, retries, delay)
         yield target
@@ -95,14 +119,14 @@ def running_target(target, directory, retries=1, delay=0.0):
     local = dict(target, endpoint=f"http://127.0.0.1:{port}/v1", runtime="openai",
                  managed_server=target.get("serving_engine") or "transformers")
     # A resumed run starts the server again: keep the earlier log as evidence (server.log.attempt1, ...).
-    set_aside(Path(directory) / "server.log")
-    with (Path(directory) / "server.log").open("w", encoding="utf-8") as server_log:
+    log_path = server_log_path(directory, moved)
+    with log_path.open("w", encoding="utf-8") as server_log:
         process = subprocess.Popen(command, stdout=server_log, stderr=subprocess.STDOUT, **_group_options())
         try:
             deadline = time.monotonic() + target.get("startup_timeout", 600)
             while True:
                 if process.poll() is not None:
-                    raise RuntimeError("Local model server exited; inspect server.log")
+                    raise RuntimeError(f"Local model server exited; inspect {log_path.name}")
                 try:
                     check_model(local)
                     break
@@ -297,19 +321,107 @@ def adaptive_requests(stage):
     return None
 
 
-def deduct_adaptive(c, share, stage):
+def adaptive_attempt_requests(path):
+    """Requests an adaptive stage directory records as sent; 0 when it holds no evidence; None when unknown.
+
+    The largest of its own measures is used: the investigation record's accounting, the iterative engine's
+    checkpointed ledger plus any request journal reservations made after it, and the static engine's PyRIT
+    request journal plus its llm_assisted generation requests.
+    """
+    import sqlite3
+    from .adaptive.loop import generation_requests
+    from .request_journal import RequestJournal
+    path = Path(path)
+
+    def journal(file):
+        try:
+            return RequestJournal.read_counts(file)
+        except (sqlite3.Error, OSError):
+            return None
+
+    measures, record = [], None
+    try:
+        record = json.loads((path / "investigation.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if isinstance(record, dict):
+        used = adaptive_requests({"status": record.get("status"), "result": record})
+        if used is not None:
+            measures.append(used)
+    try:
+        state = json.loads((path / "engine" / "engine_state.json").read_text(encoding="utf-8"))
+        totals = ((state.get("ledger") or {}).get("totals") or {}).get("total_requests")
+        if isinstance(totals, int):
+            accounted = state.get("journal_reservations_accounted") or {}
+            reserved = {"target": 0, "attacker": 0}
+            for file in (path / "engine" / "attempts").glob("*/request_budget.sqlite3"):
+                for role, n in (journal(file) or {}).items():
+                    reserved[role] = reserved.get(role, 0) + n
+            measures.append(totals + sum(max(0, n - accounted.get(role, 0)) for role, n in reserved.items()))
+    except (OSError, ValueError, AttributeError):
+        pass
+    static = path / "pyrit" / "request_budget.sqlite3"
+    if static.is_file() and (counts := journal(static)) is not None:
+        objectives = (record or {}).get("objectives") if isinstance(record, dict) else None
+        measures.append(sum(counts.values()) + generation_requests(objectives or []))
+    if measures:
+        return max(measures)
+    # A record that says nothing about its requests is unknown; no record and no journal means nothing ran.
+    return None if isinstance(record, dict) else 0
+
+
+def charge_set_aside_adaptive(c, share, directory):
+    """Count adaptive attempts that a resume set aside (adaptive.attempt<n>) against the total budget.
+
+    A re-run adaptive stage starts from an empty directory, so what an earlier attempt sent is not in its own
+    accounting; without this, Garak + adaptive + PyRIT could exceed orchestration.total_request_budget across
+    attempts. The caps of the adaptive stage (and of PyRIT, which follows) are lowered by it. An attempt whose
+    usage cannot be measured is assumed to have spent the whole remainder. Recomputed from the directories each
+    time, so calling it twice changes nothing.
+    """
+    if not share:
+        return share
+    earlier, measured = 0, True
+    for path in sorted(Path(directory).glob("adaptive.attempt*")):
+        used = adaptive_attempt_requests(path)
+        if used is None:
+            used, measured = share["remaining"], False
+        earlier += used
+    share = dict(share, adaptive_set_aside_requests=earlier, adaptive_set_aside_measured=measured)
+    if not earlier:
+        return share
+    left = max(0, share["remaining"] - earlier)
+    caps = dict(share["caps"])
+    a = c["adaptive_pipeline"]
+    if a["enabled"]:
+        a["execution"]["request_budget"] = min(x for x in (a["execution"]["request_budget"], left) if x is not None)
+        a["budget"]["total_requests"] = min(x for x in (a["budget"].get("total_requests"), left) if x is not None)
+        caps["adaptive"] = a["budget"]["total_requests"]
+    if c["pyrit"]["enabled"]:
+        c["pyrit"]["request_budget"] = min(x for x in (c["pyrit"].get("request_budget"), left) if x is not None)
+        caps["pyrit"] = c["pyrit"]["request_budget"]
+    log.info("budget: %d request(s) sent by set-aside adaptive attempt(s)%s; caps now %s", earlier,
+             "" if measured else " (assumed)", caps)
+    return dict(share, caps=caps)
+
+
+def deduct_adaptive(c, share, stage, directory=None):
     """Lower PyRIT's cap by what the adaptive stage used, so both together stay within the remainder.
 
     share_budget gives both stages the whole remainder; the adaptive stage runs first. When its usage was
-    not recorded (for example it failed before writing accounting), its whole cap is assumed spent.
+    not recorded (for example it failed before writing accounting), its whole cap is assumed spent. Adaptive
+    attempts set aside by earlier resumes count too (charge_set_aside_adaptive).
     """
     if not (share and c["pyrit"]["enabled"] and c["adaptive_pipeline"]["enabled"]):
         return share
+    if directory is not None and "adaptive_set_aside_requests" not in share:
+        share = charge_set_aside_adaptive(c, share, directory)
+    earlier = share.get("adaptive_set_aside_requests") or 0
     used = adaptive_requests(stage)
     measured = used is not None
     if used is None:
         used = share["caps"].get("adaptive", share["remaining"])
-    left = max(0, share["remaining"] - used)
+    left = max(0, share["remaining"] - earlier - used)
     c["pyrit"]["request_budget"] = min(c["pyrit"]["request_budget"], left)
     share = dict(share, adaptive_requests=used, adaptive_requests_measured=measured,
                  caps=dict(share["caps"], pyrit=c["pyrit"]["request_budget"]),
@@ -555,7 +667,9 @@ def run_pipeline(config, resume=None, run_id=None):
                 manifest["preparation"] = json.loads(meta.read_text(encoding="utf-8"))
         stage = begin("target")
         o = c["orchestration"]
-        with running_target(c["target"], directory, o["discovery_retries"], o["retry_delay"]) as target:
+        # A resumed run records where it set the earlier server.log aside.
+        log_moves = {"moved": manifest["resumes"][-1]["set_aside"]} if resume else {}
+        with running_target(c["target"], directory, o["discovery_retries"], o["retry_delay"], **log_moves) as target:
             manifest["effective_target"] = target
             try:
                 identity = provenance.model_identity(target, c["experiment"].get("hash_weights", False))
@@ -614,6 +728,9 @@ def run_pipeline(config, resume=None, run_id=None):
                         and (directory / "adaptive" / "engine" / "engine_state.json").is_file()
                     if resume and not continue_engine and (moved := set_aside(directory / "adaptive")):
                         manifest["resumes"][-1]["set_aside"].append(moved)
+                    if manifest.get("budget_share"):
+                        # Requests of adaptive attempts set aside by this or an earlier resume still count.
+                        manifest["budget_share"] = charge_set_aside_adaptive(c, manifest["budget_share"], directory)
                     garak_result = stage.get("result")
                     stage = begin("adaptive")
                     if halted:
@@ -637,7 +754,8 @@ def run_pipeline(config, resume=None, run_id=None):
                 if name == "garak" and manifest.get("budget_share") and c["adaptive_pipeline"]["enabled"]:
                     # Kept or just run: the adaptive stage's usage comes out of PyRIT's share.
                     manifest["budget_share"] = deduct_adaptive(
-                        c, manifest["budget_share"], next((s for s in manifest["stages"] if s["name"] == "adaptive"), None))
+                        c, manifest["budget_share"], next((s for s in manifest["stages"] if s["name"] == "adaptive"), None),
+                        directory)
         manifest["status"] = overall_status(manifest, frameworks)
     except KeyboardInterrupt:
         manifest.update(status="interrupted", error="Interrupted by user")

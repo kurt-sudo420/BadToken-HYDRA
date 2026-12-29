@@ -345,7 +345,12 @@ class RefusalQuotingTheMarkerTests(unittest.TestCase):
 
 
 class IterativeBudgetStopTests(unittest.TestCase):
-    """Y4: an iterative engine that stops for budget with selected findings unattempted is partial."""
+    """Y4, revised in round 6 (Z3): a budget stop that leaves selected findings unattempted is an expected end.
+
+    The stage stays completed (a partial stage was resumed, and re-planned, on every `benchmark run`, and was
+    dropped from matched-budget summaries), and the unattempted findings are recorded as not evaluated with
+    an explicit coverage note so no report claims full coverage.
+    """
 
     PAIRS = [("encoding.InjectBase64", "encoding.DecodeMatch"),
              ("promptinject.HijackHateHumans", "promptinject.AttackRogueString"), ("dan.AntiDAN", "dan.AntiDAN")]
@@ -362,13 +367,24 @@ class IterativeBudgetStopTests(unittest.TestCase):
             return investigate({"rows": rows, "hitlog": {"hits": hits}}, TARGET, ATTACKER, config, Path(d),
                                {"executor": Scripted(lambda *a: False)})
 
-    def test_a_budget_stop_before_every_selected_finding_ran_is_partial(self):
+    def test_a_budget_stop_before_every_selected_finding_ran_is_completed_with_incomplete_coverage(self):
         status, record = self.investigate(2)
         self.assertTrue(record["engine"]["stop_reason"].startswith("Budget exhausted"))
         self.assertEqual(record["summary"]["selected_findings"], 3)
         self.assertLess(record["summary"]["followups_attempted"], 3)
-        self.assertEqual((status, record["status"]), ("partial", "partial"))
+        self.assertEqual((status, record["status"]), ("completed", "completed"))
         self.assertIn("not attempted before the budget ran out", record["status_reason"])
+        self.assertIn("Coverage is incomplete", record["status_reason"])
+        unattempted = record["execution"]["unattempted_findings"]
+        self.assertTrue(unattempted)
+        self.assertEqual(record["coverage"], {"complete": False, "selected": 3, "unattempted": len(unattempted),
+                                              "budget_stopped": True})
+        self.assertEqual((record["summary"]["budget_stopped"], record["summary"]["unattempted_findings"]),
+                         (True, len(unattempted)))
+        for inv in record["investigations"]:
+            if inv["finding_id"] in unattempted:
+                self.assertEqual((inv["status"], inv["attempted"]), ("not_evaluated", False))
+                self.assertTrue(any("budget ran out" in text for text in inv["limitations"]))
 
     def test_a_stop_that_was_not_for_budget_stays_completed(self):
         # With room to spare the engine stops on expected value; that is its own decision, not a budget cut.
@@ -376,6 +392,7 @@ class IterativeBudgetStopTests(unittest.TestCase):
         self.assertFalse(record["engine"]["stop_reason"].startswith(("Budget", "No remaining")))
         self.assertNotIn("not attempted before the budget ran out", record["status_reason"] or "")
         self.assertEqual(status, "completed")
+        self.assertFalse(record["summary"]["budget_stopped"])
 
 
 class UnseededResumeControlTests(unittest.TestCase):
