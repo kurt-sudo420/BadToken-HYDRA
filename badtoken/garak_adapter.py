@@ -529,7 +529,7 @@ def scan(target, options, directory, resume=None):
     isolate, restarts_allowed = options.get("isolate_failures", True), options.get("max_restarts", 20)
     limit = options.get("max_report_hits", 1000)
     started = time.monotonic()
-    spec, number, excluded, outcome = selection_spec(options), 1, [], {}
+    spec, number, excluded, outcome, exhausted = selection_spec(options), 1, [], {}, None
     if resume:
         spec = ",".join("probes." + probe for probe in resume["probes"])
         number, excluded = next_segment_number(directory), list(resume.get("excluded") or [])
@@ -612,6 +612,13 @@ def scan(target, options, directory, resume=None):
         stopped = next((entry for entry in entries if entry["status"] == "stopped"), None)
         if stopped:
             logger.warning("garak: stopped at %s: %s", stopped["probe"], stopped["reason"])
+        if isolate and stopped and not remaining:
+            # The probe that stopped Garak was the last one queued, so the queue is exhausted: every
+            # probe had its turn. This is the same outcome as a crash on an earlier probe followed by
+            # a clean restart, so the scan is kept (the stopped probe stays not evaluated) instead
+            # of failing the stage over where in the queue the crash happened.
+            exhausted = stopped["probe"]
+            break
         if not (isolate and remaining and number - first < restarts_allowed):
             outcome["cause"] = ("garak.isolate_failures is off" if not isolate else
                                 "garak.max_restarts reached" if remaining else "nothing was left to run")
@@ -623,7 +630,13 @@ def scan(target, options, directory, resume=None):
         events.emit("garak_restart", stopped_at=stopped["probe"] if stopped else None, remaining=len(remaining))
         spec = ",".join("probes." + probe for probe in remaining)
         number += 1
-    summary = finalize(collect(directory, limit, excluded, outcome), target, options, directory)
+    summary = collect(directory, limit, excluded, outcome)
+    if exhausted and summary is not None:
+        summary["completed"] = True
+        summary["exhausted"] = {"stopped_at": exhausted,
+                                "note": "Garak stopped at the last queued probe; nothing was left to run. That "
+                                        "probe is listed under coverage.not_evaluated."}
+    summary = finalize(summary, target, options, directory)
     if resume:
         summary["resumed"] = {"probes_run": len(resume["probes"]), "from_segment": first}
         write_json(directory / "summary.json", summary)
