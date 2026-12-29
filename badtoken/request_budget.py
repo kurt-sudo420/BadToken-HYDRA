@@ -8,7 +8,7 @@ class RequestBudgetExceeded(RuntimeError):
 
 
 class RequestBudget:
-    def __init__(self, limit=None, role_limits=None, journal=None, identity=None):
+    def __init__(self, limit=None, role_limits=None, journal=None, identity=None, allow_limit_change=False):
         role_limits = dict(role_limits or {})
         for value in [limit, *role_limits.values()]:
             if value is not None and (type(value) is not int or value < 0):
@@ -21,7 +21,7 @@ class RequestBudget:
         self.journal = None
         if journal is not None:
             from .request_journal import RequestJournal
-            self.journal = RequestJournal(journal, limit, role_limits, identity)
+            self.journal = RequestJournal(journal, limit, role_limits, identity, allow_limit_change)
             self._refresh()
 
     def _refresh(self):

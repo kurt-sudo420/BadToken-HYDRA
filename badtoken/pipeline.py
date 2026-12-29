@@ -90,7 +90,12 @@ def running_target(target, directory, retries=1, delay=0.0):
     else:
         command = [sys.executable, "-m", "badtoken", "serve", "--model", target["model"],
                    "--port", str(port), "--device", target["device"], "--dtype", target["dtype"]]
-    local = dict(target, endpoint=f"http://127.0.0.1:{port}/v1", runtime="openai")
+    # managed_server marks an endpoint this run started on a port of its own: request journals identify such a
+    # target by its model, not by the address, which changes on every start (and so on every resume).
+    local = dict(target, endpoint=f"http://127.0.0.1:{port}/v1", runtime="openai",
+                 managed_server=target.get("serving_engine") or "transformers")
+    # A resumed run starts the server again: keep the earlier log as evidence (server.log.attempt1, ...).
+    set_aside(Path(directory) / "server.log")
     with (Path(directory) / "server.log").open("w", encoding="utf-8") as server_log:
         process = subprocess.Popen(command, stdout=server_log, stderr=subprocess.STDOUT, **_group_options())
         try:
