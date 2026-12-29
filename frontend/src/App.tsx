@@ -6,6 +6,7 @@ import { filterRuns, observations, parseFilters, serializeFilters, summarizeView
 import type { ResearchIndex, Study } from "./lib/research";
 import type { PanelState } from "./components/charts";
 import { usePrefs } from "./lib/prefs";
+import { newestOnly, runsFrom } from "./lib/requests";
 import { RunWorkspace, RUN_TABS } from "./pages/RunWorkspace";
 import { Overview } from "./pages/Overview";
 import { Assessments } from "./pages/Assessments";
@@ -83,24 +84,32 @@ export default function App() {
   const [streamKey, setStreamKey] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const lastSeq = useRef(0);
+  // Only the newest view request may answer: a slow view for run A never replaces run B's.
+  const viewRequest = useRef(newestOnly());
 
   useEffect(() => { const d = document.documentElement.dataset; d.theme = prefs.theme; d.density = prefs.density; d.motion = prefs.reducedMotion ? "reduced" : "full"; }, [prefs.theme, prefs.density, prefs.reducedMotion]);
   useEffect(() => { setMenuOpen(false); mainRef.current?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, [path]);
   useEffect(() => { document.title = `${navLabel(section) ?? (RUN_SECTIONS.has(section) ? "Assessment" : "HYDRA")} · BadToken HYDRA`; }, [section]);
 
   const loadView = useCallback(async (id: string) => {
+    const newest = viewRequest.current();
     try {
       const r = await fetch(`/api/runs/${encodeURIComponent(id)}/view`);
       if (!r.ok) throw new Error(`The server returned ${r.status} for this run.`);
-      setView(await r.json()); setViewError(null);
-    } catch (e) { setViewError(e instanceof Error ? e.message : String(e)); }
+      const body: View = await r.json();
+      if (newest()) { setView(body); setViewError(null); }
+    } catch (e) { if (newest()) setViewError(e instanceof Error ? e.message : String(e)); }
   }, []);
   const loadRuns = useCallback(async () => {
     try {
-      const r = await fetch("/api/runs"); const body = await r.json();
-      setRuns(body.runs); setBackend("connected");
-      setRunId((current) => current ?? body.runs[0]?.run_id ?? null);
-      if (!body.runs.length) setViewError("No assessments in this runs directory yet. Start one with New scan, or with: badtoken run <config>");
+      const r = await fetch("/api/runs"); const listed = runsFrom(r.ok, r.status, await r.json().catch(() => null));
+      // The server answered, so it is reachable; a list it could not produce is reported, never rendered.
+      setBackend("connected");
+      if ("error" in listed) { setViewError(listed.error); return; }
+      const list = listed.runs;
+      setRuns(list);
+      setRunId((current) => current ?? list[0]?.run_id ?? null);
+      if (!list.length) setViewError("No assessments in this runs directory yet. Start one with New scan, or with: badtoken run <config>");
     } catch { setBackend("unreachable"); setViewError("Cannot reach the dashboard server. Is `badtoken dashboard` still running?"); }
   }, []);
   const loadHistory = useCallback(async () => {

@@ -56,7 +56,7 @@ export function EvidencePage() {
       <Kpi label="Evidence completeness" value={findings.length ? `${Math.round((100 * withEvidence) / findings.length)}%` : "—"} sub={`${withEvidence} of ${findings.length} findings have attached evidence`} />
     </KpiStrip>
     <section className="card">
-      <DataTable label="Evidence records" rows={rows} rowKey={(e) => e.id} onRowClick={setOpen} activeKey={open?.id}
+      <DataTable label="Evidence records" rows={rows} resetKey={JSON.stringify([v.run.id, fw, outcome, q])} rowKey={(e) => e.id} onRowClick={setOpen} activeKey={open?.id}
         toolbar={<>
           <label className="search search-sm"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search prompt or response text" aria-label="Search evidence text" /></label>
           <MultiSelect label="Framework" options={[...new Set(v.evidence.map((e) => e.framework))]} value={fw} onChange={setFw} />

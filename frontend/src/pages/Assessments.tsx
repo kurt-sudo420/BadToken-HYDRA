@@ -39,7 +39,7 @@ export function Assessments() {
       <Kpi label="With request ledger" value={d.filtered.filter((r) => typeof r.engine_target_requests === "number").length} definition="Runs whose adaptive engine recorded target requests. Other runs do not report a common request count." />
     </KpiStrip>
     <section className="card">
-      <DataTable label="Assessments" rows={rows} rowKey={(r) => r.run_id} onRowClick={(r) => open(r)} initialSort={{ key: "start", dir: "desc" }}
+      <DataTable label="Assessments" rows={rows} resetKey={JSON.stringify([d.filters, status, experiment])} rowKey={(r) => r.run_id} onRowClick={(r) => open(r)} initialSort={{ key: "start", dir: "desc" }}
         toolbar={<>
           <MultiSelect label="Status" options={Object.keys(statuses).sort()} value={status} onChange={setStatus} />
           <MultiSelect label="Experiment" options={[...new Set(d.filtered.map((r) => r.experiment ?? "none"))].sort()} value={experiment} onChange={setExperiment} format={(s) => (s === "none" ? "No experiment id" : s)} />
