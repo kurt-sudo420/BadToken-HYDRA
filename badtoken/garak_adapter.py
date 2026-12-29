@@ -315,6 +315,27 @@ def next_segment_number(directory):
     return max(used) + 1
 
 
+def set_aside_failed_start(directory):
+    """Keep the log and command of an earlier attempt that wrote no report before starting again.
+
+    Scanning from the start writes console.log and command.json; an earlier
+    attempt that failed before Garak wrote its report left its only record there.
+    """
+    directory = Path(directory)
+    if (directory / "scan.report.jsonl").exists():
+        return
+    old = [name for name in ("console.log", "command.json") if (directory / name).exists()]
+    if not old:
+        return
+    attempt = 1
+    while any((directory / f"{stem}.attempt{attempt}{suffix}").exists()
+              for stem, suffix in (("console", ".log"), ("command", ".json"))):
+        attempt += 1
+    for name in old:
+        stem, suffix = name.split(".", 1)
+        (directory / name).replace(directory / f"{stem}.attempt{attempt}.{suffix}")
+
+
 def collect(directory, limit=1000, excluded=(), outcome=None):
     """Merge every segment in a scan directory into one summary with probe coverage.
 
@@ -515,6 +536,8 @@ def scan(target, options, directory, resume=None):
     if resume:
         spec = ",".join("probes." + probe for probe in resume["probes"])
         number, excluded = next_segment_number(directory), list(resume.get("excluded") or [])
+    else:
+        set_aside_failed_start(directory)
     first = number
 
     def finish(message):

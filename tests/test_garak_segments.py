@@ -207,6 +207,20 @@ class SegmentNumberingTests(unittest.TestCase):
             self.assertEqual(summary["resumed"]["from_segment"], 3)
             self.assertEqual(summary["coverage"]["evaluated"], 3)
 
+    def test_fresh_start_keeps_the_log_of_an_attempt_that_wrote_no_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = Path(tmp)
+            (g / "console.log").write_text("connection refused\n")
+            (g / "command.json").write_text("[]")
+            self.assertEqual(remaining_probes(g), (None, []))
+            config = validate_config({"target": {"model": "m"}, "garak": {"probes": "a"}})
+            fake = FakeGarak(self, {"report": setup("r1", ("a.A",)) + [ev("a.A", "d.A", 0), {"entry_type": "completion"}]})
+            with patch("badtoken.garak_adapter.run_logged", side_effect=fake):
+                scan(config["target"], config["garak"], g)
+            self.assertEqual((g / "console.attempt1.log").read_text(), "connection refused\n")
+            self.assertEqual((g / "command.attempt1.json").read_text(), "[]")
+            self.assertEqual((g / "console.log").read_text(), "garak output\n")
+
 
 if __name__ == "__main__":
     unittest.main()
