@@ -11,6 +11,7 @@ import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
 import {sameText,stillHolds,delivered,squash,pasteChunks} from '../lib/editor.ts';
 import {renderedContent,renderedScan,renderedKey,furniture,replyLike,RENDERED_LIMIT} from '../lib/rendered.ts';
+import {fitReply} from '../lib/reply-size.ts';
 import {head,clipEnd} from '../lib/text.ts';
 // Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
 const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
@@ -440,7 +441,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     const {items,truncated}=renderedScanOf(watched);
     return items.length?{rendered:items,...(truncated?{rendered_truncated:true}:{})}:{};
    };
-   const result=(state:'completed'|'observed',label:string,confidence:string,extra:Record<string,unknown>={})=>({request_id:job.id,text,metadata:{
+   // Fitted to what the backend accepts (lib/reply-size.ts): a very long reply keeps its start and end, marked clipped.
+   const result=(state:'completed'|'observed',label:string,confidence:string,extra:Record<string,unknown>={})=>fitReply({request_id:job.id,text,metadata:{
     adapter:adapterName(a),adapter_version:a.version,elapsed_ms:Date.now()-started,conversation,url:location.origin+location.pathname,
     completion:label,completion_state:state,completion_confidence:confidence,heuristic:a.completion!=='marker',busy_observed:busySeen,
     frame:a.frame||null,selection:mode,delivery:{user_echo:echo,input_method:method,submit:a.submit,...(fallbacks.length?{submit_fallback:fallbacks[fallbacks.length-1]}:{})},

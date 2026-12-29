@@ -57,3 +57,32 @@ test('a socket message stores a bounded snapshot and an event log without prompt
  assert.equal(JSON.stringify(write.events).includes('xxxxxxxxxx'),false,'no prompt or reply in stored events');
  assert.deepEqual(write.events.at(-1),{sequence:500,time:1,kind:'response',record:{id:'r999',status:'resisted',framework:'garak'}});
 });
+
+for(const status of [413,422]){
+ test('a reply the backend refuses ('+status+') is recorded as a failure of that request, not retried, and the scan stays attached',async()=>{
+  const posts=[];
+  const context=vm.createContext({exports:{},
+   require:name=>String(name).includes('stored-snapshot')?storedLib():({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://x',storedPort:async()=>8766,validPort:x=>x,findFrame:async()=>({})}),
+   URL,AbortSignal,setTimeout,clearTimeout,console,
+   fetch:async(url,init)=>{
+    if(String(url).endsWith('/responses')){const body=JSON.parse(init.body);posts.push(body);
+     return body.error?{ok:true,json:async()=>({ack:body.request_id})}:{ok:false,status,json:async()=>({})};}
+    return {ok:true,json:async()=>({id:'s1',status:'interrupted'})};},
+   chrome:{storage:{session:{get:async()=>({}),set:async()=>{},remove:async()=>{}},local:{get:async()=>({})},onChanged:event()},
+    runtime:{id:'x',onInstalled:event(),onMessage:event(),getManifest:()=>({version:'1'})},
+    tabs:{get:async()=>({url:'https://chat.test/'}),sendMessage:async(_t,m)=>m.type==='request'?{request_id:'q1',text:'x'.repeat(300000),metadata:{conversation:'c1',completion:'explicit-dom-marker'}}:{},
+     onRemoved:event(),onUpdated:event()}}});
+  vm.runInContext(source,context);
+  await vm.runInContext('initialized',context);
+  vm.runInContext("binding={id:'s1',tab:1,target:'https://chat.test/'};token='t'",context);
+  await vm.runInContext('handle',context)({id:'s1',status:'running',pending:{id:'q1',prompt:'p',reset:true},records:[]},[]);
+  assert.equal(posts.length,2,'the refused reply is not sent again');
+  assert.equal(posts[1].request_id,'q1');
+  assert.equal(posts[1].text,'');
+  assert.match(posts[1].error,/RESPONSE_REJECTED/);
+  assert.equal(posts[1].metadata.diagnostic.code,'RESPONSE_REJECTED');
+  assert.equal(posts[1].metadata.conversation,'c1');
+  assert.ok(JSON.stringify(posts[1]).length<5000);
+  assert.equal(vm.runInContext('binding?.id',context),'s1','the transport is not interrupted');
+ });
+}

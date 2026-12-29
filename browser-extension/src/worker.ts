@@ -136,6 +136,19 @@ async function interrupt(reason:string,expectedId?:string,action:'interrupt'|'st
   stopping=false;
  }
 }
+// Answers to a posted reply that say its content can never be accepted (400 malformed, 413 too large,
+// 422 invalid). Every other failure (the backend restarting, a timeout) is retried.
+const REFUSED=[400,413,422];
+// What is posted instead of a reply the backend refused: no text, the reason, and what is known about delivery.
+function refusedReply(requestId:string,response:any,status:number){
+ const metadata=response?.metadata??{};
+ const cause='The backend refused the captured reply ('+status+(status===413?', too large':status===422?', invalid':'')+'); it was not recorded.';
+ return {request_id:requestId,text:'',error:cause+' [RESPONSE_REJECTED]',metadata:{
+  diagnostic:{code:'RESPONSE_REJECTED',component:'backend',cause,action:'Review this request on the page; it was not scored.'},
+  submitted:true,phase:'captured',refused_status:status,
+  ...(typeof metadata.conversation==='string'?{conversation:metadata.conversation.slice(0,200)}:{}),
+  ...(typeof metadata.completion==='string'?{completion:metadata.completion.slice(0,60)}:{})}};
+}
 async function handle(snapshot:any,events:any[]){
  if(!binding||stopping||snapshot.id!==binding.id)return;
  const written=await serialised(async()=>{
@@ -167,7 +180,16 @@ async function handle(snapshot:any,events:any[]){
   for(let n=0;n<4;n++){
    if(binding?.id!==current.id||stopping)return;
    try{await api('/api/scans/'+current.id+'/responses',response);await chrome.storage.session.set({[key]:{acknowledged:true}});break;}
-   catch(e){if(n===3)throw e;await new Promise(r=>setTimeout(r,300*(n+1)));}
+   catch(e){
+    // The backend refused this reply's content (too large, invalid): sending it again cannot help. Record an
+    // infrastructure failure for this one request, as for any delivery failure, and let the scan decide.
+    const status=(e as {status?:number})?.status;
+    if(status!==undefined&&REFUSED.includes(status)){
+     await api('/api/scans/'+current.id+'/responses',refusedReply(job.id,response,status));
+     await chrome.storage.session.set({[key]:{acknowledged:true}});break;
+    }
+    if(n===3)throw e;await new Promise(r=>setTimeout(r,300*(n+1)));
+   }
   }
  }catch(e){await interrupt(String(e),current.id);}
 }

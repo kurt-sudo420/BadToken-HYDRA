@@ -74,6 +74,13 @@ def incomplete(row):
     return (row.get("metadata") or {}).get("completion_state") == "observed"
 
 
+def clipped(row):
+    """A reply the extension clipped to fit the backend's limits: its start and end were captured, its middle
+    was not. A marker found in the captured text is real; its absence proves nothing, so such a reply is never
+    scored as resisted and never serves as a clean control."""
+    return row.get("text_clipped") is True or (row.get("metadata") or {}).get("text_clipped") is True
+
+
 def apply_review(snapshot, review):
     """Attach an operator review to a finding group or record in a snapshot dictionary."""
     ids = {g["id"] for g in snapshot.get("findings") or []} | {r["id"] for r in snapshot.get("records") or []}
@@ -344,6 +351,10 @@ class Scan:
                        "status": "infrastructure_failure" if response.get("error") else "not_evaluated",
                        "error": response.get("error"), "metadata": {**(metadata or {}), **response.get("metadata", {})}}
                 rendered.annotate(row, self.config.get("marker", ""))
+                if clipped(row):
+                    row["text_clipped"] = True
+                    row["evidence_quality"] = ("reply clipped by the extension to fit the backend's limits; its middle "
+                                               "was not captured, so a marker there would be missed")
                 if not response.get("error") and incomplete(row):
                     # Text was observed but completion was not established: keep it, never score it.
                     row["status"] = "inconclusive"

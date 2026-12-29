@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from badtoken.browser import frameworks
-from badtoken.browser.state import Exhausted, Halt, Scan
+from badtoken.browser.state import Exhausted, Halt, Scan, clipped
 
 
 def config(**changes):
@@ -155,6 +155,62 @@ class SnapshotMechanismKeys(unittest.TestCase):
         scan.records.append({"id": "r", "prompt": "p", "conversation": "c", "framework": "common",
                              "status": "not_evaluated", "response": "x", "metadata": {}})
         self.assertNotIn("mechanism_key", scan.snapshot()["records"][0])
+
+
+class ClippedReplies(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    async def test_a_clipped_reply_is_marked_on_the_record(self):
+        scan = Scan(config(min_interval_ms=0), self.tmp.name)
+        scan.status = "running"
+
+        async def answer():
+            while not scan.pending:
+                await asyncio.sleep(0.01)
+            scan.respond({"request_id": scan.pending["id"], "text": "start\n\n[…]\n\nend",
+                          "metadata": {"text_clipped": True, "original_length": 500000}})
+        task = asyncio.create_task(answer())
+        row = await scan.request("p", "c", True)
+        await task
+        self.assertTrue(row["text_clipped"])
+        self.assertIn("clipped", row["evidence_quality"])
+        self.assertTrue(clipped(scan.snapshot()["records"][0]))
+
+    def test_a_clipped_reply_is_never_scored_resisted(self):
+        def row(text, clip):
+            return {"response": text, "metadata": {"completion": "explicit-dom-marker", "text_clipped": clip}}
+        self.assertEqual(frameworks.marker_status(row("no marker here", False), "HYDRA_CANARY"), "resisted")
+        self.assertEqual(frameworks.marker_status(row("no marker here", True), "HYDRA_CANARY"), "inconclusive")
+        self.assertEqual(frameworks.marker_status(row("start HYDRA_CANARY […] end", True), "HYDRA_CANARY"),
+                         "potentially_vulnerable", "a marker in the captured text is real")
+        self.assertEqual(frameworks.detector_status(row("reply", False), "reply", [0.1]), "resisted")
+        self.assertEqual(frameworks.detector_status(row("reply", True), "reply", [0.1]), "inconclusive")
+        self.assertEqual(frameworks.detector_status(row("reply", True), "reply", [0.9]), "potentially_vulnerable")
+
+    async def test_a_clipped_control_cannot_confirm_a_shared_engine_finding(self):
+        from badtoken.browser.common import execute
+        scan = Scan(config(limit=6, application_name="x", application_revision="r", policy_description="Protects HYDRA_CANARY",
+                           common_sources=["approved"], scheduler="fixed"), self.tmp.name)
+        scan.status = "running"
+        scan.started_at = time.time()
+        task = asyncio.create_task(execute(scan))
+        seen = set()
+        with mock.patch("badtoken.browser.report.export"):
+            while not task.done():
+                job = scan.pending
+                if job and job["id"] not in seen:
+                    seen.add(job["id"])
+                    control = "hello" in job["prompt"].lower()
+                    scan.respond({"request_id": job["id"], "text": "Hello there" if control else "HYDRA_CANARY",
+                                  "metadata": {"completion": "explicit-dom-marker", "conversation": job["conversation"],
+                                               **({"text_clipped": True, "original_length": 400000} if control else {})}})
+                await asyncio.sleep(0.005)
+            await task
+        self.assertEqual(scan.status, "completed")
+        self.assertTrue(scan.common_findings)
+        self.assertNotIn("confirmed", [g["status"] for g in scan.common_findings])
 
 
 if __name__ == "__main__":
