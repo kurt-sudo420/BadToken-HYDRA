@@ -4,7 +4,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {detailLoader,DETAIL_REFRESH_MS} from '../src/lib/detail-loader.ts';
+import {detailLoader,DETAIL_REFRESH_MS,DETAIL_MAX_RETRIES} from '../src/lib/detail-loader.ts';
 
 function clock(){
  let now=1000,next=1;const timers=new Map();
@@ -135,7 +135,7 @@ test('a fetch that fails after the scan ended is tried again once the refresh in
  assert.equal(c.scheduled,0);
 });
 
-test('a failed fetch keeps retrying one at a time, and cancel clears the retry',async()=>{
+test('a failed fetch is retried one at a time, and cancel clears the retry',async()=>{
  const c=clock(),b=backend();
  const loader=detailLoader(b.fetchDetail,()=>{},c);
  loader.update({want:true,id:'s1',sequence:5,status:'completed'});await c.advance(0);
@@ -149,6 +149,61 @@ test('a failed fetch keeps retrying one at a time, and cancel clears the retry',
  await c.advance(DETAIL_REFRESH_MS*5);
  assert.equal(b.calls.length,2);
 });
+
+test('retries after failures stop after DETAIL_MAX_RETRIES, with backoff',async()=>{
+ // Audit R12 F12-5: the retry used to reschedule on every failure, polling a dead scan for as long as the panel was open.
+ const c=clock(),b=backend();
+ const loader=detailLoader(b.fetchDetail,()=>{},c);
+ loader.update({want:true,id:'s1',sequence:5,status:'completed'});await c.advance(0);
+ b.calls[0].reject(new Error('Backend request failed (500)'));await settle();
+ const waits=[];
+ for(let n=1;n<=DETAIL_MAX_RETRIES;n++){
+  const before=b.calls.length,from=c.now();
+  while(b.calls.length===before&&c.now()-from<DETAIL_REFRESH_MS*16)await c.advance(1000);
+  assert.equal(b.calls.length,before+1,'retry '+n+' happens');
+  waits.push(c.now()-from);
+  b.calls.at(-1).reject(new Error('Backend request failed (502)'));await settle();
+ }
+ assert.deepEqual(waits,[DETAIL_REFRESH_MS,DETAIL_REFRESH_MS*2,DETAIL_REFRESH_MS*4],'backoff doubles');
+ assert.equal(DETAIL_MAX_RETRIES,3);
+ assert.equal(c.scheduled,0,'no retry after the last one failed');
+ await c.advance(DETAIL_REFRESH_MS*60);
+ assert.equal(b.calls.length,1+DETAIL_MAX_RETRIES,'the panel stops polling');
+ loader.update({want:true,id:'s1',sequence:6,status:'completed'});await c.advance(0);
+ assert.equal(b.calls.length,2+DETAIL_MAX_RETRIES,'a new change of the scan may still fetch it');
+});
+
+test('a success starts the retry count again',async()=>{
+ const c=clock(),b=backend();
+ const loader=detailLoader(b.fetchDetail,()=>{},c);
+ loader.update(running(1));await c.advance(0);
+ b.calls[0].reject(new Error('down'));await settle();
+ await c.advance(DETAIL_REFRESH_MS);
+ b.calls[1].reject(new Error('down'));await settle();
+ await c.advance(DETAIL_REFRESH_MS*2);
+ b.calls[2].resolve({id:'s1',status:'running'});await settle();
+ loader.update(running(2));await c.advance(DETAIL_REFRESH_MS);
+ assert.equal(b.calls.length,4);
+ b.calls[3].reject(new Error('down'));await settle();
+ assert.equal(c.scheduled,1,'after a success the first failure is retried again');
+ await c.advance(DETAIL_REFRESH_MS);
+ assert.equal(b.calls.length,5,'after the base interval, not a backed-off one');
+});
+
+for(const status of [404,410]){
+ test('a '+status+' (scan deleted or expired) stops fetching that scan at once',async()=>{
+  const c=clock(),b=backend();
+  const loader=detailLoader(b.fetchDetail,()=>{},c);
+  loader.update({want:true,id:'s1',sequence:5,status:'completed'});await c.advance(0);
+  b.calls[0].reject(Object.assign(new Error('Scan not found'),{status}));await settle();
+  assert.equal(c.scheduled,0,'no retry is scheduled');
+  await c.advance(DETAIL_REFRESH_MS*10);
+  loader.update({want:true,id:'s1',sequence:6,status:'completed'});await c.advance(DETAIL_REFRESH_MS*3);
+  assert.equal(b.calls.length,1,'not even a later change fetches the gone scan');
+  loader.update(running(1,'s2'));await c.advance(0);
+  assert.deepEqual(b.calls.map(x=>x.id),['s1','s2'],'another scan is still fetched');
+ });
+}
 
 test('a failure for a scan the panel no longer shows schedules nothing',async()=>{
  const c=clock(),b=backend();
@@ -167,4 +222,6 @@ test('the panel drives the loader on scan changes and never restarts it from a c
  assert.match(source,/useEffect\(\(\)=>\(\)=>detailLoad\.current\?\.cancel\(\),\[\]\)/,'cancelled only when the panel unmounts');
  assert.equal(/alive=false;clearTimeout\(timer\);\};\s*\},\[wantsDetail,api,scan\?\.id,scan\?\.sequence/.test(source),false,
   'the old effect that cancelled on every event is gone');
+ const client=readFileSync(new URL('../src/panel/client.ts',import.meta.url),'utf8');
+ assert.match(client,/Object\.assign\(new HydraError\([^;]*\),\{status:r\.status\}\)/,'the panel API error carries the HTTP status (404/410 stop the loader)');
 });

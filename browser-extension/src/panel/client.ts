@@ -29,7 +29,8 @@ export function backend(port:number,token:string){
   if(!r.ok){
    const text=detail(await r.text());
    const coded=classify(text);
-   throw new HydraError(coded.code==='UNKNOWN'?'BACKEND_REJECTED':coded.code,text);
+   // The HTTP status rides along so callers can tell a gone resource (404/410) from a passing failure.
+   throw Object.assign(new HydraError(coded.code==='UNKNOWN'?'BACKEND_REJECTED':coded.code,text),{status:r.status});
   }
   return r.json();
  };
