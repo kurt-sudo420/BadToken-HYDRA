@@ -67,11 +67,26 @@ def _manifest(directory):
         return None
 
 
-def _taken_over(directory, pid):
-    """Whether the run's manifest names process `pid` as the one executing it."""
+def _manifest_process(directory):
     manifest = _manifest(directory)
     process = manifest.get("process") if isinstance(manifest, dict) else None
-    return isinstance(process, dict) and process.get("pid") == pid
+    return process if isinstance(process, dict) else None
+
+
+_UNSET = object()
+
+
+def _taken_over(directory, pid, before=_UNSET):
+    """Whether the run's manifest names a new process as the one executing it.
+
+    That is process `pid`, or any process record other than `before` (the one the manifest held before the
+    resume was spawned): on Windows a virtual environment's python.exe is a launcher that starts the real
+    interpreter as a child with another PID, and that child is what writes itself into the manifest.
+    """
+    process = _manifest_process(directory)
+    if process is None:
+        return False
+    return process.get("pid") == pid or (before is not _UNSET and process != before)
 
 
 class Launcher:
@@ -283,19 +298,25 @@ class Launcher:
                 raise LookupError("Unknown run")
             status = liveness.effective_status(manifest)
             if status not in RESUMABLE:
-                detail = (" and its process cannot be checked from this machine" if manifest.get("status") == "running"
-                          else "")
+                detail = ""
+                if manifest.get("status") == "running":
+                    # Still "running" after effective_status: its process is alive, or cannot be checked from
+                    # this machine or account (another host, or a Windows process this account cannot open).
+                    detail = (" and its process cannot be checked from here (another machine, or a process this "
+                              "account cannot inspect); if it is no longer running, continue it with "
+                              f"`badtoken resume {directory}`")
                 raise RuntimeError(f"Run status is {manifest.get('status')!r}{detail}; only {sorted(RESUMABLE)} runs "
                                    "can resume")
             self._refuse_if_busy("Another scan is still running")
+            before = _manifest_process(directory)
             command = [self.python, "-m", "badtoken", "resume", str(directory)] + (["--retry-failed"] if retry_failed else [])
             process, log_path = self._spawn(run_id, command, "resume")
             self._set_process(run_id, process)
             self._note(run_id, "resume", pid=process.pid, log=str(log_path))
         deadline = time.monotonic() + wait
-        while time.monotonic() < deadline and process.poll() is None and not _taken_over(directory, process.pid):
+        while time.monotonic() < deadline and process.poll() is None and not _taken_over(directory, process.pid, before):
             time.sleep(0.1)
-        if process.poll() not in (None, 0) and not _taken_over(directory, process.pid):
+        if process.poll() not in (None, 0) and not _taken_over(directory, process.pid, before):
             from ..process import tail
             raise RuntimeError(f"The resume process exited before continuing the run (status {process.returncode}):\n"
                                + tail(log_path))
