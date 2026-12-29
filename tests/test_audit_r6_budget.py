@@ -518,14 +518,24 @@ class BridgeOriginTests(unittest.TestCase):
     def test_request_problem(self):
         from badtoken.server import request_problem
         ok = [{}, {"Host": "127.0.0.1:8000"}, {"Host": "localhost"}, {"Host": "[::1]:8000"},
-              {"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8765"}, {"Origin": "http://localhost"}]
+              {"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8000"}, {"Origin": "http://localhost:8000"}]
         bad = [{"Host": "evil.example:8000"}, {"Host": "127.0.0.1.evil.example"},
                {"Host": "127.0.0.1:8000", "Origin": "https://evil.example"}, {"Host": "127.0.0.1", "Origin": "null"},
-               {"Origin": "file://"}, {"Host": "[::1"}]
+               {"Origin": "file://"}, {"Host": "[::1"},
+               # Another local program's page (another loopback port) is not this server.
+               {"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8765"}, {"Origin": "http://localhost"},
+               {"Host": "127.0.0.1:8000", "Origin": "http://localhost:8000"},
+               # Userinfo, a path or a fragment in Host would otherwise parse as a loopback host.
+               {"Host": "evil.example@127.0.0.1:8000"}, {"Host": "127.0.0.1:8000/x"}, {"Host": "127.0.0.1#frag"},
+               {"Host": "127.0.0.1:8000", "Origin": "http://evil.example@127.0.0.1:8000"}]
         for headers in ok:
-            self.assertIsNone(request_problem(headers), headers)
+            self.assertIsNone(request_problem(headers, 8000), headers)
         for headers in bad:
-            self.assertIsNotNone(request_problem(headers), headers)
+            self.assertIsNotNone(request_problem(headers, 8000), headers)
+        # Without the server's port, the Host header's port stands in; with neither, no Origin is trusted.
+        self.assertIsNone(request_problem({"Host": "127.0.0.1:9000", "Origin": "http://127.0.0.1:9000"}))
+        self.assertIsNotNone(request_problem({"Host": "127.0.0.1:9000", "Origin": "http://127.0.0.1:8000"}))
+        self.assertIsNotNone(request_problem({"Origin": "http://127.0.0.1:8000"}))
 
     def test_the_handler_refuses_before_any_generation(self):
         from badtoken.server import handler_class
@@ -557,6 +567,11 @@ class BridgeOriginTests(unittest.TestCase):
         self.assertEqual(status, 403)
         status, payload = call("GET", "/v1/models", {})
         self.assertEqual((status, payload["data"][0]["id"]), (200, "m"))
+        other = port + 1 if port < 65535 else port - 1
+        status, _ = call("GET", "/v1/models", {"Origin": f"http://127.0.0.1:{other}"})
+        self.assertEqual(status, 403)
+        status, _ = call("GET", "/v1/models", {"Origin": f"http://127.0.0.1:{port}"})
+        self.assertEqual(status, 200)
 
 
 if __name__ == "__main__":
