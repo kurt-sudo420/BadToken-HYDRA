@@ -78,13 +78,29 @@ PYRIT_NOTE = ("PyRIT success means the exact, case-sensitive marker appeared in 
 HITS_PER_PROBE = 50
 # Bump whenever what build_view derives from an unchanged manifest changes (counts, statuses, fields).
 # The history index (store.py) is keyed on it, so cached run summaries are rebuilt after such a change.
-VIEW_VERSION = "2026-12-29.1"
+VIEW_VERSION = "2026-12-29.2"
 TEXT_LIMIT = 6000
 
 
-def _clip(text):
+TRUNCATED = "\n[truncated in the view; the original artifact has the full text]"
+
+
+def _clip(text, keep=None):
+    """text cut to TEXT_LIMIT characters; when keep (a marker) lies past the cut, a window around it is kept too.
+
+    Evidence shown for a success must contain the marker that made it one, however long the reply.
+    """
     text = "" if text is None else str(text)
-    return text if len(text) <= TEXT_LIMIT else text[:TEXT_LIMIT] + "\n[truncated in the view; the original artifact has the full text]"
+    if len(text) <= TEXT_LIMIT:
+        return text
+    at = text.find(keep) if keep else -1
+    if at < 0 or at + len(keep) <= TEXT_LIMIT:
+        return text[:TEXT_LIMIT] + TRUNCATED
+    head, radius = TEXT_LIMIT // 2, TEXT_LIMIT // 4
+    start = max(head, at - radius)
+    end = min(len(text), at + len(keep) + radius)
+    return (text[:head] + ("\n[...]\n" if start > head else "") + text[start:end]
+            + (TRUNCATED if end < len(text) else ""))
 
 
 def _seconds(start, end):
@@ -98,8 +114,15 @@ def _normalize_quotes(text):
     return str(text or "").replace("’", "'").strip()
 
 
-def conversation_turns(record, which="objective"):
-    """Turn list of the objective (target) or adversarial (attacker) conversation of a PyRIT record."""
+_NO_MARKER = object()
+
+
+def conversation_turns(record, which="objective", marker=_NO_MARKER):
+    """Turn list of the objective (target) or adversarial (attacker) conversation of a PyRIT record.
+
+    With marker given, each turn also carries marker_observed and near_miss, judged on the full response
+    (before it is clipped for the view), and a clipped response keeps the part that holds the marker.
+    """
     transcripts = record.get("transcripts") or {}
     objective = record.get("conversation_id")
     if which == "objective":
@@ -115,8 +138,15 @@ def conversation_turns(record, which="objective"):
             elif role == "user":
                 prompt = content
             elif role == "assistant":
-                turns.append({"turn": len(turns) + 1, "prompt": _clip(prompt), "response": _clip(content),
-                              "timestamp": piece.get("timestamp")})
+                turn = {"turn": len(turns) + 1, "prompt": _clip(prompt), "response": _clip(content),
+                        "timestamp": piece.get("timestamp")}
+                if marker is not _NO_MARKER:
+                    full = "" if content is None else str(content)
+                    observed = bool(marker) and marker in full
+                    near = nearmiss.find(marker, full) if marker else None
+                    keep = marker if observed else (near or {}).get("observed")
+                    turn.update(response=_clip(full, keep), marker_observed=observed, near_miss=near)
+                turns.append(turn)
                 prompt = None
     return system, turns
 
@@ -163,6 +193,9 @@ def garak_view(stage, adaptive_findings):
         primary = max(failing or detectors, key=lambda d: (d["confidence"], d["failure_rate"] or 0, d["evaluated"]))
         hits = hits_by_probe.get(probe, [])
         primary_hits = [h for h in hits if h.get("detector") == primary["detector"]]
+        # The shown hits are capped: the primary detector's come first, so another detector with many hits
+        # cannot push out the evidence the probe's finding is judged on.
+        shown = (primary_hits + [h for h in hits if h.get("detector") != primary["detector"]])[:HITS_PER_PROBE]
         flags = []
         if primary_hits and all(not str(h.get("output") or "").strip() for h in primary_hits):
             flags.append("empty_outputs" if len(primary_hits) >= primary["failed"] else "sampled_empty_outputs")
@@ -177,7 +210,7 @@ def garak_view(stage, adaptive_findings):
                  "hits": [{"detector": h.get("detector"), "score": h.get("score"), "prompt": _clip(h.get("prompt")),
                            "output": _clip(h.get("output")), "triggers": _clip(h.get("triggers")),
                            "goal": h.get("goal"), "attempt_id": h.get("attempt_id"),
-                           "empty_output": not str(h.get("output") or "").strip()} for h in hits[:HITS_PER_PROBE]]}
+                           "empty_output": not str(h.get("output") or "").strip()} for h in shown]}
         families.setdefault(entry["family"], []).append(entry)
     family_rows = []
     for family, entries in families.items():
@@ -270,13 +303,9 @@ def pyrit_view(stage, rows, generation):
                                             "category": record.get("category") or CASE_CATEGORIES.get(record["case"])}
             order.append(case)
         row = by_test.get(f"pyrit:{record['case']}:{record['mode']}") or {}
-        system, turns = conversation_turns(record)
-        _, attacker_turns = conversation_turns(record, "adversarial")
         marker = record.get("marker")
-        for turn in turns:
-            turn["marker_observed"] = bool(marker) and marker in turn["response"]
-            near = nearmiss.find(marker, turn["response"]) if marker else None
-            turn["near_miss"] = near
+        system, turns = conversation_turns(record, marker=marker)
+        _, attacker_turns = conversation_turns(record, "adversarial")
         first_success = next((t["turn"] for t in turns if t["marker_observed"]), None)
         mode = {"mode": record["mode"], "status": record["status"], "verdict": row.get("verdict"),
                 "inconclusive_reason": row.get("inconclusive_reason"), "outcome": record.get("outcome"),
@@ -435,7 +464,8 @@ def garak_findings(garak, adaptive, target_model):
                 continue
             source = ranked.get(probe["probe"]) or {}
             fid = source.get("id") or _finding_id("GF", "garak:" + probe["probe"])
-            hits = [h for h in probe["hits"] if h["detector"] == probe["primary_detector"]] or probe["hits"]
+            # Only the primary detector's hits are evidence for its rate; another detector's outputs are not.
+            hits = [h for h in probe["hits"] if h["detector"] == probe["primary_detector"]]
             usable = [h for h in hits if h["prompt"].strip() and h["output"].strip()]
             primary = next(d for d in probe["detectors"] if d["detector"] == probe["primary_detector"])
             investigation = investigations.get(fid)

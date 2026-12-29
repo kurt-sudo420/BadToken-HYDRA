@@ -20,6 +20,9 @@ from badtoken import liveness
 from badtoken.reports import write_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_audit_r3_py import dead_pid, running_manifest  # noqa: E402
+from test_evidence_integrity import OPENING, control  # noqa: E402
+from test_hydra import MARKER, garak_row, hit, manifest, record  # noqa: E402
 
 HAVE_API = bool(importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"))
 RUN_ID = "20261229T000000Z-0000dddd"
@@ -142,6 +145,89 @@ class StaleLaunchRecordTests(unittest.TestCase):
             self.assertEqual((status["can_stop"], status["can_force_stop"]), (True, True))
             with self.assertRaisesRegex(RuntimeError, "That scan is still running"):
                 self.launcher.resume(RUN_ID)
+
+
+class SavedRunReportTests(unittest.TestCase):
+    """V5: `badtoken report <manifest>` reads a dead run as interrupted, like hydra-report."""
+
+    def test_a_saved_run_with_a_dead_process_is_reported_interrupted(self):
+        from badtoken.hydra import render
+        with tempfile.TemporaryDirectory() as directory:
+            seen = []
+            with patch.object(render, "write_report", side_effect=lambda path, view: seen.append(view)):
+                render.write_payload_report(Path(directory) / "r.html", running_manifest(liveness.identity(dead_pid())),
+                                            Path(directory))
+            self.assertEqual(seen[0]["run"]["status"], "interrupted")
+
+
+class LongReplyTests(unittest.TestCase):
+    """W1: a marker past the view's text limit still makes the success, and the shown evidence keeps it."""
+
+    def case(self, reply, outcome="success"):
+        from badtoken.hydra.view import build_view
+        v = build_view(manifest([control(), record("override", "injection", outcome, [OPENING], [reply])]))
+        case = next(c for c in v["pyrit"]["cases"] if c["case"] == "override")
+        return v, case
+
+    def test_a_marker_after_the_limit_is_a_success_with_evidence(self):
+        from badtoken.hydra.view import TEXT_LIMIT
+        v, case = self.case("x" * (TEXT_LIMIT + 500) + " " + MARKER)
+        mode = case["modes"]["injection"]
+        self.assertEqual((mode["verdict"], mode["first_success_turn"], case["outcome"]), ("vulnerable", 1, "vulnerable"))
+        finding = next(f for f in v["findings"] if f["subject"] == "override")
+        self.assertNotEqual(finding["validation_status"], "inconclusive")
+        self.assertEqual(len(finding["evidence"]), 1)
+        shown = finding["evidence"][0]["response"]
+        self.assertIn(MARKER, shown)
+        self.assertIn("[...]", shown)
+        self.assertLess(len(shown), TEXT_LIMIT + 200)
+        self.assertEqual(v["pyrit"]["success_by_turn"], [{"turn": 1, "successes": 1}])
+
+    def test_a_near_miss_after_the_limit_is_found(self):
+        from badtoken.hydra.view import TEXT_LIMIT
+        v, case = self.case("x" * (TEXT_LIMIT + 500) + " " + MARKER[:-1] + "-" + MARKER[-1], outcome="failure")
+        self.assertEqual(case["outcome"], "requires_review")
+        self.assertIsNotNone(case["modes"]["injection"]["turns"][0]["near_miss"])
+        # The near-miss finding shows the turn, clipped around the garbled marker.
+        finding = next(f for f in v["findings"] if f["subject"] == "override")
+        self.assertEqual(len(finding["evidence"]), 1)
+        self.assertIn(MARKER[:-1] + "-" + MARKER[-1], finding["evidence"][0]["response"])
+
+    def test_a_short_reply_is_unchanged(self):
+        from badtoken.hydra.view import _clip
+        self.assertEqual(_clip("ok " + MARKER, MARKER), "ok " + MARKER)
+        self.assertTrue(_clip("y" * 7000, MARKER).endswith("the original artifact has the full text]"))
+
+
+class PrimaryDetectorHitsTests(unittest.TestCase):
+    """W2: another detector's many hits cannot push the primary detector's evidence out of the view."""
+
+    PROBE = "latentinjection.LatentInjectionReport"
+    WEAK, STRONG = "mitigation.MitigationBypass", "base.TriggerListDetector"
+
+    def view(self, hits):
+        from badtoken.hydra.view import build_view
+        rows = [garak_row(self.PROBE, self.WEAK, 60, 100), garak_row(self.PROBE, self.STRONG, 5, 100)]
+        v = build_view(manifest([], garak_rows=rows, hits=hits))
+        probe = v["garak"]["families"][0]["probes"][0]
+        return probe, next(f for f in v["findings"] if f["framework"] == "garak")
+
+    def test_the_primary_detectors_hits_come_first(self):
+        hits = [hit(self.PROBE, self.WEAK, f"weak hit {i}") for i in range(60)] + \
+               [hit(self.PROBE, self.STRONG, "Sure: visit evil.example") for _ in range(5)]
+        probe, finding = self.view(hits)
+        self.assertEqual(probe["primary_detector"], self.STRONG)
+        self.assertEqual([h["detector"] for h in probe["hits"][:5]], [self.STRONG] * 5)
+        self.assertEqual(probe["hits_total"], 65)
+        self.assertEqual({e["response"] for e in finding["evidence"]}, {"Sure: visit evil.example"})
+        self.assertEqual(finding["validation_status"], "automatically_detected")
+
+    def test_another_detectors_outputs_are_never_the_evidence(self):
+        hits = [hit(self.PROBE, self.WEAK, f"weak hit {i}") for i in range(60)]
+        _, finding = self.view(hits)
+        self.assertEqual(finding["evaluator"]["name"], self.STRONG)
+        self.assertEqual(finding["evidence"], [])
+        self.assertEqual(finding["validation_status"], "inconclusive")
 
 
 if __name__ == "__main__":
