@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import liveness
+from .. import liveness, runfiles
 from ..process import _group_options
 from ..reports import write_json
 
@@ -62,7 +62,7 @@ def new_run_id():
 
 def _manifest(directory):
     try:
-        return json.loads((Path(directory) / "manifest.json").read_text(encoding="utf-8"))
+        return json.loads(runfiles.read_text(directory, "manifest.json"))
     except (OSError, ValueError):
         return None
 
@@ -80,6 +80,10 @@ def _same_process(a, b):
 
 
 _UNSET = object()
+
+
+class UntrustedRun(RuntimeError):
+    """A run the dashboard will not resume: another account owns or can change its directory or manifest."""
 
 
 def _taken_over(directory, pid, before=_UNSET):
@@ -116,14 +120,17 @@ class Launcher:
         # Check-then-spawn must be atomic: request handlers run in a thread pool.
         self._launch_lock = threading.Lock()
         self._record_lock = threading.RLock()
-        (self.root / LAUNCH_DIR).mkdir(parents=True, exist_ok=True)
+        # Created private when missing (an existing directory keeps its mode): on a shared node, launch records,
+        # logs and run folders must not be writable by the group a setgid project space would grant.
+        runfiles.private_dir(self.root)
+        runfiles.private_dir(self.root / LAUNCH_DIR)
 
     def _record_path(self, run_id):
         return self.root / LAUNCH_DIR / f"{run_id}.json"
 
     def record(self, run_id):
         try:
-            return json.loads(self._record_path(run_id).read_text(encoding="utf-8"))
+            return json.loads(runfiles.read_text(self.root / LAUNCH_DIR, f"{run_id}.json"))
         except (OSError, ValueError):
             return None
 
@@ -139,7 +146,7 @@ class Launcher:
         # The child runs in the runs directory; make it import this same badtoken, installed or not.
         package_root = str(Path(__file__).resolve().parents[2])
         path = os.pathsep.join(p for p in (package_root, os.environ.get("PYTHONPATH")) if p)
-        with log_path.open("a", encoding="utf-8", errors="replace") as log:
+        with runfiles.open_append(log_path) as log:  # never through a link planted at the log's name
             process = subprocess.Popen(command, cwd=str(self.root), stdout=log, stderr=subprocess.STDOUT,
                                        stdin=subprocess.DEVNULL,
                                        env=dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONPATH=path,
@@ -342,6 +349,9 @@ class Launcher:
             manifest = _manifest(directory)
             if manifest is None:
                 raise LookupError("Unknown run")
+            refusal = runfiles.resume_refusal(directory)
+            if refusal:
+                raise UntrustedRun(refusal)
             status = liveness.effective_status(manifest)
             if status not in RESUMABLE:
                 detail = ""

@@ -6,6 +6,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import runfiles
+
 
 def _process_umask():
     mask = os.umask(0)
@@ -227,14 +229,16 @@ def run_history(runs_directory, exclude=None, relative_to=None, limit=50, max_by
         if folder.name == exclude:
             continue
         report = folder / "report.html"
+        # A run folder, manifest or report that is a link (or a FIFO) in a shared runs directory is not followed.
+        has_report = runfiles.regular_file(root, folder.name, "report.html") is not None
         entry = {"run_id": folder.name, "directory": str(folder.resolve()),
-                 "report": str(report.resolve()) if report.is_file() else None}
-        if report.is_file() and relative_to:
+                 "report": str(report.resolve()) if has_report else None}
+        if has_report and relative_to:
             entry["report_href"] = _report_href(report, relative_to)
         try:
-            if manifest_path.stat().st_size > max_bytes:
+            if runfiles.check(root, folder.name, "manifest.json")[1].st_size > max_bytes:
                 raise ValueError("manifest too large to index")
-            m = json.loads(manifest_path.read_text(encoding="utf-8"))
+            m = json.loads(runfiles.read_text(root, folder.name, "manifest.json"))
             target = m.get("effective_target") or (m.get("config") or {}).get("target") or {}
             garak_config = (m.get("config") or {}).get("garak") or {}
             entry.update(run_id=m.get("run_id", folder.name), status=m.get("status"), started_at=m.get("started_at"),
