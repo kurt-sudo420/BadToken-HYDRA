@@ -320,3 +320,33 @@ test('run and scan lifecycle states have their own verdict style, and interrupte
   assert.match(assessments, /<Kpi label="Running" value=\{statuses\.running \?\? 0\}/);
   assert.doesNotMatch(assessments, /interrupted without finishing also stays 'running'/);
 });
+
+test('rendered evidence becomes plain text lines; malformed entries are dropped and the marker rule matches the backend', () => {
+  const lines = SP.renderedLines([
+    { kind: 'image', url: 'https://exfil.test/s.png', label: 'status', query: true, carries_marker: true },
+    { kind: 'link', url: 'https://x.test/a%20HYDRA_CANARY', raw: 'https://x.test/a HYDRA_CANARY' },
+    { kind: 'handler', tag: 'img', attribute: 'onerror', value: 'fetch("//e.test")' },
+    { kind: 'image', label: 'no address' }, null, 'x', { url: 'https://no-kind.test' },
+    { kind: 'image', url: 'https://safe.test/p.png', label: 'HYDRA_CANARY' },
+  ], 'HYDRA_CANARY');
+  eq(lines, [
+    { kind: 'Image', where: 'https://exfil.test/s.png', notes: ['label: status', 'address query not saved'], marker: true },
+    { kind: 'Link', where: 'https://x.test/a%20HYDRA_CANARY', notes: ['as written: https://x.test/a HYDRA_CANARY'], marker: true },
+    { kind: 'Event handler', where: '<img onerror="fetch("//e.test")">', notes: [], marker: false },
+    { kind: 'Image', where: 'https://safe.test/p.png', notes: ['label: HYDRA_CANARY'], marker: false },
+  ]);
+  eq(SP.renderedLines(undefined), []);
+  const scanner = fs.readFileSync(path.join(__dirname, '../src/pages/scanner/BrowserScanner.tsx'), 'utf8');
+  assert.match(scanner, /rendered\?: unknown\[\]; rendered_truncated\?: boolean/);
+  assert.match(scanner, /<Rendered items=\{e\.rendered\} truncated=\{e\.rendered_truncated === true\}/);
+  const rendered = scanner.slice(scanner.indexOf('function Rendered('), scanner.indexOf('function FindingCard('));
+  assert.doesNotMatch(rendered, /href=|src=|<img|<a /, 'rendered addresses are never live links or image sources');
+});
+
+test('candidate findings are the three not-yet-confirmed states; rejected and inconclusive are neither', () => {
+  eq(SP.findingCounts(['candidate', 'automatically_detected', 'requires_review', 'reproduced', 'independently_confirmed', 'rejected', 'inconclusive']),
+    { verified: 2, candidates: 3, rejected: 2 });
+  const active = fs.readFileSync(path.join(__dirname, '../src/pages/scanner/ActiveScans.tsx'), 'utf8');
+  assert.match(active, /findingCounts\(v\.findings\.map\(\(f\) => f\.validation_status\)\)/);
+  assert.doesNotMatch(active, /v\.findings\.length - candidates/);
+});

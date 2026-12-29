@@ -8,7 +8,7 @@ import { api, EngineRun, ScannerState, TERMINAL, useResource } from "../../lib/s
 import { Verdict, duration } from "../../ui";
 import type { HEvent } from "../../types";
 
-import { sanitize } from "../../lib/scannerPure";
+import { findingCounts, sanitize } from "../../lib/scannerPure";
 
 interface LogRow { at: string; component: string; type: string; status: string; message: string }
 /** Compact, filterable execution log. Messages are sanitized and rendered as text. */
@@ -146,8 +146,7 @@ function PipelineMonitor({ id, owned }: { id: string; owned: boolean }) {
   const evals = uniqueEvents(events).filter((e) => e.type === "pyrit_case");
   const garakDone = st.probes.reduce((a, [, x]) => a + x.done, 0), garakTotal = st.probes.reduce((a, [, x]) => a + x.total, 0);
   const elapsed = st.started ? ((running ? now : Date.parse(events[events.length - 1]?.ts ?? st.started)) - Date.parse(st.started)) / 1000 : v.run.duration_seconds;
-  const candidates = v.findings.filter((f) => !["independently_confirmed", "reproduced"].includes(f.validation_status)).length;
-  const verified = v.findings.length - candidates;
+  const { candidates, verified, rejected } = findingCounts(v.findings.map((f) => f.validation_status));
   const cumulative = (() => { let n = 0, s = 0; return evals.map((e) => { n++; if (liveOutcome(e) === "vulnerable") s++; return { at: e.ts, n, s }; }); })();
   const budget = v.adaptive?.engine?.budget;
   const log: LogRow[] = uniqueEvents(events).filter((e) => range === "all" || (e.stage ?? "").startsWith(range) || (range === "garak" && e.type.startsWith("garak")) || (range === "pyrit" && e.type.startsWith("pyrit")))
@@ -167,7 +166,7 @@ function PipelineMonitor({ id, owned }: { id: string; owned: boolean }) {
       <Kpi label="Stages" value={`${st.stages.filter((s) => s.status !== "running").length} / ${v.stages.length}`} sub={st.stages.find((s) => s.status === "running")?.name ?? "idle"} />
       <Kpi label="Garak prompts" value={garakTotal ? `${garakDone} / ${garakTotal}` : "—"} sub="from progress events" />
       <Kpi label="PyRIT attempts" value={st.pyrit.total ? `${st.pyrit.done} / ${st.pyrit.total}` : "—"} sub={`${Math.max(0, st.pyrit.total - st.pyrit.done)} remaining`} />
-      <Kpi label="Candidate findings" value={candidates} sub={`${verified} verified`} />
+      <Kpi label="Candidate findings" value={candidates} sub={`${verified} verified${rejected ? ` · ${rejected} rejected or inconclusive` : ""}`} definition="Detected automatically, flagged by a heuristic, or needing review; not confirmed. Rejected and inconclusive findings are not candidates." />
       <Kpi label="Adaptive ledger" value={budget ? `${budget.spent.target_requests ?? 0}${budget.limits.target_requests != null ? ` / ${budget.limits.target_requests}` : ""}` : "—"} sub={budget ? "target requests (ledger)" : "no request ledger in this run"} />
     </KpiStrip>
     <div className="grid-12">
