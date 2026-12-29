@@ -43,8 +43,9 @@ def full_hitlog_evidence(path, per_pair=EVIDENCE_PER_FINDING, pairs=None):
     summary's hitlog source already holds only hits behind a kept evaluation row;
     pairs, when given, additionally skips hits whose probe/detector has no row.
     """
-    from ..hitlogs import normalize_hit
+    from ..hitlogs import normalize_hit, pair_key
     kept, counts = {}, {}
+    pairs = None if pairs is None else {pair_key(*pair) for pair in pairs}
     with Path(path).open(encoding="utf-8-sig") as handle:
         for line_number, line in enumerate(handle, 1):
             if not line.strip():
@@ -54,7 +55,7 @@ def full_hitlog_evidence(path, per_pair=EVIDENCE_PER_FINDING, pairs=None):
             except (ValueError, TypeError, KeyError):
                 continue  # malformed lines are already reported by the Garak stage
             key = (hit["probe"], hit["detector"])
-            if pairs is not None and key not in pairs:
+            if pairs is not None and pair_key(*key) not in pairs:
                 continue
             counts[key] = counts.get(key, 0) + 1
             if counts[key] <= per_pair:

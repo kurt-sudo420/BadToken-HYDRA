@@ -22,7 +22,7 @@ from .console import duration, last_line
 from .errors import StageError
 from .process import run_logged, tail
 from .reports import GarakEvalTail, summarize_garak, write_json
-from .hitlogs import attach_hitlog, iter_hitlog
+from .hitlogs import attach_hitlog, iter_hitlog, pair_key
 from .hydra import events
 
 
@@ -108,11 +108,7 @@ def short_name(probe):
 
 def detector_name(name):
     """Compare detector names whether or not a Garak version prefixes them."""
-    name = str(name)
-    for prefix in ("detectors.", "detector."):
-        if name.startswith(prefix):
-            return name[len(prefix):]
-    return name
+    return pair_key("", name)[1]
 
 
 def read_segment(report):
@@ -248,10 +244,10 @@ def merge_hitlogs(directory, parts, limit):
     for part in parts:
         found = part.get("accepted_counts", Counter())
         for row in part["rows"]:
-            if found[(row["probe"], row["detector"])] != row["failed"]:
+            if found[pair_key(row["probe"], row["detector"])] != row["failed"]:
                 mismatches.append({"probe": row["probe"], "detector": row["detector"], "segment": part["number"],
                                    "error": "Hitlog hit count differs from recorded evaluation",
-                                   "expected": row["failed"], "found": found[(row["probe"], row["detector"])]})
+                                   "expected": row["failed"], "found": found[pair_key(row["probe"], row["detector"])]})
     filtered = any(part["hitlog"].get("unevaluated_hits") for part in logs)
     if len(logs) == 1 and not filtered:
         hitlog = dict(logs[0]["hitlog"])
@@ -260,7 +256,7 @@ def merge_hitlogs(directory, parts, limit):
         with combined.open("w", encoding="utf-8") as out:
             for part in logs:
                 for _, line, hit, _ in iter_hitlog(part["hitlog"]["source"]):
-                    if hit is not None and (hit["probe"], hit["detector"]) in part["kept_pairs"]:
+                    if hit is not None and pair_key(hit["probe"], hit["detector"]) in part["kept_pairs"]:
                         out.write(line if line.endswith("\n") else line + "\n")
         hits = [hit for part in logs for hit in part["hitlog"]["hits"]][:limit]
         total = sum(part["hitlog"]["total_hits"] for part in logs)
@@ -372,13 +368,13 @@ def collect(directory, limit=1000, excluded=(), outcome=None):
         kept = [row for row in part["rows"] if latest[row["probe"]] == index]
         superseded += len(part["rows"]) - len(kept)
         part["all_rows"], part["rows"] = part["rows"], kept
-        part["kept_pairs"] = {(row["probe"], row["detector"]) for row in kept}
+        part["kept_pairs"] = {pair_key(row["probe"], row["detector"]) for row in kept}
         hitlog = directory / f"{part['prefix']}.hitlog.jsonl"
         if hitlog.is_file():
             counts = part["accepted_counts"] = Counter()
 
             def accept(hit, pairs=part["kept_pairs"], counts=counts):
-                pair = (hit["probe"], hit["detector"])
+                pair = pair_key(hit["probe"], hit["detector"])
                 if pair in pairs:
                     counts[pair] += 1
                     return True

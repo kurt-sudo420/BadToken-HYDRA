@@ -48,6 +48,18 @@ def normalize_hit(item, line_number):
         "triggers": display_text(item.get("triggers"))[:TEXT_LIMIT]}
 
 
+def pair_key(probe, detector):
+    """A probe/detector pair compared across Garak's report and hitlog, with or without plugin prefixes."""
+    probe, detector = str(probe), str(detector)
+    if probe.startswith("probes."):
+        probe = probe[len("probes."):]
+    for prefix in ("detectors.", "detector."):
+        if detector.startswith(prefix):
+            detector = detector[len(prefix):]
+            break
+    return probe, detector
+
+
 def iter_hitlog(path):
     """Yield (line number, raw line, normalized hit or None, error or None) for every nonblank line."""
     with Path(path).open(encoding="utf-8-sig") as handle:

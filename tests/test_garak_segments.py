@@ -110,6 +110,14 @@ class HitlogFilteringTests(unittest.TestCase):
         (error,) = log["parse_errors"]
         self.assertEqual((error["probe"], error["expected"], error["found"]), ("a.A", 2, 1))
 
+    def test_prefixed_detector_names_still_match_their_hits(self):
+        row = dict(ev("a.A", "d.A", 1), detector="detector.d.A")
+        write(self.g / "scan.report.jsonl", setup("r1", ("a.A",)) + [row, {"entry_type": "completion"}])
+        write(self.g / "scan.hitlog.jsonl", [hit("r1", "a.A")])
+        log = collect(self.g)["hitlog"]
+        self.assertEqual((log["total_hits"], log["unevaluated_hits"]), (1, 0))
+        self.assertTrue(log["counts_verified"])
+
     def test_rejected_lines_still_count_toward_the_identity_check(self):
         write(self.g / "scan.report.jsonl", setup("r1", ("a.A",)) + [ev("a.A", "d.A", 0)])
         write(self.g / "scan.hitlog.jsonl", [hit("someone-else", "b.B")])
