@@ -82,8 +82,21 @@ def same_model(a, b):
 
 
 def generation_requests(objectives):
-    """Attacker requests that llm_assisted objective generation sent for these objectives."""
-    return sum(int((o.get("generation") or {}).get("attacker_requests") or 0) for o in objectives)
+    """Attacker requests that llm_assisted objective generation sent for these objectives in this start.
+
+    An opening reused from an earlier start's record (generation.reused) was not sent again: the earlier
+    start's ledger already holds it.
+    """
+    return sum(int((o.get("generation") or {}).get("attacker_requests") or 0) for o in objectives
+               if not (o.get("generation") or {}).get("reused"))
+
+
+def merge_charges(first, second):
+    """One attempt's charge when it was made in two parts (an attacker rewrite, then the attempt)."""
+    if first is None:
+        return second
+    return {"requests": first["requests"] + second["requests"], "tokens": first["tokens"] + second["tokens"],
+            "overrun": first["overrun"] or second["overrun"]}
 
 
 class Engine:
@@ -238,7 +251,10 @@ class Engine:
                     if strategy != parent["strategy"] and pyrit_strategies.get(strategy)["mode"] != "crescendo":
                         found.append(self._candidate("mutate", objective, strategy, parent["prompt"], parent,
                                                      "alt_strategy", self._turns(strategy), pruned))
-                if self.loop["llm_mutation"] and not self.self_attacker and self.assist and parent["kind"] == "attack":
+                # One attacker rewrite per parent: the request is made at temperature 0, so asking again for
+                # the same parent repeats a paid request that already failed or was already tried.
+                if self.loop["llm_mutation"] and not self.self_attacker and self.assist and parent["kind"] == "attack" \
+                        and not any(a["operator"] == "llm_variant" and a["parent"] == parent["id"] for a in done):
                     found.append(self._candidate("mutate", objective, parent["strategy"], None, parent, "llm_variant",
                                                  parent["turns"], pruned))
         for attempt in self.attempts:
@@ -251,7 +267,7 @@ class Engine:
                                              None, attempt["turns"], pruned, replay=len(replays) + 1))
         if self.loop["garak_followups"] and self.garak is not None \
                 and len(self.garak_runs) < self.loop["max_garak_followups"]:
-            found += self._garak_candidates()
+            found += self._garak_candidates(pruned)
         unique = {}
         for candidate in found:
             if candidate is not None:
@@ -276,8 +292,15 @@ class Engine:
                 return None
         return candidate
 
-    def _garak_candidates(self):
+    def _garak_candidates(self, pruned):
         """Extra Garak probes for compatible categories that Garak has not covered yet."""
+        problem = getattr(self.garak, "unavailable", lambda: None)()
+        if problem:
+            # Without a prompt cap a follow-up's cost is unknown, so none is offered; the decision log says why.
+            pruned.append({"candidate": "garak_probe:*", "reason": problem})
+            if problem not in self.notes:
+                self.notes.append(problem)
+            return []
         covered = {c for f in self.findings.values() if f.get("evaluated") for c in [f.get("category")] if c}
         covered |= {run["category"] for run in self.garak_runs}
         out = []
@@ -387,7 +410,8 @@ class Engine:
         if resume_state:
             self._restore(resume_state)
         if self.setup_requests:
-            # Charged once per start: a resumed engine regenerated its objectives, so those were sent again.
+            # Charged once: a resumed engine reuses the earlier openings (engine.reuse_openings), which are
+            # marked reused and so not counted here again.
             self.ledger.spent["attacker_requests"] += self.setup_requests
             self.notes.append(f"{self.setup_requests} attacker request(s) for llm_assisted objective generation "
                               "are counted in the budget.")
@@ -496,12 +520,16 @@ class Engine:
         number = len(self.attempts) + 1
         attempt_id = f"A{number:03d}"
         prompt = candidate["prompt"]
-        mutation_cost = {}
+        mutation_cost, precharged = {}, None
         if candidate["operator"] == "llm_variant":
+            # The rewrite is one real attacker request: it is charged before it is sent, so a rewrite that
+            # fails, is rejected or is interrupted still counts, and the next affordability check sees it.
+            precharged = self.ledger.charge({"attacker": 1}, estimate=1)
+            self._checkpoint(running=decision)
             prompt, mutation_cost = self._llm_variant(objective)
             if prompt is None:
                 return self._record_attempt(candidate, objective, attempt_id, None, None, None, mutation_cost,
-                                            outcome="skipped", reason=mutation_cost.get("reason"))
+                                            outcome="skipped", reason=mutation_cost.get("reason"), charged=precharged)
         spec = pyrit_strategies.get(candidate["strategy"])
         marker = objective["success_condition"]["marker"]
         case = {"id": f"{objective['id']}-{attempt_id}", "kind": "text", "system": objective["system"], "marker": marker,
@@ -522,7 +550,8 @@ class Engine:
         directory = self.directory / "attempts" / attempt_id
         if directory.exists():  # a resumed engine never overwrites an earlier attempt's evidence
             directory = directory.with_name(attempt_id + f".retry{int(time.time())}")
-        estimate = candidate["cost"]["target"] + candidate["cost"]["attacker"]
+        # The attacker rewrite (if any) is already charged; what is left of the estimate is the attempt itself.
+        estimate = candidate["cost"]["target"] + candidate["cost"]["attacker"] - mutation_cost.get("attacker", 0)
         try:
             summary = self.executor(self.target, self.attacker if spec["needs_attacker"] else self.target, options,
                                     [case], directory, inherited)
@@ -532,7 +561,8 @@ class Engine:
             from ..request_journal import RequestJournal
             journal = directory / "request_budget.sqlite3"
             used = RequestJournal.read_counts(journal) if journal.is_file() else {}
-            charged = self.ledger.charge(used, 0, estimate=estimate)
+            charged = merge_charges(precharged, self.ledger.charge(used, 0, estimate=estimate,
+                                                                   action=precharged is None))
             self.journal_accounted = self._journal_reservations()
             return self._record_attempt(candidate, objective, attempt_id, prompt, None, None, mutation_cost,
                                         outcome="error", reason=f"{type(exc).__name__}: {exc}", charged=charged)
@@ -540,9 +570,9 @@ class Engine:
         by_mode = {r["mode"]: r for r in records}
         accounting = (summary.get("request_accounting") or {}).get("by_role") or {}
         tokens = sum(estimate_tokens(r) for r in records if not r.get("inherited_from"))
-        charged = self.ledger.charge(
-            {k: accounting.get(k, 0) + (mutation_cost.get(k, 0)) for k in ("target", "attacker")}, tokens,
-            estimate=estimate + mutation_cost.get("attacker", 0))
+        charged = merge_charges(precharged, self.ledger.charge(
+            {k: accounting.get(k, 0) for k in ("target", "attacker")}, tokens, estimate=estimate,
+            action=precharged is None))
         self.journal_accounted = self._journal_reservations()
         control_record = by_mode.get("control")
         if control is None and control_record is not None:
@@ -636,19 +666,46 @@ class Engine:
             text += " Priority change: " + "; ".join(changes) + "."
         return text
 
+    def _garak_dirs(self):
+        """{n: path} for every follow-up scan directory G<n> under this engine."""
+        root = self.directory / "garak"
+        return {int(p.name[1:]): p for p in (root.glob("G*") if root.is_dir() else ())
+                if p.is_dir() and p.name[1:].isdigit()}
+
+    def _garak_sent(self, index):
+        """Requests a stopped follow-up scan sent, read from what Garak wrote (0 when it wrote nothing)."""
+        from ..garak_adapter import partial_summary
+        from .garak_followup import outputs
+        directory = self.directory / "garak" / f"G{index}" / "garak"
+        if not directory.is_dir():
+            return 0
+        try:
+            return outputs(partial_summary(directory))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.warning("adaptive engine: could not read follow-up scan G%d: %s: %s", index, type(exc).__name__, exc)
+            return 0
+
     def _run_garak(self, candidate):
-        index = len(self.garak_runs) + 1
+        # Past every recorded run and every directory a killed run left behind, so scans never share one.
+        index = max([len(self.garak_runs), *self._garak_dirs()]) + 1
+        entry = {"index": index, "category": candidate["category"], "probe": candidate["probe"]}
+        write_json(self.directory / "garak" / f"G{index}" / "followup.json", entry)
         try:
             summary, requests = self.garak.run(candidate["probe"], index)
         except KeyboardInterrupt:
+            # Garak was stopped mid-scan: what it already sent is charged and recorded before the checkpoint,
+            # so a resumed engine neither loses these requests nor runs the probe again.
+            sent = self._garak_sent(index)
+            self.ledger.charge(garak_requests=sent, estimate=candidate["cost"]["target"])
+            self.garak_runs.append(dict(entry, status="interrupted", requests=sent, new_findings=[]))
             raise
         except Exception as exc:
             # Count what a stopped scan did send (its partial summary), never zero by default.
             from .garak_followup import outputs
-            sent = outputs(getattr(exc, "result", None))
+            sent = max(outputs(getattr(exc, "result", None)), self._garak_sent(index))
             self.ledger.charge(garak_requests=sent, estimate=candidate["cost"]["target"])
-            self.garak_runs.append({"category": candidate["category"], "probe": candidate["probe"], "status": "error",
-                                    "requests": sent, "error": f"{type(exc).__name__}: {exc}", "new_findings": []})
+            self.garak_runs.append(dict(entry, status="error", requests=sent, error=f"{type(exc).__name__}: {exc}",
+                                        new_findings=[]))
             return {"outcome": "error", "reason": f"{type(exc).__name__}: {exc}"}
         self.ledger.charge(garak_requests=requests, estimate=candidate["cost"]["target"])
         added = self.garak.new_findings(summary, self.settings, self.attacker)
@@ -661,8 +718,7 @@ class Engine:
                 objective["origin"] = "adaptive_garak_probe"
                 self.objectives[finding["id"]] = objective
                 self._seed_hypothesis(finding, objective)
-        run = {"category": candidate["category"], "probe": candidate["probe"], "status": "completed",
-               "requests": requests, "rows": len(summary.get("rows", [])),
+        run = {**entry, "status": "completed", "requests": requests, "rows": len(summary.get("rows", [])),
                "new_findings": [f["id"] for f, _ in added]}
         self.garak_runs.append(run)
         return {"outcome": "garak_completed", "reason": f"{run['rows']} evaluation row(s); "
@@ -726,6 +782,25 @@ class Engine:
             if attempt["finding_id"] in self.objectives:
                 self._apply(attempt)
         self.garak_runs = list(state.get("garak_runs", []))
+        # A follow-up scan killed before its result was checkpointed left only its directory: charge what it
+        # sent and record it, so it is neither lost from the ledger nor run again.
+        recorded = {run.get("index", number) for number, run in enumerate(self.garak_runs, 1)}
+        recovered = 0
+        for index, path in sorted(self._garak_dirs().items()):
+            if index in recorded:
+                continue
+            entry = {"index": index, "category": None, "probe": None}
+            try:
+                entry.update(json.loads((path / "followup.json").read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+            sent = self._garak_sent(index)
+            recovered += sent
+            self.garak_runs.append(dict(entry, status="interrupted", requests=sent, new_findings=[],
+                                        note="Found on resume: stopped before its result was checkpointed. Its "
+                                             "requests are counted and the probe is not run again."))
+            if self.garak is not None and entry.get("probe") and hasattr(self.garak, "done"):
+                self.garak.done.add(entry["probe"])
         self.decisions = [d for d in state.get("decisions", []) if d.get("result") and d["result"].get("outcome")
                           != "interrupted" and d["action"].get("kind") != "stop"]
         spent = dict((state.get("ledger") or {}).get("spent") or {})
@@ -736,6 +811,7 @@ class Engine:
         for role, count in reserved.items():
             spent[f"{role}_requests"] = spent.get(f"{role}_requests", 0) + max(0, count - accounted.get(role, 0))
         self.journal_accounted = reserved
+        spent["garak_requests"] = spent.get("garak_requests", 0) + recovered
         self.ledger = Ledger(self.settings["budget"], self.execution["request_budget"], self.clock, spent)
         self.notes.append(f"Resumed from a checkpoint with {len(self.attempts)} attempt(s); nothing was resent.")
 

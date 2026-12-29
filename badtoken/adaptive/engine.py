@@ -72,6 +72,10 @@ def summarize(garak_summary, findings, objectives, investigations, execution, se
         "budget_skips": (execution or {}).get("budget_exhausted", 0)
                         + sum(s["cause"] == "budget" for s in (execution or {}).get("skipped_objectives", [])),
         "planned_requests": (execution or {}).get("planned_requests", 0),
+        # A budget stop is an expected end, but the selected findings it left unattempted were not evaluated:
+        # coverage is not complete and reports must not say it is.
+        "budget_stopped": bool((execution or {}).get("budget_stopped")),
+        "unattempted_findings": len((execution or {}).get("unattempted_findings") or []),
         "duration_seconds": round(seconds, 2),
     }
 
@@ -93,15 +97,28 @@ def iterative(record, finish, findings, objectives, target, attacker, settings, 
     def close(status, reason=None):
         added = [f for f in engine.findings.values() if f.get("origin") == "adaptive_garak_probe"]
         extra = [o for o in engine.objectives.values() if o.get("origin") == "adaptive_garak_probe"]
+        budget_stop = str(getattr(engine, "stop_reason", None) or "").startswith(("Budget", "No remaining"))
+        attempted = {a["finding_id"] for a in engine.attempts}
+        unattempted = sorted(f["id"] for f in findings if f.get("selected") and f["id"] not in attempted)
         investigations = engine.investigations()
+        for inv in investigations:
+            if inv["finding_id"] in unattempted:
+                inv["attempted"] = False
+                inv["limitations"] = list(inv.get("limitations") or []) + [
+                    "Not attempted: the engine stopped " + ("when the budget ran out" if budget_stop else
+                                                            "before reaching it") + ", so this finding was not evaluated."]
         errors = sum(a["outcome"] == "error" for a in engine.attempts)
         execution = {"executed_objectives": sorted({a["objective_id"] for a in engine.attempts}),
                      "skipped_objectives": [], "errors": errors,
-                     "budget_exhausted": int(str(getattr(engine, "stop_reason", "")).startswith(("Budget", "No remaining"))),
+                     "budget_exhausted": int(budget_stop), "budget_stopped": budget_stop,
+                     "unattempted_findings": unattempted,
+                     "coverage": {"complete": not unattempted, "selected": sum(bool(f.get("selected")) for f in findings),
+                                  "unattempted": len(unattempted), "budget_stopped": budget_stop},
                      "planned_requests": engine.ledger.totals()["total_requests"],
                      "request_budget": settings["execution"]["request_budget"],
                      "request_accounting": engine.ledger.snapshot()}
         record["engine"] = engine.report()
+        record["coverage"] = execution["coverage"]
         finish(status, findings + added, objectives + extra, investigations, execution, reason)
         return record
 
@@ -115,16 +132,73 @@ def iterative(record, finish, findings, objectives, target, attacker, settings, 
         close("failed", f"{type(exc).__name__}: {exc}")
         raise StageError(f"Adaptive engine failed: {type(exc).__name__}: {exc}", record) from exc
     incomplete = any(a["outcome"] in {"error", "missing_evidence"} for a in engine.attempts)
-    # A budget stop that leaves a selected finding unattempted is partial, as in the static engine.
+    # A budget stop is the engine's expected end, not a fault: the stage stays completed, so a matched-budget run
+    # is not resumed (and re-planned) again and again. Findings it left unattempted are recorded as not evaluated,
+    # with an explicit coverage note (record.coverage, execution.unattempted_findings), so no report claims
+    # full coverage.
     attempted = {a["finding_id"] for a in engine.attempts}
     budget_stop = str(engine.stop_reason or "").startswith(("Budget", "No remaining"))
-    unattempted = [f["id"] for f in findings if f.get("selected") and f["id"] not in attempted] if budget_stop else []
-    status = "partial" if incomplete or unattempted else "completed"
+    unattempted = [f["id"] for f in findings if f.get("selected") and f["id"] not in attempted]
+    status = "partial" if incomplete else "completed"
     close(status, engine.stop_reason + (" Some attempts errored or lacked evidence; they are reported as not "
                                         "evaluated." if incomplete else "")
-          + (f" {len(unattempted)} selected finding(s) were not attempted before the budget ran out; they are "
-             "reported as not evaluated." if unattempted else ""))
+          + (f" Coverage is incomplete: {len(unattempted)} selected finding(s) were not attempted before the "
+             + ("budget ran out" if budget_stop else "engine stopped") + "; they are reported as not evaluated."
+             if unattempted else ""))
     return status, record
+
+
+def reuse_openings(objectives, saved, settings):
+    """On a resumed iterative engine, keep the attacker-written openings of the earlier start.
+
+    The attacker is never asked again on resume: its earlier requests are already in the checkpointed ledger,
+    and asking again would spend attacker requests past the cap for an engine that may have nothing left to run.
+    An earlier opening that no longer fits (an unseeded plan drew a new marker) gives way to the deterministic one.
+    Every objective's generation is marked reused, so generation_requests() does not charge it again.
+    """
+    from .objective_generator import _digest, validate_objective
+    earlier = {o.get("id"): o for o in saved or [] if isinstance(o, dict)}
+    for objective in objectives:
+        generation = objective.get("generation")
+        if not isinstance(generation, dict) or generation.get("requested") != "llm_assisted":
+            continue
+        old = earlier.get(objective["id"]) or {}
+        old_generation = old.get("generation") if isinstance(old.get("generation"), dict) else {}
+        generation.pop("fallback_reason", None)
+        generation.update(reused=True, attacker_requests=int(old_generation.get("attacker_requests") or 0))
+        if old_generation.get("method") == "llm_assisted" and isinstance(old.get("prompt"), str) \
+                and not validate_objective(dict(objective, prompt=old["prompt"]), settings):
+            objective["prompt"] = old["prompt"]
+            generation.update({k: old_generation[k] for k in ("method", "model", "replayable") if k in old_generation})
+            objective["input_sha256"] = _digest(objective["system"], old["prompt"],
+                                                objective["success_condition"]["marker"])
+        else:
+            generation["fallback_reason"] = (old_generation.get("fallback_reason") or "the earlier attacker-written "
+                                             "opening does not fit this start's objective") + \
+                "; the attacker is not asked again on resume, so the deterministic opening is used"
+        problems = validate_objective(objective, settings)
+        objective["validation"] = {"ok": not problems, "problems": problems}
+    return objectives
+
+
+def recovered_execution(directory, generated):
+    """The static engine's evidence after PyRIT stopped: its records, the requests its journal reserved, and the
+    attacker requests llm_assisted generation sent, so the pipeline can still count what the stage used."""
+    import sqlite3
+    from ..recovery import recover_pyrit
+    from ..request_journal import RequestJournal
+    partial = recover_pyrit(directory) or {"records": []}
+    partial["generation_requests"] = generated
+    journal = Path(directory) / "request_budget.sqlite3"
+    if journal.is_file():
+        try:
+            counts = RequestJournal.read_counts(journal)
+        except (sqlite3.Error, OSError) as exc:
+            log.warning("adaptive: could not read the follow-up request journal: %s: %s", type(exc).__name__, exc)
+        else:
+            partial["request_accounting"] = {"by_role": counts, "outbound_attempts": sum(counts.values()),
+                                             "source": "request journal (recovered after the stage stopped)"}
+    return partial
 
 
 def investigate(garak_summary, target, attacker, settings, directory, context=None):
@@ -162,7 +236,18 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
                                            "No objectives were generated.")
         return "skipped", record
 
-    findings, objectives = plan_followups(garak_summary, settings, attacker)
+    resuming_engine = settings["engine"] == "iterative" and bool(context.get("resume")) \
+        and (directory / "engine" / "engine_state.json").is_file()
+    saved = None
+    if resuming_engine and settings["objectives"]["generation"] == "llm_assisted":
+        try:
+            saved = json.loads((directory / "investigation.json").read_text(encoding="utf-8")).get("objectives")
+        except (OSError, ValueError, AttributeError):
+            saved = []
+    # A resumed engine never asks the attacker for openings again (see reuse_openings).
+    findings, objectives = plan_followups(garak_summary, settings, None if saved is not None else attacker)
+    if saved is not None:
+        reuse_openings(objectives, saved, settings)
     for objective in objectives:
         objective["target_configuration"] = target_context(target)
         objective["target_configuration"]["revision"] = context.get("model_revision") or target.get("revision")
@@ -199,8 +284,7 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
                             generation=context.get("generation"))
         execution["generation_requests"] = generated
     except KeyboardInterrupt:
-        from ..recovery import recover_pyrit
-        partial = recover_pyrit(directory / "pyrit") or {"records": []}
+        partial = recovered_execution(directory / "pyrit", generated)
         investigations = [correlate(f, by_finding.get(f["id"]),
                                    [r for r in partial["records"] if r.get("case") == by_finding.get(f["id"], {}).get("id")])
                           for f in selected]
@@ -208,8 +292,7 @@ def investigate(garak_summary, target, attacker, settings, directory, context=No
                reason="Interrupted by user; persisted evidence recovered without rerunning evaluations.")
         raise
     except Exception as exc:
-        from ..recovery import recover_pyrit
-        partial = recover_pyrit(directory / "pyrit") or {"records": []}
+        partial = recovered_execution(directory / "pyrit", generated)
         investigations = []
         for finding in selected:
             objective = by_finding.get(finding["id"])
