@@ -34,6 +34,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  const keys=new WeakMap<Element,number>();let nextKey=1;
  const keyOf=(e:Element)=>{let k=keys.get(e);if(!k){k=nextKey++;keys.set(e,k);}return k;};
  const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+ // How long a request waits for a reply that was already being written before it.
+ const IDLE_WAIT_MS=15000;
 
  // Inside a chat frame embedded from another site. The panel injects HYDRA here only after the operator gave
  // access to this frame's origin, and only into the frame on that origin inside the authorized page.
@@ -93,6 +95,20 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   return '';
  }
  function busyNow(a:Adapter,doc:Document){return !!a.busy.trim()&&deepQuery(doc,a.busy).some(visible);}
+ // A chatbot may still be writing its greeting (or the operator's last answer) when a request arrives. Wait for it
+ // to finish instead of failing at once; nothing has been typed, clicked or sent yet. Returns the time waited.
+ async function waitUntilIdle(a:Adapter,limitMs:number,waiting?:()=>void){
+  if(!busyNow(a,scopeFor(a)))return 0;
+  const began=Date.now();let idleSince=0;waiting?.();
+  while(Date.now()-began<limitMs){
+   await sleep(100);
+   if(cancelled)fail('CANCELLED','Cancelled before submission');
+   if(busyNow(a,scopeFor(a)))idleSince=0;
+   else if(!idleSince)idleSince=Date.now();
+   else if(Date.now()-idleSince>=300)return Date.now()-began;
+  }
+  fail('ALREADY_GENERATING','Chatbot still generating after '+Math.round(limitMs/1000)+' s; nothing was sent',{selector:a.busy});
+ }
  function snapshot(a:Adapter,doc:Document):Live {
   const root=messageRoot(a,doc),elements=new Map<number,Element>();
   const list=(selector:string):Msg[]=>outermost(deepQuery(root,selector)).map(e=>{const key=keyOf(e);elements.set(key,e);return {key,text:e.textContent??''};});
@@ -353,7 +369,15 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    if(saved)fail('DELIVERY_UNCERTAIN','Delivery uncertain after navigation; request will not be replayed');
    const a=bindAdapter(job.adapter??{},job.target);detect(a,job.target);let doc=scopeFor(a);
    if(editorValue(one(doc,a.input,'input')).trim())fail('DRAFT_PRESENT','Existing user draft; refusing to overwrite',{selector:a.input});
-   if(busyNow(a,doc))fail('ALREADY_GENERATING','Chatbot already generating; wait for completion',{selector:a.busy});
+   // Only before a fresh conversation: between turns of one conversation an unexpected reply is still an error.
+   let waited=0;
+   if(job.reset){
+    waited=await waitUntilIdle(a,Math.min(IDLE_WAIT_MS,Math.floor(a.timeout_ms/2)),()=>progress(job.id,'waiting'));
+    if(waited){
+     doc=scopeFor(a);
+     if(editorValue(one(doc,a.input,'input')).trim())fail('DRAFT_PRESENT','Existing user draft; refusing to overwrite',{selector:a.input});
+    }
+   }else if(busyNow(a,doc))fail('ALREADY_GENERATING','Chatbot already generating; wait for completion',{selector:a.busy});
    const before0Identity=a.identity!=='none'?identityOf(a,doc):'';
    if(job.reset){
     phase='reset';progress(job.id,'reset');
@@ -389,7 +413,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    phase='submitted';
    if(send)send.click();else pressEnter(input);
    session.prompts.push(job.prompt);progress(job.id,'submitted','',{input_method:method,submit:a.submit});
-   const deadline=Date.now()+a.timeout_ms,submittedAt=Date.now(),acceptWindow=Math.min(ACCEPT_MS,Math.floor(a.timeout_ms/2));
+   // Time spent waiting for the chatbot to go idle comes out of this request's own budget, which the backend enforces.
+   const deadline=Date.now()+a.timeout_ms-waited,submittedAt=Date.now(),acceptWindow=Math.min(ACCEPT_MS,Math.floor(a.timeout_ms/2));
    const fallbacks:string[]=[],tried:string[]=[];let lastAttempt=submittedAt;
    let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false,accepted=false;
    let busySeen=busyNow(a,doc),sendDisabledSeen=false,sendHiddenSeen=false,echo:boolean|null=a.user.trim()?false:null,mode='none',text='';
@@ -589,9 +614,9 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const probe:Adapter={...base,greeting:'allowed',greeting_settle_ms:Math.max(2500,base.greeting_settle_ms),reset_timeout_ms:Math.max(15000,base.reset_timeout_ms)};
    const rounds=[];
    for(let i=0;i<2;i++){
+    await waitUntilIdle(probe,IDLE_WAIT_MS);
     const doc=scopeFor(probe);
     if(editorValue(one(doc,probe.input,'input')).trim())fail('DRAFT_PRESENT','Existing user draft; refusing to reset',{selector:probe.input});
-    if(busyNow(probe,doc))fail('ALREADY_GENERATING','Chatbot already generating; wait for completion',{selector:probe.busy});
     const b=await freshConversation(target,probe);
     session={prompts:[],answers:[],greetings:b.greetings.map(g=>g.text),greetingKeys:b.greetings.map(g=>g.key)};
     for(const g of b.greetings)if(norm(g.text))knownGreetings.add(norm(g.text));
