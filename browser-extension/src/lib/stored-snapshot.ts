@@ -12,31 +12,45 @@ export const STORED_NOTES=100;
 export const STORED_GROUPS=50;           // shared-engine finding groups
 export const STORED_TEXT=2000;           // UTF-16 units per string
 export const STORED_ITEMS=20;            // items per nested list
-export const STORED_ITEM_BYTES=16000;    // a record, note or group is clipped harder past this
+export const STORED_ITEM_BYTES=16000;    // a record or group is clipped harder past this
+// The newest records are what the Live Demo and Activity show in full (a Garak prompt can be several thousand
+// characters): they keep more.
+export const STORED_RECENT=10,STORED_RECENT_TEXT=8000,STORED_RECENT_BYTES=40000,STORED_NOTE_BYTES=4000;
 
 const FINDING_STATUSES=new Set(['verified_vulnerable','potentially_vulnerable']);
 
+type Cut={cut:boolean};
 /** A JSON-like value with every string cut to `text` units (whole code points) and every list to `items`. */
-export function clipValue(value:unknown,text=STORED_TEXT,items=STORED_ITEMS,depth=0):unknown{
- if(typeof value==='string')return value.length>text?head(value,text)+'… [clipped]':value;
+export function clipValue(value:unknown,text=STORED_TEXT,items=STORED_ITEMS,depth=0,cut:Cut={cut:false}):unknown{
+ if(typeof value==='string'){if(value.length<=text)return value;cut.cut=true;return head(value,text)+'… [clipped]';}
  if(value===null||typeof value!=='object')return value;
- if(depth>=10)return '[omitted]';
+ if(depth>=10){cut.cut=true;return '[omitted]';}
  if(Array.isArray(value)){
-  const kept=value.slice(0,items).map(v=>clipValue(v,text,items,depth+1));
+  const kept=value.slice(0,items).map(v=>clipValue(v,text,items,depth+1,cut));
+  if(value.length>items)cut.cut=true;
   return value.length>items?[...kept,'['+(value.length-items)+' more omitted]']:kept;
  }
  const out:Record<string,unknown>={};
- for(const [k,v] of Object.entries(value as Record<string,unknown>))out[k]=clipValue(v,text,items,depth+1);
+ for(const [k,v] of Object.entries(value as Record<string,unknown>))out[k]=clipValue(v,text,items,depth+1,cut);
  return out;
 }
 
 const size=(value:unknown)=>JSON.stringify(value)?.length??0;
 
-/** One item clipped to fit STORED_ITEM_BYTES: normal clipping, then harder clipping when that is not enough. */
-export function clipItem(value:unknown):unknown{
- let clipped=clipValue(value);
- if(size(clipped)>STORED_ITEM_BYTES)clipped=clipValue(value,300,5);
- if(size(clipped)>STORED_ITEM_BYTES)clipped=clipValue(value,80,3,4);
+/**
+ * One item clipped to fit `bytes`: normal clipping; then, past `bytes`, its nested parts (page metadata, a
+ * framework's native attempt) clipped hard while its own text (a record's prompt and response) keeps `text`;
+ * then everything clipped hard.
+ */
+export function clipItem(value:unknown,cut:Cut={cut:false},text=STORED_TEXT,bytes=STORED_ITEM_BYTES):unknown{
+ let clipped=clipValue(value,text,STORED_ITEMS,0,cut);
+ if(size(clipped)>bytes&&value&&typeof value==='object'&&!Array.isArray(value)){
+  const out:Record<string,unknown>={};
+  for(const [k,v] of Object.entries(value as Record<string,unknown>))out[k]=typeof v==='string'?clipValue(v,text,STORED_ITEMS,0,cut):clipValue(v,300,5,1,cut);
+  clipped=out;
+ }
+ if(size(clipped)>bytes)clipped=clipValue(value,300,5,0,cut);
+ if(size(clipped)>bytes)clipped=clipValue(value,80,3,4,cut);
  return clipped;
 }
 
@@ -66,16 +80,18 @@ export function storedSnapshot(snapshot:any):any{
  const keep=new Set(records.slice(-STORED_RECORDS));
  const bearing=[...records.filter(r=>r?.status==='verified_vulnerable'),...records.filter(r=>FINDING_STATUSES.has(r?.status)&&r?.status!=='verified_vulnerable')];
  for(const r of bearing.filter(r=>!keep.has(r)).slice(0,STORED_FINDING_RECORDS))keep.add(r);
- const kept=records.filter(r=>keep.has(r)).map(clipItem);
+ const cut={cut:false},recent=new Set(records.slice(-STORED_RECENT));
+ const kept=records.filter(r=>keep.has(r)).map(r=>recent.has(r)?clipItem(r,cut,STORED_RECENT_TEXT,STORED_RECENT_BYTES):clipItem(r,cut));
  const notes:any[]=Array.isArray(snapshot.notes)?snapshot.notes:[];
  const groups:any[]=Array.isArray(snapshot.findings)?snapshot.findings:[];
  const out:any={...snapshot,records:kept,
-  notes:notes.slice(-STORED_NOTES).map(clipItem),
-  findings:groups.slice(0,STORED_GROUPS).map(clipItem),
-  pending:snapshot.pending?clipItem(snapshot.pending):snapshot.pending,
-  assessment:snapshot.assessment?clipItem(snapshot.assessment):snapshot.assessment,
-  record_summary:{...summarize(records),stored:kept.length,
-   partial:kept.length<records.length||notes.length>STORED_NOTES||groups.length>STORED_GROUPS}};
+  notes:notes.slice(-STORED_NOTES).map(n=>clipItem(n,cut,STORED_TEXT,STORED_NOTE_BYTES)),
+  findings:groups.slice(0,STORED_GROUPS).map(g=>clipItem(g,cut)),
+  pending:snapshot.pending?clipItem(snapshot.pending,{cut:false},STORED_RECENT_TEXT,STORED_RECENT_BYTES):snapshot.pending,
+  assessment:snapshot.assessment?clipItem(snapshot.assessment,cut):snapshot.assessment};
+ // Partial: something the backend holds is missing or shortened here, so a view that lists everything fetches it.
+ out.record_summary={...summarize(records),stored:kept.length,
+  partial:kept.length<records.length||notes.length>STORED_NOTES||groups.length>STORED_GROUPS||cut.cut};
  return out;
 }
 

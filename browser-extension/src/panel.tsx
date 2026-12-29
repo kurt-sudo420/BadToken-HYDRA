@@ -673,7 +673,7 @@ function App(){
  }
  const rows=view?.records??[],groups=view?.findings??[],reviews=scan?.reviews??{},verified=verifiedCount(scan);
  const responseTotal=recordTotal(view),tallies=observations(view);
- const shownNote=isPartial(view)?<p className="muted" role="note">Showing the latest {rows.length} of {responseTotal} responses. {connected?'Loading the rest from the backend…':'Connect to the backend to see all of them.'}</p>:null;
+ const shownNote=isPartial(view)?<p className="muted" role="note">{rows.length<responseTotal?'Showing the latest '+rows.length+' of '+responseTotal+' responses, long text shortened. ':'Long text is shortened here. '}{connected?'Loading the full evidence from the backend…':'Connect to the backend to see it in full.'}</p>:null;
  const duplicates=view?.assessment?.duplicate_candidates_skipped===undefined?'—':view.assessment.duplicate_candidates_skipped+(view.assessment.confirmed_identity_candidates_skipped??0);
  const search=(v:unknown)=>JSON.stringify(v).toLowerCase().includes(query.toLowerCase());
  const lastLifecycle=[...rows].reverse().find((r:any)=>r.metadata?.lifecycle?.reset)?.metadata?.lifecycle;

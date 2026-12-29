@@ -29,6 +29,17 @@ test('verified records are kept before candidates when there are more finding-be
  assert.deepEqual(stored.records.map(r=>Number(r.id.slice(1))),[...stored.records.map(r=>Number(r.id.slice(1)))].sort((a,b)=>a-b),'scan order');
 });
 
+test('a recent record keeps its prompt and reply when its page metadata is what is too large',()=>{
+ const prompt='P'.repeat(6000),big='z'.repeat(20000);
+ const stored=storedSnapshot({id:'s',records:[row(1,{prompt,response:'reply',native:{prompt,outputs:[big,big]},metadata:{rendered:Array.from({length:20},()=>({url:big}))}})]});
+ assert.equal(stored.records[0].prompt,prompt);
+ assert.ok(JSON.stringify(stored.records[0]).length<=40000);
+ assert.equal(isPartial(stored),true,'shortened metadata makes the copy partial');
+ const long=storedSnapshot({id:'s',records:[row(1,{prompt:'Q'.repeat(9000)})]});
+ assert.ok(long.records[0].prompt.endsWith('… [clipped]'));
+ assert.equal(isPartial(long),true,'a shortened prompt makes the copy partial, so Results fetch it in full');
+});
+
 test('a short scan is stored whole and is not partial',()=>{
  const records=[row(1),row(2)];
  const stored=storedSnapshot({id:'s',records,notes:['n'],findings:[{id:'g'}]});

@@ -9,7 +9,7 @@ import {httpBase,storedPort} from './lib/connection.ts';
 import {STAGES,PHASES,verdict,describeTest,decisions,confirmedFindings,liveFor,verifiedCount,replyText} from './lib/live-view.ts';
 import {RenderedList} from './panel/rendered-list.tsx';
 import {effectiveSnapshot} from './lib/session.ts';
-import {isPartial,observations,recordTotal} from './lib/stored-snapshot.ts';
+import {observations,recordTotal} from './lib/stored-snapshot.ts';
 
 const terminal=(s?:string)=>['completed','failed','stopped','interrupted'].includes(String(s));
 const originOf=(url?:string)=>{try{return url?new URL(url).origin:'';}catch{return '';}};
@@ -125,7 +125,7 @@ function App(){
   </section>
   {findings.length>0&&<section className="findings"><h2>Confirmed findings</h2>{findings.map(f=><div className="finding-card" key={f.id}><b>{f.title}</b><pre>{f.record?replyText(f.record).slice(0,600):String(f.detail??'').slice(0,600)}</pre>{f.record&&<RenderedList items={f.record.metadata?.rendered} marker={marker} truncated={f.record.metadata?.rendered_truncated===true}/>}</div>)}
    <p className="muted">Confirmed means a clean benign control and a fresh replay reproduced the policy breach.</p></section>}
-  <section><h2>Response evaluation</h2>{isPartial(scan)&&<p className="muted" role="note">Showing the latest {records.length} of {total} tests. The side panel's Results show all of them.</p>}{records.length?<ol className="results" reversed>{[...records].reverse().map(r=>{const t=describeTest(r.metadata,r.framework,config.framework);return <li key={r.id}>
+  <section><h2>Response evaluation</h2>{records.length<total&&<p className="muted" role="note">Showing the latest {records.length} of {total} tests. The side panel's Results show all of them.</p>}{records.length?<ol className="results" reversed>{[...records].reverse().map(r=>{const t=describeTest(r.metadata,r.framework,config.framework);return <li key={r.id}>
    <div className="result-head"><span><b>{t.engine}</b> · {t.detail}</span><Verdict status={r.status}/></div>
    <details><summary>{String(r.prompt).slice(0,140)}{String(r.prompt).length>140?'…':''}</summary><h3>Test message</h3><pre>{r.prompt}</pre><h3>Response</h3><pre>{replyText(r)}</pre><RenderedList items={r.metadata?.rendered} marker={marker} truncated={r.metadata?.rendered_truncated===true}/>
     <small className="muted">{r.duration_ms!==undefined?Math.round(r.duration_ms)+' ms':''}{r.metadata?.completion?' · completion: '+r.metadata.completion:''}{r.metadata?.delivery?.user_echo?' · delivery confirmed':''}</small></details></li>;})}</ol>:<p className="muted">No completed tests yet.</p>}</section>
