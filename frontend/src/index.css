@@ -631,6 +631,9 @@ details.advanced[open] > summary { margin-bottom: 10px; }
   .side, .topbar, .app-foot, .skip-link, .page-actions, .tabs, .hero-actions { display: none !important; }
   :root { --color-bg: #fff; --color-surface: #fff; --color-raised: #f2f4f7; --color-ink: #111; --color-ink-2: #333; --color-ink-3: #555; --color-line: #ccc; }
   .content { padding: 0; } .card { break-inside: avoid; }
+  /* Print every line of evidence: the on-screen clip (inline max-height on long text, pre.untrusted's scroll box) would cut it. */
+  pre.evidence, pre.untrusted { max-height: none !important; overflow: visible !important; }
+  .evidence-label button { display: none; }
 }
 
 /* ---------- Browser scanner (HYDRA Live control plane) ---------- */

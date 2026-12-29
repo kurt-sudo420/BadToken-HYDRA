@@ -560,3 +560,17 @@ test('a refusal that quotes the prompted marker is shown as resisted, never as a
   }
   assert.match(src('views/Frameworks.tsx'), /data-success=\{sig\.hit\}/);
 });
+
+test('a key pressed on a checkbox or link inside a table row is not a row activation', () => {
+  assert.match(src('components/DataTable.tsx'), /onKeyDown=\{onRowClick \? \(e\) => \{ if \(e\.target !== e\.currentTarget\) return;/);
+});
+
+test('printing shows long evidence whole, and a live HTML export that is not ready stays in the dashboard', () => {
+  const css = src('index.css');
+  const prints = [...css.matchAll(/@media print \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
+  assert.match(prints, /pre\.evidence, pre\.untrusted \{ max-height: none !important; overflow: visible !important; \}/);
+  const exporter = src('findingsExport.ts');
+  assert.doesNotMatch(exporter, /location\.href/);
+  assert.match(exporter, /if \(!response\.ok\)/);
+  assert.match(src('views/Coverage.tsx'), /exportFindings\(view, f, live\)\.then\(setExportError\)/);
+});
