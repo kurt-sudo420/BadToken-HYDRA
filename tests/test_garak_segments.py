@@ -242,3 +242,14 @@ class SegmentNumberingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunViewHitlogTests(unittest.TestCase):
+    def test_run_view_reports_hits_kept_out_of_the_totals(self):
+        from badtoken.hydra.view import garak_view
+        stage = {"name": "garak", "status": "completed",
+                 "result": {"rows": [], "hitlog": {"hits": [], "total_hits": 3, "embedded_hits": 3,
+                                                   "unevaluated_hits": 3, "counts_verified": True}}}
+        hitlog = garak_view(stage, [])["hitlog"]
+        self.assertEqual(hitlog["unevaluated_hits"], 3)
+        self.assertIs(hitlog["counts_verified"], True)

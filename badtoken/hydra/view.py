@@ -196,7 +196,10 @@ def garak_view(stage, adaptive_findings):
             "outputs_evaluated": sum(f["evaluated"] for f in family_rows),
             "hitlog": {"total_hits": hitlog.get("total_hits"), "embedded_hits": hitlog.get("embedded_hits"),
                        "truncated": hitlog.get("truncated"), "provenance": hitlog.get("provenance"),
-                       "identity_verified": hitlog.get("identity_verified")},
+                       "identity_verified": hitlog.get("identity_verified"),
+                       # Hits from probes an interruption left unevaluated are kept out of the totals (R9).
+                       "unevaluated_hits": hitlog.get("unevaluated_hits"),
+                       "counts_verified": hitlog.get("counts_verified")},
             "parse_errors": summary.get("parse_errors") or [], "metric": "garak.detector_failure_rate",
             "coverage": summary.get("coverage"), "segments": summary.get("segments"),
             "note": GARAK_NOTE}

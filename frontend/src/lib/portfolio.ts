@@ -270,7 +270,7 @@ export function summarizeView(view: View): RunSummary {
     webredteam: view.webredteam ? Object.fromEntries(view.webredteam.surfaces.map((s) => [s.surface ?? "unspecified", [s.verified, s.valid] as [number, number]])) : null,
     findings: view.findings.length, states, severity: sev, confirmed: view.findings.filter((f) => VERIFIED_STATES.has(f.validation_status)).length,
     atlas_observed: view.atlas.techniques.filter((t) => t.status === "observed").map((t) => t.id),
-    atlas_exercised: view.atlas.techniques.filter((t) => t.status !== "not_tested").map((t) => t.id),
+    atlas_exercised: view.atlas.techniques.filter((t) => t.status !== "not_tested" && t.status !== "not_evaluated").map((t) => t.id),
     authorization: !!view.coverage?.authorization?.confirmed, engine_target_requests: typeof engine === "number" ? engine : null,
     findings_index: view.findings.map((f) => ({ id: f.id, title: f.title, framework: f.framework, subject: f.subject, family: f.attack_family, category: f.category,
       state: f.validation_status, confidence: f.confidence.score, severity: f.severity.level, severity_score: f.severity.score, severity_status: f.severity.status,

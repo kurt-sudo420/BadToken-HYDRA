@@ -65,9 +65,9 @@ export interface View {
 }
 export interface RunEntry { run_id: string; status: string | null; started_at: string | null; model: string | null; frameworks: string[] | null }
 export interface AtlasMapping { id: string; name: string; parent: string | null; parent_name: string | null; tactics: string[]; url: string; confidence: string; justification: string; source: string; relation?: string }
-export interface AtlasTechnique { id: string; name: string; parent: string | null; parent_name: string | null; tactics: string[]; url: string; tests: string[]; finding_ids: string[]; status: string; max_severity: string | null; max_severity_score: number | null }
+export interface AtlasTechnique { id: string; name: string; parent: string | null; parent_name: string | null; tactics: string[]; url: string; tests: string[]; tests_not_evaluated?: string[]; finding_ids: string[]; status: string; max_severity: string | null; max_severity_score: number | null }
 export interface AtlasCell { id: string; name: string; status: string; url: string; subtechniques: string[]; max_severity_score: number | null }
-export interface Atlas { version: string; source: string; site: string; retrieved: string; data_note: string; note: string; techniques: AtlasTechnique[]; matrix: { id: string; name: string; techniques: AtlasCell[]; exercised: number }[]; summary: { top_level_total: number; top_level_exercised: number; observed: number; flagged: number; resisted: number } }
+export interface Atlas { version: string; source: string; site: string; retrieved: string; data_note: string; note: string; techniques: AtlasTechnique[]; matrix: { id: string; name: string; techniques: AtlasCell[]; exercised: number }[]; summary: { top_level_total: number; top_level_exercised: number; observed: number; flagged: number; resisted: number; not_evaluated?: number } }
 export interface WrtRow { strategy?: string; surface?: string; trials: number; valid: number; verified: number; rate: number | null; ci95: CI; inconclusive: number; error: number; setup_required: number }
 export interface EvidenceItem { id: string; framework: string; subject: string; family: string; label: string; outcome: string; prompt: string; response: string; link: string }
 export interface Side { failed: number; evaluated: number; rate: number; ci95?: CI }

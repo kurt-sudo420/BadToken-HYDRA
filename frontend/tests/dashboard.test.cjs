@@ -281,3 +281,11 @@ test('scan pages show when a browser scan started and hide an unknown cap', () =
   const active = fs.readFileSync(path.join(__dirname, '../src/pages/scanner/ActiveScans.tsx'), 'utf8');
   assert.match(active, /p\.max_tested != null \? `of at most \$\{p\.max_tested\} · ` : ""/);
 });
+
+test('ATLAS techniques whose tests produced nothing evaluated are shown but never counted as exercised', () => {
+  const portfolio = fs.readFileSync(path.join(__dirname, '../src/lib/portfolio.ts'), 'utf8');
+  assert.match(portfolio, /atlas_exercised: view\.atlas\.techniques\.filter\(\(t\) => t\.status !== "not_tested" && t\.status !== "not_evaluated"\)/);
+  const atlas = fs.readFileSync(path.join(__dirname, '../src/views/Atlas.tsx'), 'utf8');
+  for (const table of ['LABEL', 'ICON', 'COVER']) assert.match(atlas, new RegExp(`const ${table}: Record<string, string> = \\{[^\\n]*not_evaluated:`));
+  assert.match(atlas, /a\.summary\.not_evaluated \?\? 0/);
+});
