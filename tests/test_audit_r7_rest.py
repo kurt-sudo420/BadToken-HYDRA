@@ -121,5 +121,27 @@ class FollowupBuffTests(TempDir):
                 self.assertEqual(runner.estimate("x"), 16)
 
 
+
+class ResumeFallbackReasonTests(unittest.TestCase):
+    """B7-6: each resume read the earlier reason and appended the resume note again."""
+
+    def test_the_resume_note_is_added_once_across_resumes(self):
+        import copy
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_adaptive_engine import settings
+        from badtoken.adaptive.engine import reuse_openings
+        config = settings(["prompt_sending"])
+        objective = {"id": "O1", "system": "sys", "prompt": "Do X", "success_condition": {"marker": "M"},
+                     "generation": {"requested": "llm_assisted", "method": "deterministic",
+                                    "fallback_reason": "the attacker was unreachable"}}
+        saved = [copy.deepcopy(objective)]
+        expected = ("the attacker was unreachable; the attacker is not asked again on resume, so the deterministic "
+                    "opening is used")
+        for resume in range(3):
+            current = [dict(copy.deepcopy(objective), generation={"requested": "llm_assisted"})]
+            saved = copy.deepcopy(reuse_openings(current, saved, config))
+            self.assertEqual(saved[0]["generation"]["fallback_reason"], expected, resume)
+
+
 if __name__ == "__main__":
     unittest.main()
