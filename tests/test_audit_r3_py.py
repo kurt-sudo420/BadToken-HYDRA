@@ -381,7 +381,8 @@ class UncheckableStartTests(unittest.TestCase):
     def test_a_transient_start_time_failure_is_alive(self):
         with patch.object(liveness, "_exists", return_value=True), \
                 patch.object(liveness, "start_token", return_value=None), \
-                patch.object(liveness, "_access_denied", return_value=False):
+                patch.object(liveness, "_access_denied", return_value=False), \
+                patch.object(liveness, "_foreign", return_value=False):
             self.assertIs(liveness.alive(here()), True)
 
     def test_access_denied_is_only_reported_on_windows(self):
@@ -438,6 +439,10 @@ class UncheckableStartTests(unittest.TestCase):
             launcher = Launcher(root)
             (root / LAUNCH_DIR).mkdir(exist_ok=True)
             write_json(root / LAUNCH_DIR / f"{RUN_ID}.json", {"run_id": RUN_ID, "events": [], "process": here()})
+            # Only while the run's manifest still says it is running in that same process (see test_audit_r4_py).
+            (root / RUN_ID).mkdir()
+            write_json(root / RUN_ID / "manifest.json", {"run_id": RUN_ID, "status": "running", "stages": [],
+                                                         "process": here()})
             with patch.object(liveness, "alive", return_value=None):
                 self.assertEqual(launcher.active(), [RUN_ID])
                 self.assertTrue(launcher.running(RUN_ID))

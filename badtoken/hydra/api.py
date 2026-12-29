@@ -442,7 +442,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             raise HTTPException(status_code=404, detail="Unknown engine run")
         try:
             result = launcher.stop(run_id, force)
-        except LookupError as exc:
+        except (LookupError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         scanner.audit(root, "scan_stop_requested", run_id=run_id, engine="hydra_common", force=force)
         return JSONResponse(result, headers=headers)
@@ -693,7 +693,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
         locate(run_id)
         try:
             result = launcher.stop(run_id, force)
-        except LookupError as exc:
+        except (LookupError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         scanner.audit(root, "scan_stop_requested", run_id=run_id, force=force)
         return JSONResponse(result, headers=headers)
