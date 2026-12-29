@@ -23,6 +23,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..reports import write_text
 from .pdf_charts import COLORS, bar_figure, escape as e, pct, stack_figure
 
 TEMPLATES = ("executive", "technical", "research")
@@ -556,7 +557,7 @@ def write_reports(view, output_directory, templates=TEMPLATES, profile="internal
         document, report_id = build_html(view, template, profile, run_directory, comparison)
         suffix = "" if profile == "internal" else f"-{profile}"
         html_path = output_directory / f"hydra-{template}{suffix}.html"
-        html_path.write_text(document, encoding="utf-8")
+        write_text(html_path, document)  # atomic: the dashboard may be serving the previous copy
         entry = {"template": template, "report_id": report_id, "html": str(html_path), "pdf": None, "engine": None, "error": None}
         if pdf:
             try:

@@ -718,9 +718,12 @@ def _main(argv=None):
             return 0 if outcome["status"] == "written" else 1
         elif args.command == "render":
             payload = json.loads(args.input.read_text(encoding="utf-8"))
-            runs = Path(payload["directory"]).parent if isinstance(payload, dict) and payload.get("stages") and payload.get("directory") else None
-            history = run_history(runs, exclude=payload.get("run_id"), relative_to=args.output.resolve().parent) if runs else None
             if args.legacy:
+                # The run history is shown only by the legacy report; the HYDRA report indexes runs itself.
+                runs = (Path(payload["directory"]).parent if isinstance(payload, dict) and payload.get("stages")
+                        and payload.get("directory") else None)
+                history = run_history(runs, exclude=payload.get("run_id"),
+                                      relative_to=args.output.resolve().parent) if runs else None
                 render_report(args.output, payload, history)
             else:
                 from .hydra.render import write_payload_report
