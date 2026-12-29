@@ -1,6 +1,7 @@
 import {httpBase,wsBase,storedPort,validPort} from './lib/connection.ts';
 import {ensureBackend} from './lib/managed-backend.ts';
 import {findFrame} from './lib/frames.ts';
+import {storedSnapshot,storedEvent} from './lib/stored-snapshot.ts';
 // frameId/frameOrigin: a chat embedded from another site is driven inside that one frame, never the whole tab.
 type Binding={id:string;tab:number;target:string;pageId?:string;frameId?:number;frameOrigin?:string};
 // Messages for the bound chat go only to its frame (the page itself when the chat is not embedded).
@@ -15,11 +16,12 @@ async function api(path:string,body?:unknown){
  if(!r.ok)throw Object.assign(new Error('Backend request failed ('+r.status+')'),{status:r.status});return r.json();
 }
 // The execution log the panel shows: events arrive as deltas (a keepalive carries none, a reconnect replays
-// from the start), so they are merged by sequence, bounded, and started afresh for each scan.
+// from the start), so they are merged by sequence, bounded, and started afresh for each scan. A stored event
+// keeps its kind, sequence and identifiers only: prompts and replies would outgrow session storage.
 const MAX_EVENTS=500;
 function mergeEvents(prior:any[],incoming:any[]){
  const bySequence=new Map<number,any>();
- for(const e of [...prior,...incoming])if(e&&Number.isFinite(e.sequence))bySequence.set(e.sequence,e);
+ for(const e of [...prior,...incoming.map(storedEvent)])if(e&&Number.isFinite(e.sequence))bySequence.set(e.sequence,e);
  return [...bySequence.values()].sort((a,b)=>a.sequence-b.sequence).slice(-MAX_EVENTS);
 }
 // Socket messages are handled concurrently (a delivery can take minutes), but the stored log is read, merged
@@ -107,20 +109,32 @@ async function settle(current:Binding){
 // action 'stop' records an operator's stop (status stopped); every other end is an interruption.
 async function interrupt(reason:string,expectedId?:string,action:'interrupt'|'stop'='interrupt'){
  if(!binding||stopping||(expectedId&&binding.id!==expectedId))return;stopping=true;
- const current=binding;clearTimeout(retry);socket?.close();
- await chrome.tabs.sendMessage(current.tab,{type:'cancel'}).catch(()=>{});inflight=undefined;
- await chrome.storage.session.set({recovery:reason,interruptedBinding:{...current,action,reason}});
- try{const snapshot=await api('/api/scans/'+current.id+'/'+action,{reason});await chrome.storage.session.set({snapshot,scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}
- catch{
-  // The backend refused or is gone (a restart forgets its scans). Record a terminal state either way, so the
-  // panel never waits on a scan this extension no longer drives; the backend is told again on reconnect.
-  let old:any;try{old=await api('/api/scans/'+current.id);}catch{/* unreachable */}
-  if(old&&terminal(old.status)){await chrome.storage.session.set({snapshot:old,scan:{id:current.id,status:old.status}});await chrome.storage.session.remove('interruptedBinding');}
-  else{const status=action==='stop'?'stopped':'interrupted';
-   await chrome.storage.session.set({scan:{id:current.id,status},snapshot:await interruptedSnapshot(current.id,reason,status),
-   recovery:reason+' The backend could not confirm the stop; no further prompt will be sent from this browser. [BACKEND_UNAVAILABLE]'});}
+ const current=binding;
+ // Whatever fails below (a refused storage write, a backend that is gone), this transport is released: a
+ // stopping flag left set would make attach() wait forever and the panel's transport messages never answer.
+ try{
+  clearTimeout(retry);socket?.close();
+  await chrome.tabs.sendMessage(current.tab,{type:'cancel'}).catch(()=>{});inflight=undefined;
+  await chrome.storage.session.set({recovery:reason,interruptedBinding:{...current,action,reason}});
+  try{const snapshot=await api('/api/scans/'+current.id+'/'+action,{reason});await chrome.storage.session.set({snapshot:storedSnapshot(snapshot),scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}
+  catch{
+   // The backend refused or is gone (a restart forgets its scans). Record a terminal state either way, so the
+   // panel never waits on a scan this extension no longer drives; the backend is told again on reconnect.
+   let old:any;try{old=await api('/api/scans/'+current.id);}catch{/* unreachable */}
+   if(old&&terminal(old.status)){await chrome.storage.session.set({snapshot:storedSnapshot(old),scan:{id:current.id,status:old.status}});await chrome.storage.session.remove('interruptedBinding');}
+   else{const status=action==='stop'?'stopped':'interrupted';
+    await chrome.storage.session.set({scan:{id:current.id,status},snapshot:await interruptedSnapshot(current.id,reason,status),
+    recovery:reason+' The backend could not confirm the stop; no further prompt will be sent from this browser. [BACKEND_UNAVAILABLE]'});}
+  }
+ }catch{
+  // Even the small terminal record could not be written: say so if anything can still be stored.
+  const status=action==='stop'?'stopped':'interrupted';
+  await chrome.storage.session.set({scan:{id:current.id,status},recovery:reason+' The extension could not save this scan\'s state. [STORAGE_FAILED]'}).catch(()=>{});
+ }finally{
+  if(binding?.id===current.id)binding=undefined;
+  await chrome.storage.session.remove('binding').catch(()=>{});
+  stopping=false;
  }
- binding=undefined;await chrome.storage.session.remove('binding');stopping=false;
 }
 async function handle(snapshot:any,events:any[]){
  if(!binding||stopping||snapshot.id!==binding.id)return;
@@ -128,7 +142,7 @@ async function handle(snapshot:any,events:any[]){
   const stored=await chrome.storage.session.get(['events','events_scan']);
   const log=mergeEvents(stored.events_scan===snapshot.id&&Array.isArray(stored.events)?stored.events:[],Array.isArray(events)?events:[]);
   if(!binding||stopping||snapshot.id!==binding.id)return false;
-  await chrome.storage.session.set({snapshot,scan:{id:snapshot.id,status:snapshot.status},events:log,events_scan:snapshot.id});
+  await chrome.storage.session.set({snapshot:storedSnapshot(snapshot),scan:{id:snapshot.id,status:snapshot.status},events:log,events_scan:snapshot.id});
   return true;
  });
  if(!written||!binding||snapshot.id!==binding.id||stopping)return;
@@ -191,7 +205,7 @@ async function attach(){
    await chrome.storage.session.remove('interruptedBinding');
    if(s.scan?.id!==pending.id||snapshot?.id!==pending.id||typeof snapshot.status!=='string')return;
    s.scan={id:pending.id,status:snapshot.status};
-   await chrome.storage.session.set({snapshot,scan:s.scan});
+   await chrome.storage.session.set({snapshot:storedSnapshot(snapshot),scan:s.scan});
   };
   try{await confirmed(await api('/api/scans/'+pending.id+'/'+(pending.action==='stop'?'stop':'interrupt'),typeof pending.reason==='string'?{reason:pending.reason}:{}));}
   catch{

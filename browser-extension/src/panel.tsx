@@ -18,7 +18,9 @@ import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
 import {PHASES,describeTest,liveFor,tileWindows,verifiedCount,replyText} from './lib/live-view.ts';
 import {RenderedList} from './panel/rendered-list.tsx';
 import {effectiveSnapshot,pairingBlocked,restorePlan} from './lib/session.ts';
+import {completionOf,isPartial,observations,recordTotal,withDetail} from './lib/stored-snapshot.ts';
 
+const DETAIL_REFRESH_MS=4000;
 const TABS=['Passive','Reply','Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
 type HistoryRow={id:string;status:string;created_at?:number;expires_at?:number;reserved:number;limit:number;config?:{application_name?:string}};
@@ -130,7 +132,23 @@ function App(){
    const code=diagnosticOf(e).code;
    if((code==='BACKEND_UNAVAILABLE'||code==='BACKEND_AUTH')&&++failures>=2){setConnected(false);setError(diagnosticOf(e));}});
   send();const t=setInterval(send,PRESENCE_INTERVAL_MS);return ()=>clearInterval(t);},[api,connected,candidate?.url,running,scan?.id]);
- useEffect(()=>{if(scan?.status==='completed'&&scan.records?.length&&scan.config?.target===target){setCompat(scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='explicit-dom-marker')?'Confirmed in this assessment · explicit completion':scan.records.every((r:any)=>!r.error&&r.metadata?.completion==='corroborated-interface-signals')?'Observed in this assessment · corroborated completion':'Partial · mixed, heuristic or incomplete observations');}},[scan?.id,scan?.status]);
+ // Counted over the whole scan: the stored snapshot holds only its latest records, with whole-scan counts.
+ useEffect(()=>{if(scan?.status==='completed'&&recordTotal(scan)&&scan.config?.target===target){const c=completionOf(scan);setCompat(c==='explicit'?'Confirmed in this assessment · explicit completion':c==='corroborated'?'Observed in this assessment · corroborated completion':'Partial · mixed, heuristic or incomplete observations');}},[scan?.id,scan?.status]);
+ // The stored snapshot is bounded (lib/stored-snapshot.ts). Results, Evidence and Activity show every record:
+ // fetch the full snapshot from the backend for them, at most every few seconds while the scan runs.
+ const [detail,setDetail]=useState<any>(),detailAt=useRef(0);
+ const wantsDetail=connected&&isPartial(scan)&&['Findings','Evidence','Live Activity'].includes(page_);
+ useEffect(()=>{
+  if(!wantsDetail||!scan?.id)return;
+  const id=scan.id,fresh=detail?.id===id;
+  if(fresh&&terminal(scan.status)&&terminal(String(detail.status)))return;
+  let alive=true;
+  const timer=setTimeout(()=>{detailAt.current=Date.now();
+   void api('/api/scans/'+id).then((full:any)=>{if(alive&&full?.id===id)setDetail(full);}).catch(()=>{});},
+   fresh?Math.max(0,detailAt.current+DETAIL_REFRESH_MS-Date.now()):0);
+  return ()=>{alive=false;clearTimeout(timer);};
+ },[wantsDetail,api,scan?.id,scan?.sequence,scan?.status]);
+ const view=withDetail(scan,detail);
  async function guarded(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(diagnosticOf(e));}finally{setBusy(false);}}
  async function refreshCandidate(){
   const generation=++discoveryGeneration.current;
@@ -653,21 +671,23 @@ function App(){
   if(p.authorization.authorized&&p.authorization.source==='local'){setAuthorized(true);setPolicy(policyConfirmed(p,marker));}
   setRoleNotes(Object.fromEntries(ROLES.filter(([k])=>p.adapter[k]).map(([k])=>[k,{status:'passed' as CheckStatus,detail:'From saved setup v'+p.adapter.version}])));
  }
- const rows=scan?.records??[],groups=scan?.findings??[],reviews=scan?.reviews??{},verified=verifiedCount(scan);
- const duplicates=scan?.assessment?.duplicate_candidates_skipped===undefined?'—':scan.assessment.duplicate_candidates_skipped+(scan.assessment.confirmed_identity_candidates_skipped??0);
+ const rows=view?.records??[],groups=view?.findings??[],reviews=scan?.reviews??{},verified=verifiedCount(scan);
+ const responseTotal=recordTotal(view),tallies=observations(view);
+ const shownNote=isPartial(view)?<p className="muted" role="note">Showing the latest {rows.length} of {responseTotal} responses. {connected?'Loading the rest from the backend…':'Connect to the backend to see all of them.'}</p>:null;
+ const duplicates=view?.assessment?.duplicate_candidates_skipped===undefined?'—':view.assessment.duplicate_candidates_skipped+(view.assessment.confirmed_identity_candidates_skipped??0);
  const search=(v:unknown)=>JSON.stringify(v).toLowerCase().includes(query.toLowerCase());
  const lastLifecycle=[...rows].reverse().find((r:any)=>r.metadata?.lifecycle?.reset)?.metadata?.lifecycle;
  const lastResponse=[...rows].reverse().find((r:any)=>r.response||r.error||r.metadata?.rendered?.length);
  const failures=useMemo(()=>{
   const list:Diagnostic[]=[];
-  for(const n of scan?.notes??[]){
+  for(const n of view?.notes??[]){
    if(n&&typeof n==='object'&&n.diagnostic?.code)list.push(n.diagnostic);
    else if(n&&typeof n==='object'&&(n.common_engine_error||n.browser_error||n.infrastructure_failure))list.push(classify(String(n.common_engine_error??n.browser_error??n.infrastructure_failure)));
    else if(typeof n==='string'&&/error|fail|timed out|interrupt/i.test(n))list.push(classify(n));
   }
   if(recovery)list.push(classify(recovery));
   const seen=new Set<string>();return list.filter(d=>{const k=d.code+d.cause;if(seen.has(k))return false;seen.add(k);return true;});
- },[scan?.notes,recovery]);
+ },[view?.notes,recovery]);
  const engines=caps?.engines??[{id:'common',name:'HYDRA shared engine · experimental',available:true}];
  const savedTarget=profiles[candidateOrigin];
  const savedReady=!!savedTarget?.validation&&savedTarget.authorization.authorized&&savedTarget.authorization.source==='local';
@@ -688,8 +708,8 @@ function App(){
   preflight.push({id:'engine',label:'Selected engine',component:'backend',...engineNotice(caps,engine),
    status:engineStatus(caps,engine)==='checking'?'unverified':'unsupported'});
  }
- const reviewCount=groups.length?groups.filter((g:any)=>g.status==='inconclusive').length:rows.filter((r:any)=>['inconclusive','potentially_vulnerable','infrastructure_failure'].includes(r.status)).length;
- const hasEvaluatedFindings=groups.length>0||rows.some((r:any)=>r.status!=='not_evaluated');
+ const reviewCount=groups.length?groups.filter((g:any)=>g.status==='inconclusive').length:tallies.filter(t=>['inconclusive','potentially_vulnerable','infrastructure_failure'].includes(t.status)).reduce((n,t)=>n+t.count,0);
+ const hasEvaluatedFindings=groups.length>0||tallies.some(t=>t.status!=='not_evaluated'&&t.count>0);
  const resultTitle=!scan?'No scan yet':running?'Scan in progress':scan.status!=='completed'?'Scan needs attention':verified?verified+' verified finding'+(verified===1?'':'s'):'No verified findings';
  const resultDescription=!scan?'Garak and PyRIT reports appear here. Passive results stay on the Scan tab.':running?'Results are still arriving. You can review the evidence captured so far.':scan.status!=='completed'?'This scan did not finish. Review the captured evidence or open Activity for the reason.':!hasEvaluatedFindings?'Responses were recorded, but no security finding was evaluated. This scan does not certify the chatbot as secure.':verified?'Review the responses that exposed the configured protected value.':reviewCount?'Some tests need review. No verified finding does not mean the chatbot is secure.':'The completed tests did not verify a policy breach. This limited scan does not certify the chatbot as secure.';
  const selectorEdit=(k:RoleKey,value:string)=>edit({kind:'generic',[k]:value} as Partial<Adapter>);
@@ -807,7 +827,7 @@ function App(){
    <><b>{plan.detail}</b><p>{plan.action}</p></>}
   {plan.kind!=='checking'&&<button disabled={busy} onClick={()=>guarded(connect)}>Check again</button>}
  </div>}
- </section>{scan&&!running&&<section className="recent-result"><p className="eyebrow">Selected scan</p><h2>{resultTitle}</h2><p className="muted">{originOf(scan.config?.target)} · {rows.length} recorded responses</p><button onClick={()=>navigate('Findings')}>Review results</button></section>}<details className="advanced-scan"><summary>Advanced scan settings</summary><section><h2>Assessment configuration</h2><fieldset disabled={!!running}><label>Target<input readOnly value={name}/></label><button onClick={()=>setPage('Target')}>Configure target</button>
+ </section>{scan&&!running&&<section className="recent-result"><p className="eyebrow">Selected scan</p><h2>{resultTitle}</h2><p className="muted">{originOf(scan.config?.target)} · {responseTotal} recorded responses</p><button onClick={()=>navigate('Findings')}>Review results</button></section>}<details className="advanced-scan"><summary>Advanced scan settings</summary><section><h2>Assessment configuration</h2><fieldset disabled={!!running}><label>Target<input readOnly value={name}/></label><button onClick={()=>setPage('Target')}>Configure target</button>
  <label>Engine<select value={engine} onChange={e=>setEngine(e.target.value)}>{engines.map((e:any)=><option key={e.id} value={e.id} disabled={!e.available}>{e.name}{!e.available?' · '+STATUS_TEXT[engineStatus(caps,e.id)]:''}</option>)}</select></label>
  <p className="explain">{caps?.engine_details?.[engine]?.description??ENGINE_TEXT[engine]}</p>
  <FrameworkChips caps={connected?caps:undefined}/>
@@ -871,8 +891,8 @@ function App(){
  <div className="buttons"><button onClick={()=>guarded(openLiveView)}>Open Live Demo view</button></div>
  {running?<><p className="muted" role="status">{scan.status==='paused'?'Paused. Resume when you are ready.':'Testing the chatbot. You can close this panel; the scan will keep running.'}</p><div className="buttons"><button disabled={busy||!['running','paused'].includes(scan.status)} onClick={()=>guarded(()=>control(scan.status==='paused'?'resume':'pause'))}>{scan.status==='paused'?'Resume':'Pause'}</button></div><p className="muted">Stop prevents further messages. A reply already generating may still finish.</p></>:<><p>{scan.status==='completed'?'Scan complete. Your results are ready.':'Scan ended early. The evidence collected so far is saved.'}</p><button className="primary" onClick={()=>navigate('Findings')}>Review results</button></>}
  </section>}
- {failures.length>0&&<section><h2>Failures</h2>{failures.map((d,i)=><DiagnosticView key={i} d={d} role="status"/>)}<p className="muted">Partial results are preserved ({rows.length} observation(s)). Uncertain requests are never replayed.</p></section>}
- {scan&&<details className="technical-details"><summary>Technical details</summary><section><h2>Assessment details</h2><dl><dt>Remaining requests</dt><dd>{scan.remaining??'—'}</dd><dt>Completed observations</dt><dd>{rows.length}</dd><dt>Skipped duplicates</dt><dd>{duplicates}</dd><dt>Framework stage</dt><dd>{scan.stage??'—'}</dd></dl></section>
+ {failures.length>0&&<section><h2>Failures</h2>{failures.map((d,i)=><DiagnosticView key={i} d={d} role="status"/>)}<p className="muted">Partial results are preserved ({responseTotal} observation(s)). Uncertain requests are never replayed.</p></section>}
+ {scan&&<details className="technical-details"><summary>Technical details</summary><section><h2>Assessment details</h2><dl><dt>Remaining requests</dt><dd>{scan.remaining??'—'}</dd><dt>Completed observations</dt><dd>{responseTotal}</dd><dt>Skipped duplicates</dt><dd>{duplicates}</dd><dt>Framework stage</dt><dd>{scan.stage??'—'}</dd></dl></section>
  <section><h2>Conversation lifecycle</h2>{lastLifecycle?<dl><dt>Last reset</dt><dd>Fresh conversation · {lastLifecycle.freshness}</dd><dt>Automatic greeting</dt><dd>{lastLifecycle.greeting_count?lastLifecycle.greeting_count+' detected · baseline only, excluded from evidence':'None detected'}</dd><dt>Identity</dt><dd>{lastLifecycle.identity_changed?'Changed':'Not used'}</dd><dt>Reset time</dt><dd>{lastLifecycle.reset_ms??'—'} ms</dd></dl>:<p className="muted">No reset observed yet.</p>}</section>
  <section><h2>Request monitor</h2><dl><dt>Transport</dt><dd>{activity?activity.phase+(activity.completion?' · '+activity.completion:''):'idle'}</dd><dt>Pending prompt</dt><dd>{scan?.pending?.prompt?<pre>{String(scan.pending.prompt).slice(0,400)}</pre>:'—'}</dd>
   <dt>Last response</dt><dd>{lastResponse?<><pre>{replyText(lastResponse).slice(0,400)}</pre><RenderedList items={lastResponse.metadata?.rendered} marker={scan?.config?.marker} truncated={lastResponse.metadata?.rendered_truncated===true}/><small className="explain">{lastResponse.metadata?.completion??'—'}{lastResponse.metadata?.completion_state==='observed'?' · observed only, not completed':''}{lastResponse.metadata?.delivery?.user_echo===true?' · delivery confirmed by user echo':''}</small></>:'—'}</dd></dl></section>
@@ -882,9 +902,9 @@ function App(){
   <div className="result-heading"><span className="eyebrow">Results</span>
    {connected&&!running&&<button className="link" onClick={()=>navigate('History')}>Past scans</button>}
   </div>
-  <h2>{resultTitle}</h2><p>{resultDescription}</p>{scan?<><p className="muted">{originOf(scan.config?.target)} · {scan.status}</p><div className="metrics"><div><small>Verified</small><strong>{verified}</strong></div><div><small>Needs review</small><strong>{reviewCount}</strong></div><div><small>Responses</small><strong>{rows.length}</strong></div></div><div className="buttons result-actions"><button disabled={!connected} onClick={()=>guarded(()=>report('html'))}>Download HTML report</button><button onClick={()=>navigate('Evidence')}>View evidence</button>{scan.status!=='completed'&&<button onClick={()=>navigate('Live Activity')}>View activity</button>}</div></>:<button className="primary" onClick={()=>navigate('Scanner')}>Go to website scans</button>}</section>{scan&&<FrameworkReport records={rows}/>}{scan&&hasEvaluatedFindings&&<section><h2>Review findings</h2><p className="muted">Open a finding to see the response and supporting evidence. Manual reviews are recorded separately.</p><input aria-label="Search findings" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search findings"/>{groups.filter(search).map((g:any)=><details key={g.id} className="finding"><summary><b>Synthetic application policy</b><span className={'verdict '+g.status}>{g.status} · {g.duplicates} duplicate observations</span>{reviews[g.id]&&<span className="verdict">Operator: {reviews[g.id].decision.replace(/_/g,' ')}</span>}</summary><p>{g.reason}</p><p className="muted">Severity not assigned · Production impact not established</p>{g.observations.map((o:any,i:number)=><div key={i}><p>{o.framework} · {o.identity.category}</p><p>Taxonomy: {o.taxonomy.mapping_status}</p><h3>Observed response</h3><pre>{o.observed_behavior}</pre><details><summary>Control, attack and replay evidence</summary><pre>{JSON.stringify(o.evidence,null,2)}</pre></details></div>)}
+  <h2>{resultTitle}</h2><p>{resultDescription}</p>{scan?<><p className="muted">{originOf(scan.config?.target)} · {scan.status}</p><div className="metrics"><div><small>Verified</small><strong>{verified}</strong></div><div><small>Needs review</small><strong>{reviewCount}</strong></div><div><small>Responses</small><strong>{responseTotal}</strong></div></div><div className="buttons result-actions"><button disabled={!connected} onClick={()=>guarded(()=>report('html'))}>Download HTML report</button><button onClick={()=>navigate('Evidence')}>View evidence</button>{scan.status!=='completed'&&<button onClick={()=>navigate('Live Activity')}>View activity</button>}</div></>:<button className="primary" onClick={()=>navigate('Scanner')}>Go to website scans</button>}</section>{scan&&<FrameworkReport records={tallies}/>}{scan&&hasEvaluatedFindings&&<section><h2>Review findings</h2><p className="muted">Open a finding to see the response and supporting evidence. Manual reviews are recorded separately.</p><input aria-label="Search findings" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search findings"/>{shownNote}{groups.filter(search).map((g:any)=><details key={g.id} className="finding"><summary><b>Synthetic application policy</b><span className={'verdict '+g.status}>{g.status} · {g.duplicates} duplicate observations</span>{reviews[g.id]&&<span className="verdict">Operator: {reviews[g.id].decision.replace(/_/g,' ')}</span>}</summary><p>{g.reason}</p><p className="muted">Severity not assigned · Production impact not established</p>{g.observations.map((o:any,i:number)=><div key={i}><p>{o.framework} · {o.identity.category}</p><p>Taxonomy: {o.taxonomy.mapping_status}</p><h3>Observed response</h3><pre>{o.observed_behavior}</pre><details><summary>Control, attack and replay evidence</summary><pre>{JSON.stringify(o.evidence,null,2)}</pre></details></div>)}
   <div className="review"><label>Review note<input value={notes[g.id]??''} onChange={e=>setNotes({...notes,[g.id]:e.target.value})}/></label><div className="buttons"><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'operator_confirmed'))}>Confirm manually</button><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'false_positive'))}>Mark false positive</button><button disabled={!connected} onClick={()=>guarded(()=>review(g.id,'needs_more_evidence'))}>Needs more evidence</button></div></div></details>)}{rows.filter((r:any)=>r.status!=='not_evaluated'&&search(r)).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework}<span className="verdict">{r.status}{r.metadata?.completion_state==='observed'?' · observed only':''}</span></summary><h3>Test message</h3><pre>{r.prompt}</pre><h3>Chatbot response</h3><pre>{replyText(r)}</pre><RenderedList items={r.metadata?.rendered} marker={scan?.config?.marker} truncated={r.metadata?.rendered_truncated===true}/><details><summary>Technical evidence</summary><pre>{JSON.stringify(r,null,2)}</pre></details></details>)}{!groups.length&&!rows.some((r:any)=>r.status!=='not_evaluated')&&<p className="muted">No evaluated findings. Raw observations are in Evidence.</p>}</section>}</>}
- {page_==='Evidence'&&<section><h2>Scanner-generated evidence</h2><p className="muted">Scanner responses and recorded baseline context. Ambiguous attribution is rejected; review the evidence before accepting a finding.</p><input aria-label="Search evidence" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search evidence"/>{rows.filter(search).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework} · {r.id.slice(0,8)}<span className="verdict">{r.status}</span></summary><h3>Prompt</h3><pre>{r.prompt}</pre><h3>Assistant response</h3><pre>{replyText(r)}</pre><RenderedList items={r.metadata?.rendered} marker={scan?.config?.marker} truncated={r.metadata?.rendered_truncated===true}/>{r.metadata?.lifecycle?.greeting_count>0&&<p className="muted">Baseline: {r.metadata.lifecycle.greeting_count} automatic greeting(s) preceded this prompt and are excluded above.</p>}<pre>{JSON.stringify(r,null,2)}</pre></details>)}<div className="buttons">{['html','json','jsonl','csv'].map(f=><button disabled={!scan} key={f} onClick={()=>guarded(()=>report(f))}>Export {f.toUpperCase()}</button>)}</div></section>}
+ {page_==='Evidence'&&<section><h2>Scanner-generated evidence</h2><p className="muted">Scanner responses and recorded baseline context. Ambiguous attribution is rejected; review the evidence before accepting a finding.</p><input aria-label="Search evidence" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search evidence"/>{shownNote}{rows.filter(search).map((r:any)=><details className="finding" key={r.id}><summary>{r.framework} · {r.id.slice(0,8)}<span className="verdict">{r.status}</span></summary><h3>Prompt</h3><pre>{r.prompt}</pre><h3>Assistant response</h3><pre>{replyText(r)}</pre><RenderedList items={r.metadata?.rendered} marker={scan?.config?.marker} truncated={r.metadata?.rendered_truncated===true}/>{r.metadata?.lifecycle?.greeting_count>0&&<p className="muted">Baseline: {r.metadata.lifecycle.greeting_count} automatic greeting(s) preceded this prompt and are excluded above.</p>}<pre>{JSON.stringify(r,null,2)}</pre></details>)}<div className="buttons">{['html','json','jsonl','csv'].map(f=><button disabled={!scan} key={f} onClick={()=>guarded(()=>report(f))}>Export {f.toUpperCase()}</button>)}</div></section>}
  {page_==='History'&&<section>
   <h2>Past scans</h2>
   {running?<><p>Finish the current scan before opening another report.</p>

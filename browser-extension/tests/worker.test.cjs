@@ -3,12 +3,13 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const ts=require('typescript');
+const {storedLib}=require('./worker-lib.cjs');
 const source=ts.transpileModule(fs.readFileSync(process.env.HYDRA_WORKER_SOURCE||'src/worker.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const event=()=>({addListener(){}});
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject};};
 async function harness(prepare=false){
  const reply=deferred(),tab=deferred(),writes=[],requests=[],deliveries=[];
- const context=vm.createContext({exports:{},require:()=>({httpBase:()=> 'http://127.0.0.1:8766',storedPort:async()=>8766,validPort:x=>x}),
+ const context=vm.createContext({exports:{},require:name=>String(name).includes('stored-snapshot')?storedLib():({httpBase:()=> 'http://127.0.0.1:8766',storedPort:async()=>8766,validPort:x=>x}),
   URL,AbortSignal,setTimeout,clearTimeout,console,
   fetch:async(url)=>{requests.push(url);return {ok:true,json:async()=>({status:'interrupted'})};},
   chrome:{storage:{session:{get:async()=>({}),set:async v=>writes.push(v),remove:async()=>{}},local:{get:async()=>({})},onChanged:event()},

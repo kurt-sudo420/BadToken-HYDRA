@@ -22,14 +22,17 @@ export function passiveMarker(configured?: unknown): string {
   return typeof configured === 'string' && configured.trim() ? configured.trim().slice(0, 128) : DEFAULT_PASSIVE_MARKER;
 }
 
-type Observation = {framework?: string; status?: string};
+// A row is one record, or (count set) that many records of one framework and status: the stored snapshot's
+// whole-scan summary (lib/stored-snapshot.ts observations) when the stored records are only the latest ones.
+type Observation = {framework?: string; status?: string; count?: number};
 export function reportTotals(records: Observation[]) {
+  const sum = (rows: Observation[]) => rows.reduce((n, row) => n + (typeof row.count === 'number' ? row.count : 1), 0);
   return (['Garak', 'PyRIT'] as const).map(name => {
     const rows = records.filter(row => row.framework?.toLowerCase() === name.toLowerCase());
     return {
-      name, total: rows.length,
-      verified: rows.filter(row => row.status === 'verified_vulnerable').length,
-      review: rows.filter(row => ['potentially_vulnerable', 'inconclusive', 'infrastructure_failure'].includes(row.status ?? '')).length,
+      name, total: sum(rows),
+      verified: sum(rows.filter(row => row.status === 'verified_vulnerable')),
+      review: sum(rows.filter(row => ['potentially_vulnerable', 'inconclusive', 'infrastructure_failure'].includes(row.status ?? ''))),
     };
   });
 }
