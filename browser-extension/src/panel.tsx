@@ -19,8 +19,8 @@ import {PHASES,describeTest,liveFor,tileWindows,verifiedCount,replyText} from '.
 import {RenderedList} from './panel/rendered-list.tsx';
 import {effectiveSnapshot,pairingBlocked,restorePlan} from './lib/session.ts';
 import {completionOf,isPartial,observations,recordTotal,withDetail} from './lib/stored-snapshot.ts';
+import {detailLoader} from './lib/detail-loader.ts';
 
-const DETAIL_REFRESH_MS=10000;
 const TABS=['Passive','Reply','Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
 type HistoryRow={id:string;status:string;created_at?:number;expires_at?:number;reserved:number;limit:number;config?:{application_name?:string}};
@@ -135,19 +135,15 @@ function App(){
  // Counted over the whole scan: the stored snapshot holds only its latest records, with whole-scan counts.
  useEffect(()=>{if(scan?.status==='completed'&&recordTotal(scan)&&scan.config?.target===target){const c=completionOf(scan);setCompat(c==='explicit'?'Confirmed in this assessment · explicit completion':c==='corroborated'?'Observed in this assessment · corroborated completion':'Partial · mixed, heuristic or incomplete observations');}},[scan?.id,scan?.status]);
  // The stored snapshot is bounded (lib/stored-snapshot.ts): its latest records serve Activity, but Results and
- // Evidence list every record. Fetch the full snapshot from the backend for them, at most every 10 s while running.
- const [detail,setDetail]=useState<any>(),detailAt=useRef(0);
+ // Evidence list every record. Fetch the full snapshot from the backend for them (lib/detail-loader.ts): one
+ // request at a time per scan, never cancelled by a new event, at most every 10 s while running.
+ const [detail,setDetail]=useState<any>(),apiRef=useRef(api);apiRef.current=api;
+ const detailLoad=useRef<ReturnType<typeof detailLoader>>();
+ if(!detailLoad.current)detailLoad.current=detailLoader(id=>apiRef.current('/api/scans/'+id),setDetail);
+ useEffect(()=>()=>detailLoad.current?.cancel(),[]);
  const wantsDetail=connected&&isPartial(scan)&&['Findings','Evidence'].includes(page_);
- useEffect(()=>{
-  if(!wantsDetail||!scan?.id)return;
-  const id=scan.id,fresh=detail?.id===id;
-  if(fresh&&terminal(scan.status)&&terminal(String(detail.status)))return;
-  let alive=true;
-  const timer=setTimeout(()=>{detailAt.current=Date.now();
-   void api('/api/scans/'+id).then((full:any)=>{if(alive&&full?.id===id)setDetail(full);}).catch(()=>{});},
-   fresh?Math.max(0,detailAt.current+DETAIL_REFRESH_MS-Date.now()):0);
-  return ()=>{alive=false;clearTimeout(timer);};
- },[wantsDetail,api,scan?.id,scan?.sequence,scan?.status]);
+ useEffect(()=>{detailLoad.current?.update({want:wantsDetail,id:scan?.id,sequence:scan?.sequence,status:scan?.status});},
+  [wantsDetail,api,scan?.id,scan?.sequence,scan?.status]);
  const view=withDetail(scan,detail);
  async function guarded(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(diagnosticOf(e));}finally{setBusy(false);}}
  async function refreshCandidate(){

@@ -1,0 +1,57 @@
+// The stored snapshot is bounded (lib/stored-snapshot.ts): its latest records serve Activity, but Results and
+// Evidence list every record, so the panel fetches the full snapshot (GET /api/scans/{id}) from the backend.
+// A running scan changes several times a second. The panel used to restart this fetch on every change, which
+// discarded the in-flight request each time and, until the first answer landed, started another one at once.
+// Here one request at a time is kept per scan: a change of sequence or status never cancels it (only a change
+// of scan, or the panel closing, does), a new fetch waits for the pending one, and fetches for the same scan
+// start at most every DETAIL_REFRESH_MS, whether the last one succeeded or not.
+import {terminal} from './session.ts';
+
+export const DETAIL_REFRESH_MS=10000;
+
+/** What the panel shows now: whether it wants the full snapshot, and the scan's id, sequence and status. */
+export interface DetailWanted{want:boolean;id?:string;sequence?:unknown;status?:string}
+export interface DetailClock{now():number;setTimeout(fn:()=>void,ms:number):unknown;clearTimeout(handle:unknown):void}
+
+const systemClock:DetailClock={now:()=>Date.now(),setTimeout:(fn,ms)=>setTimeout(fn,ms),clearTimeout:h=>clearTimeout(h as ReturnType<typeof setTimeout>)};
+const keyOf=(s:DetailWanted)=>JSON.stringify([s.id??null,s.sequence??null,s.status??null]);
+
+export function detailLoader(fetchDetail:(id:string)=>Promise<any>,onDetail:(full:any)=>void,clock:DetailClock=systemClock){
+ let latest:DetailWanted|undefined;
+ let pending:{id:string;key:string}|undefined;   // the one request in flight, for this scan id
+ let started:{id:string;at:number}|undefined;    // when the last request for a scan started
+ let received:{id:string;status:string}|undefined;
+ let timer:unknown;
+ const clear=()=>{if(timer!==undefined){clock.clearTimeout(timer);timer=undefined;}};
+ function start(){
+  timer=undefined;
+  const s=latest;
+  if(!s?.want||!s.id||pending)return;
+  const request={id:s.id,key:keyOf(s)};
+  pending=request;started={id:s.id,at:clock.now()};
+  let call:Promise<any>;
+  try{call=Promise.resolve(fetchDetail(s.id));}catch(e){call=Promise.reject(e);}
+  void call.then(full=>{
+   if(pending!==request||full?.id!==request.id)return;
+   received={id:request.id,status:String(full.status)};onDetail(full);
+  },()=>{}).finally(()=>{
+   if(pending!==request)return;      // cancelled: a newer scan or a closed panel owns what happens next
+   pending=undefined;
+   // The scan moved on while this request was out: schedule the next one (still at most every DETAIL_REFRESH_MS).
+   if(latest&&keyOf(latest)!==request.key)update(latest);
+  });
+ }
+ /** Called on every change the panel sees. Never cancels the pending request unless the scan id changed. */
+ function update(state:DetailWanted){
+  latest=state;
+  if(pending&&pending.id!==state.id)pending=undefined;   // another scan: its answer is no longer wanted
+  clear();
+  if(!state.want||!state.id||pending)return;
+  if(received?.id===state.id&&terminal(state.status)&&terminal(received.status))return;
+  const wait=started?.id===state.id?Math.max(0,started.at+DETAIL_REFRESH_MS-clock.now()):0;
+  timer=clock.setTimeout(start,wait);
+ }
+ /** The panel closed: drop the timer and any answer still on its way. */
+ function cancel(){clear();pending=undefined;latest=undefined;}
+ return {update,cancel,get pending(){return pending?.id;}};
+}

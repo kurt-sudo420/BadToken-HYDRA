@@ -86,3 +86,49 @@ for(const status of [413,422]){
   assert.equal(vm.runInContext('binding?.id',context),'s1','the transport is not interrupted');
  });
 }
+
+// The substitute failure record goes through the same retry loop: a transient failure posting it (the backend
+// briefly unavailable) is retried, not turned into an interruption of the whole scan.
+function refusalHarness(answer){
+ const posts=[];
+ const context=vm.createContext({exports:{},
+  require:name=>String(name).includes('stored-snapshot')?storedLib():({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://x',storedPort:async()=>8766,validPort:x=>x,findFrame:async()=>({})}),
+  URL,AbortSignal,setTimeout,clearTimeout,console,
+  fetch:async(url,init)=>{
+   if(String(url).endsWith('/responses')){const body=JSON.parse(init.body);posts.push(body);return answer(body,posts.length);}
+   return {ok:true,json:async()=>({id:'s1',status:'interrupted'})};},
+  chrome:{storage:{session:{get:async()=>({}),set:async()=>{},remove:async()=>{}},local:{get:async()=>({})},onChanged:event()},
+   runtime:{id:'x',onInstalled:event(),onMessage:event(),getManifest:()=>({version:'1'})},
+   tabs:{get:async()=>({url:'https://chat.test/'}),sendMessage:async(_t,m)=>m.type==='request'?{request_id:'q1',text:'x'.repeat(300000),metadata:{conversation:'c1'}}:{},
+    onRemoved:event(),onUpdated:event()}}});
+ vm.runInContext(source,context);
+ return {context,posts};
+}
+async function run(h){
+ await vm.runInContext('initialized',h.context);
+ vm.runInContext("binding={id:'s1',tab:1,target:'https://chat.test/'};token='t'",h.context);
+ await vm.runInContext('handle',h.context)({id:'s1',status:'running',pending:{id:'q1',prompt:'p',reset:true},records:[]},[]);
+}
+
+for(const [name,transient] of [['a 503',{ok:false,status:503,json:async()=>({})}],['a network error',null]]){
+ test('a transient failure ('+name+') posting the refused-reply record is retried and the scan stays attached',async()=>{
+  const h=refusalHarness((body,count)=>{
+   if(!body.error)return {ok:false,status:413,json:async()=>({})};
+   if(count===2){if(!transient)throw new TypeError('Failed to fetch');return transient;}
+   return {ok:true,json:async()=>({ack:body.request_id})};
+  });
+  await run(h);
+  assert.equal(h.posts.length,3,'the original once, then the failure record twice');
+  assert.equal(h.posts.filter(p=>!p.error).length,1,'the refused reply itself is never sent again');
+  assert.match(h.posts[2].error,/RESPONSE_REJECTED/);
+  assert.deepEqual(h.posts[2],h.posts[1]);
+  assert.equal(vm.runInContext('binding?.id',h.context),'s1','the transport is not interrupted');
+ });
+}
+
+test('a refused-reply record that is itself refused ends the request without looping',async()=>{
+ const h=refusalHarness(()=>({ok:false,status:422,json:async()=>({})}));
+ await run(h);
+ assert.equal(h.posts.length,2,'the reply once and its failure record once');
+ assert.notEqual(vm.runInContext('binding?.id',h.context),'s1','the scan is interrupted, as for any unrecoverable post');
+});

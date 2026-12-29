@@ -177,16 +177,18 @@ async function handle(snapshot:any,events:any[]){
   if(binding?.id!==current.id||stopping)return; // A cancelled older request cannot affect a newer scan.
   await chrome.storage.session.set({[key]:{response},activity:{request_id:job.id,phase:response?.error?'failed':'captured',finished:Date.now(),
    completion:response?.metadata?.completion??null,diagnostic:response?.metadata?.diagnostic??null}});
+  let body=response,substituted=false;
   for(let n=0;n<4;n++){
    if(binding?.id!==current.id||stopping)return;
-   try{await api('/api/scans/'+current.id+'/responses',response);await chrome.storage.session.set({[key]:{acknowledged:true}});break;}
+   try{await api('/api/scans/'+current.id+'/responses',body);await chrome.storage.session.set({[key]:{acknowledged:true}});break;}
    catch(e){
-    // The backend refused this reply's content (too large, invalid): sending it again cannot help. Record an
-    // infrastructure failure for this one request, as for any delivery failure, and let the scan decide.
+    // The backend refused this reply's content (too large, invalid): sending it again cannot help. Post an
+    // infrastructure failure for this one request instead, as for any delivery failure, and let the scan decide.
+    // That substitute goes through this same loop, so a transient failure posting it is retried, not fatal.
     const status=(e as {status?:number})?.status;
     if(status!==undefined&&REFUSED.includes(status)){
-     await api('/api/scans/'+current.id+'/responses',refusedReply(job.id,response,status));
-     await chrome.storage.session.set({[key]:{acknowledged:true}});break;
+     if(substituted)throw e; // Even the small failure record was refused: retrying it cannot help.
+     body=refusedReply(job.id,response,status);substituted=true;n=-1;continue;
     }
     if(n===3)throw e;await new Promise(r=>setTimeout(r,300*(n+1)));
    }
