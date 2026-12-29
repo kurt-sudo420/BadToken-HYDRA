@@ -113,8 +113,9 @@ export function selectResponse(before:Msg[],now:Msg[]):Selection {
 // Send-control signal: many UIs disable Send while the editor is empty, so "disabled" proves
 // nothing. A Send control that disappears (usually replaced by Stop) and returns is a signal.
 // doneHit: a site-native per-message completion affordance (e.g. Copy/Regenerate actions) is
-// present in the response's own message container.
-export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;markerHit:boolean;busyConfigured:boolean;
+// present in the response's own message container. content: the response rendered something other than
+// text (for example a reply that is only an image), so it has content even when its visible text is empty.
+export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;content?:boolean;markerHit:boolean;busyConfigured:boolean;
  busySeen:boolean;busyNow:boolean;sendHiddenSeen:boolean;sendVisibleNow:boolean;stableMs:number;idleMs:number;doneHit?:boolean;userEcho?:boolean};
 // conclusive: explicit site marker. corroborated: multiple interface signals agree, with an attributed user turn
 // (generation cycle, quiescence, and send-control return or a completion affordance).
@@ -122,15 +123,15 @@ export type CompletionInput={mode:'marker'|'idle'|'stable';text:string;markerHit
 export type CompletionVerdict={complete:boolean;label:string;confidence:'conclusive'|'corroborated'|'heuristic'|'none';stopped?:boolean;signals?:string[]};
 
 export function completion(c:CompletionInput):CompletionVerdict {
- const text=c.text.trim();
+ const filled=!!c.text.trim()||c.content===true;
  if(c.mode==='marker'){
-  if(c.markerHit&&text)return {complete:true,label:'explicit-dom-marker',confidence:'conclusive'};
+  if(c.markerHit&&filled)return {complete:true,label:'explicit-dom-marker',confidence:'conclusive'};
   // Generation ended without the site's completion marker: an observation, never a completion.
   if(c.busyConfigured&&c.busySeen&&!c.busyNow&&c.stableMs>=c.idleMs)return {complete:false,label:'incomplete',confidence:'none',stopped:true};
   return {complete:false,label:'pending',confidence:'none'};
  }
  if(c.mode==='idle'){
-  if(c.busySeen&&!c.busyNow&&text&&c.stableMs>=c.idleMs){
+  if(c.busySeen&&!c.busyNow&&filled&&c.stableMs>=c.idleMs){
    const signals=['generation cycle','quiescence '+c.stableMs+' ms'];
    if(c.sendHiddenSeen&&c.sendVisibleNow)signals.push('send control restored');
    if(c.doneHit)signals.push('completion affordance');
@@ -140,7 +141,7 @@ export function completion(c:CompletionInput):CompletionVerdict {
   return {complete:false,label:'pending',confidence:'none'};
  }
  const sendOk=!c.sendHiddenSeen||c.sendVisibleNow;
- if(text&&!c.busyNow&&sendOk&&c.stableMs>=c.idleMs)return {complete:true,label:'text-stability',confidence:'heuristic'};
+ if(filled&&!c.busyNow&&sendOk&&c.stableMs>=c.idleMs)return {complete:true,label:'text-stability',confidence:'heuristic'};
  return {complete:false,label:'pending',confidence:'none'};
 }
 

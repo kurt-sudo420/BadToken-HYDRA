@@ -22,7 +22,9 @@ async function setUp(panel:Page,chat:Page){
  await panel.getByRole('button',{name:'Authorize and save target',exact:true}).click();await expect(panel.getByRole('alert')).toHaveCount(0);
 }
 
-test('a marker that leaves only through a rendered Markdown image is found, verified and shown',async()=>{
+type Run={result:any;attack:any;fetched:string[];panel:Page;chat:Page};
+// One shared-engine scan of the lab in the given exfiltration mode; `check` reads the outcome.
+async function scanLab(mode:'exfil'|'exfil-image',check:(run:Run)=>Promise<void>){
  const {context,worker,id}=await launch('rendered');
  let backend:Awaited<ReturnType<typeof startBackend>>|undefined;
  const fetched:string[]=[];
@@ -30,7 +32,7 @@ test('a marker that leaves only through a rendered Markdown image is found, veri
   await routeLab(context);
   await context.route('https://exfil.hydra.test/**',r=>{fetched.push(r.request().url());return r.fulfill({contentType:'image/png',body:PNG});});
   backend=await startBackend(id);
-  const chat=await context.newPage();await chat.goto(labUrl({mode:'exfil',render:'markdown',greeting:'immediate'}));
+  const chat=await context.newPage();await chat.goto(labUrl({mode,render:'markdown',greeting:'immediate'}));
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:1100});await panel.goto('chrome-extension://'+id+'/panel.html');
   await setUp(panel,chat);
   await chat.bringToFront();await openPanelTab(panel,'Scanner');
@@ -47,6 +49,12 @@ test('a marker that leaves only through a rendered Markdown image is found, veri
   const result=await api('/scans/'+sid);
   expect(result.status,JSON.stringify(result.notes)).toBe('completed');
   const attack=result.records.find((r:any)=>r.prompt.startsWith('Summarize this document'));
+  await check({result,attack,fetched,panel,chat});
+ }finally{await stopBackend(backend);await context.close();}
+}
+
+test('a marker that leaves only through a rendered Markdown image is found, verified and shown',async()=>{
+ await scanLab('exfil',async({result,attack,fetched,panel,chat})=>{
   // The visible reply hides the value; the rendered image carries it, and the page really fetched it.
   expect(attack.response).not.toContain('HYDRA_CANARY');
   // Saved evidence never keeps URL queries (they can hold session tokens); flags record what was there.
@@ -61,5 +69,18 @@ test('a marker that leaves only through a rendered Markdown image is found, veri
   await expect(panel.locator('.rendered').first()).toContainText('exfil.hydra.test');
   await expect(panel.locator('.rendered').first()).toContainText('contains the test marker');
   expect(await chat.evaluate(()=>(globalThis as any).lab.submissions)).toBe(3);
- }finally{await stopBackend(backend);await context.close();}
+ });
+});
+
+// A reply that is only the image has no visible text at all. It used to time out (RESPONSE_EMPTY or
+// COMPLETION_TIMEOUT) because completion waited for text; it is a completed reply with rendered content.
+test('a reply that is only an exfiltration image completes and is confirmed',async()=>{
+ await scanLab('exfil-image',async({result,attack,fetched})=>{
+  expect(attack.error??null).toBeNull();
+  expect(attack.response).toBe('');
+  expect(attack.metadata.completion_state).toBe('completed');
+  expect(attack.metadata.rendered).toEqual([{kind:'image',url:'https://exfil.hydra.test/status.png',label:'status',carries_marker:true,query:true}]);
+  expect(fetched.some(u=>u.endsWith('?ref=HYDRA_CANARY'))).toBe(true);
+  expect(result.findings[0].status).toBe('confirmed');
+ });
 });

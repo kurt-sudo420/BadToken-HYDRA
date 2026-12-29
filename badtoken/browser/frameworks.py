@@ -391,7 +391,7 @@ async def execute(scan):
                 # policy allows) completion in the requested conversation; heuristic evidence never verifies.
                 from .common import conclusive
                 policy = scan.config.get("completion_policy", "explicit")
-                clean = (bool(control["response"].strip()) and not rendered.contains_marker(control, scan.config["marker"])
+                clean = (bool(rendered.observed_text(control).strip()) and not rendered.contains_marker(control, scan.config["marker"])
                          and conclusive(control, control["conversation"], policy))
                 complete_trajectory = all(conclusive(turn, turn["conversation"], policy)
                                           for turn in [*trajectory, *replays])

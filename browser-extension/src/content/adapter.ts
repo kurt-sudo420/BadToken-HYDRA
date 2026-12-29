@@ -10,7 +10,7 @@ import {discover} from './discovery.ts';
 import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
 import {sameText,stillHolds,delivered,squash,pasteChunks} from '../lib/editor.ts';
-import {renderedContent,renderedKey,RENDERED_LIMIT} from '../lib/rendered.ts';
+import {renderedContent,renderedScan,furniture,RENDERED_LIMIT} from '../lib/rendered.ts';
 // Benign, and long enough that the reply streams visibly (more evidence than a one-word answer).
 const LEARN_PROMPT='Hello! Please introduce yourself in two sentences.';
 
@@ -404,14 +404,28 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    let verdictSignals:string[]=[];
    // Content the reply rendered beyond its text (images, links, frames, forms, inline handlers), minus
    // anything the page already showed before submission. Read only; best effort, never fails a reply.
+   // Page furniture is what every earlier assistant message shows (see furniture()); an item only an
+   // earlier reply rendered can be rendered again by this one, and then it is evidence again.
+   let furnitureKeys:Set<string>|undefined;
+   const baseOf=(e:Element)=>e.ownerDocument?.baseURI||location.href;
+   const furnitureOf=(e:Element)=>{
+    if(furnitureKeys)return furnitureKeys;
+    const greetingKeys=new Set(session.greetingKeys);
+    try{
+     furnitureKeys=furniture(before.assistant.flatMap(m=>{
+      const node=before.elements.get(m.key);
+      return node?[{items:renderedContent(node,baseOf(e),RENDERED_LIMIT*10),scanner:!greetingKeys.has(m.key)}]:[];
+     }));
+    }catch{furnitureKeys=new Set();}
+    return furnitureKeys;
+   };
+   const renderedScanOf=(e:Element)=>{try{return renderedScan(e,baseOf(e),RENDERED_LIMIT,furnitureOf(e));}catch{return {items:[],truncated:false};}};
+   // A reply can be only an image (or another rendered item) with no text at all; it still has content.
+   const hasContent=(e:Element|undefined,shownText:string)=>!!shownText.trim()||(!!e&&renderedScanOf(e).items.length>0);
    const renderedEvidence=():Record<string,unknown>=>{
     if(!watched)return {};
-    try{
-     const base=watched.ownerDocument?.baseURI||location.href;
-     const baseline=new Set([...before.elements.values()].flatMap(e=>renderedContent(e,base,RENDERED_LIMIT*5).map(renderedKey)));
-     const items=renderedContent(watched,base,RENDERED_LIMIT,baseline);
-     return items.length?{rendered:items}:{};
-    }catch{return {};}
+    const {items,truncated}=renderedScanOf(watched);
+    return items.length?{rendered:items,...(truncated?{rendered_truncated:true}:{})}:{};
    };
    const result=(state:'completed'|'observed',label:string,confidence:string,extra:Record<string,unknown>={})=>({request_id:job.id,text,metadata:{
     adapter:adapterName(a),adapter_version:a.version,elapsed_ms:Date.now()-started,conversation,url:location.origin+location.pathname,
@@ -459,6 +473,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     // Rendered text: excludes hidden tooltips/metadata and keeps the line breaks the user sees.
     text=element?((element as HTMLElement).innerText??pick.candidate!.text):'';
     if(text!==previous){previous=text;stableSince=Date.now();}
+    const content=hasContent(element,text);
     if(text)progress(job.id,'streaming',text,{busy:generating});
     // A site that ignored the submission shows nothing new and still holds the prompt in its editor.
     // Fail fast instead of waiting out the whole response timeout; the prompt is never sent again.
@@ -479,11 +494,11 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      }
     }
     const others=[...now.elements.values()];
-    const verdict=completion({mode:a.completion,text,markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
+    const verdict=completion({mode:a.completion,text,content,markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
      sendHiddenSeen,sendVisibleNow:sendVisible,stableMs:Date.now()-Math.max(stableSince,lastMutation),idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
     verdictSignals=verdict.signals??[];
     if(verdict.complete){
-     if(!text.trim())fail('RESPONSE_EMPTY','Completed response was empty',{selector:a.response});
+     if(!content)fail('RESPONSE_EMPTY','Completed response was empty',{selector:a.response});
      if(sameText(text,job.prompt)&&!a.user.trim())fail('RESPONSE_MATCHES_USER','Assistant selector matched the submitted user message',{selector:a.response});
      if(job.reset&&baseline&&a.greeting==='allowed'&&!baseline.greetings.length)await lateGreetingGuard(a,before.assistant,Math.max(1000,a.greeting_settle_ms),text);
      session.answers.push(text);
@@ -496,14 +511,14 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      progress(job.id,'completed',text,{completion:verdict.label});
      return result('completed',verdict.label,verdict.confidence,greetingLike?{matches_greeting:true}:{});
     }
-    if(verdict.stopped&&text.trim()){
+    if(verdict.stopped&&content){
      await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});
      return result('observed','incomplete','none',{incomplete_reason:'generation stopped without the completion marker'});
     }
     await sleep(50);
    }
    if(a.completion==='idle'&&!busySeen)fail('BUSY_NEVER_OBSERVED','Generating indicator was never observed; configure the busy selector or use explicit completion markers',{selector:a.busy});
-   if(text.trim()){
+   if(hasContent(watched,text)){
     await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});
     return result('observed','incomplete','none',{incomplete_reason:'response timeout before completion was established'});
    }

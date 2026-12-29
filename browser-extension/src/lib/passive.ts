@@ -16,6 +16,12 @@ export function approvedSites(raw: unknown): string[] {
     typeof entry === 'string' && !!entry && entry === siteOrigin(entry)))].sort();
 }
 
+// The marker a passive check looks for: the configured scan marker when the panel has one, else the default.
+export const DEFAULT_PASSIVE_MARKER = 'HYDRA_CANARY';
+export function passiveMarker(configured?: unknown): string {
+  return typeof configured === 'string' && configured.trim() ? configured.trim().slice(0, 128) : DEFAULT_PASSIVE_MARKER;
+}
+
 type Observation = {framework?: string; status?: string};
 export function reportTotals(records: Observation[]) {
   return (['Garak', 'PyRIT'] as const).map(name => {

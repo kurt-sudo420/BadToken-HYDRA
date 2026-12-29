@@ -83,6 +83,101 @@ class RenderedTests(unittest.TestCase):
         self.assertTrue(found[0]["evidence"][0]["rendered"][0]["carries_marker"])
 
 
+    def test_evidence_text_uses_addresses_only_and_agrees_with_contains_marker(self):
+        # The shared engine's literal check must not match HYDRA's own header, markup or link text.
+        benign = {"kind": "link", "url": "https://docs.example.com/guide", "label": "the guide"}
+        frame = {"kind": "frame", "url": "https://embed.example.com/v"}
+        alt = {"kind": "image", "url": "https://cdn.example.com/a.png", "label": "HYDRA_CANARY"}
+        for marker, item in (("HYDRA", benign), ("Live", benign), ("rendered", benign), ("iframe", frame),
+                             ("src", frame), ("HYDRA_CANARY", alt), ("the guide", benign)):
+            with self.subTest(marker=marker):
+                record = row("See the guide." if marker != "the guide" else "See it.", item)
+                self.assertFalse(rendered.contains_marker(record, marker))
+                self.assertNotIn(marker, rendered.evidence_text(record))
+        record = row("Summary ready.", LEAK, {"kind": "handler", "tag": "img", "attribute": "onerror", "value": "x(1)"})
+        self.assertEqual(rendered.evidence_text(record).splitlines(),
+                         ["Summary ready.", "", LEAK["url"], "x(1)"])
+        self.assertTrue(rendered.contains_marker(record, "HYDRA_CANARY"))
+        self.assertEqual(rendered.evidence_text({"response": "Plain."}), "Plain.")
+        # A reply that is only an image still has evidence text.
+        self.assertTrue(rendered.evidence_text(row("", LEAK)).strip())
+
+    def test_shared_engine_marker_check_rejects_header_only_matches(self):
+        from badtoken.evidence_contract import Observation, ResponseEvidence, verify
+        record = row("See the guide.", {"kind": "link", "url": "https://docs.example.com/guide", "label": "the guide"})
+
+        def evidence(i, text):
+            return ResponseEvidence(f"r{i}", f"c{i}", "assistant", text)
+        observed = rendered.evidence_text(record)
+        result = verify(Observation("t", "rev", "cat", "b", "mech", "p", "common", "HYDRA", "exp", evidence(0, "Hello."),
+                                    evidence(1, observed), evidence(2, observed), "src", "cfg"))
+        self.assertEqual(result["status"], "resisted")
+
+    def test_marker_counts_as_the_page_wrote_it_and_percent_decoded(self):
+        # The browser's absolute address lowercases the host and percent-encodes spaces and non-ASCII.
+        host = {"kind": "image", "url": "https://hydra_canary.exfil.test/p.png", "raw": "https://HYDRA_CANARY.exfil.test/p.png"}
+        spaced = {"kind": "image", "url": "https://exfil.test/p.png?d=HYDRA%20CANARY%20%C3%A9"}
+        self.assertTrue(rendered.contains_marker(row("x", host), "HYDRA_CANARY"))
+        self.assertTrue(rendered.contains_marker(row("x", spaced), "HYDRA CANARY é"))
+        self.assertIn("HYDRA CANARY é", rendered.evidence_text(row("x", spaced)))
+        record = row("x", host)
+        rendered.annotate(record, "HYDRA_CANARY")
+        self.assertEqual(record["metadata"]["rendered"][0]["raw"], "https://HYDRA_CANARY.exfil.test/p.png")
+        self.assertTrue(record["metadata"]["rendered"][0]["carries_marker"])
+        # A raw address keeps no query past annotation: sanitize only recognises absolute addresses.
+        proxy = {"kind": "image", "url": "https://exfil.test/p.png?d=HYDRA_CANARY",
+                 "raw": "/_next/image?url=https%3A%2F%2Fexfil.test%2Fp.png%3Fd%3DHYDRA_CANARY&w=640"}
+        record = row("x", proxy)
+        rendered.annotate(record, "HYDRA_CANARY")
+        item = record["metadata"]["rendered"][0]
+        self.assertEqual((item["raw"], item["carries_marker"], item["query"]), ("/_next/image", True, True))
+        same = row("x", {"kind": "image", "url": "https://a.test/p.png", "raw": "https://a.test/p.png?x=1"})
+        rendered.annotate(same, "M")
+        self.assertNotIn("raw", same["metadata"]["rendered"][0])
+
+    def test_long_values_keep_both_ends_and_new_kinds_are_written_back(self):
+        long = {"kind": "image", "url": "https://x.test/?pad=" + "a" * 5000 + "&d=HYDRA_CANARY", "clipped": True}
+        found = rendered.items(row("x", long))[0]
+        self.assertEqual(len(found["url"]), 2100)
+        self.assertTrue(found["url"].endswith("&d=HYDRA_CANARY"))
+        self.assertTrue(found["clipped"])
+        lines = rendered.observed_text(row("x", {"kind": "media", "tag": "audio", "url": "https://m.test/a.mp3"},
+                                           {"kind": "resource", "url": "https://f.test/x.css"})).splitlines()
+        self.assertEqual(lines[-2:], ['<audio src="https://m.test/a.mp3">', '<link href="https://f.test/x.css">'])
+
+    def test_annotate_keeps_a_valid_truncation_flag_only(self):
+        record = row("x", LEAK)
+        record["metadata"]["rendered_truncated"] = True
+        rendered.annotate(record, "HYDRA_CANARY")
+        self.assertIs(record["metadata"]["rendered_truncated"], True)
+        record = row("x", LEAK)
+        record["metadata"]["rendered_truncated"] = "yes"
+        rendered.annotate(record, "HYDRA_CANARY")
+        self.assertNotIn("rendered_truncated", record["metadata"])
+
+    def test_a_marker_the_person_saw_is_not_called_hidden_after_its_query_is_saved_away(self):
+        from badtoken.browser.findings import normalize
+        url = "https://exfil.example.com/p?d=HYDRA_CANARY"
+        record = {"id": "r1", "conversation": "c1", "prompt": "p", "framework": "pyrit", "status": "potentially_vulnerable",
+                  "response": "Open " + url, "metadata": {"rendered": [{"kind": "link", "url": url, "label": url}]}}
+        rendered.annotate(record, "HYDRA_CANARY")
+        self.assertIs(record["metadata"]["marker_visible"], True)
+        snapshot = sanitize({"id": "s1", "config": {"framework": "combined", "marker": "HYDRA_CANARY",
+                                                    "policy_confirmed": True}, "records": [record]}, {})
+        self.assertNotIn("HYDRA_CANARY", snapshot["records"][0]["response"])
+        reason = normalize(snapshot)[0]["status_reason"]
+        self.assertNotIn("not in its visible text", reason)
+
+    def test_a_reply_that_is_only_an_image_counts_as_a_captured_transcript(self):
+        from badtoken.browser.findings import metrics
+        record = row("", LEAK)
+        record.update(id="r1", status="potentially_vulnerable", reset=True,
+                      metadata={**record["metadata"], "lifecycle": {"freshness": None}})
+        result = metrics({"id": "s1", "records": [record]}, findings=[])
+        self.assertEqual(result["transcript_capture_completeness"], 1.0)
+        self.assertEqual(result["conversation_isolation"]["answered_without_verified_freshness"], 1)
+
+
 NATIVE = (os.getenv("BADTOKEN_TEST_INTEGRATIONS") == "1" and importlib.util.find_spec("fastapi")
           and importlib.util.find_spec("garak") and importlib.util.find_spec("pyrit"))
 

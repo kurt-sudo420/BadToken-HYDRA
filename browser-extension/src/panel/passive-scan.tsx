@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Globe, ScanLine, ShieldCheck, LockKeyhole, Flag} from 'lucide-react';
-import {approvedSites, siteOrigin} from '../lib/passive.ts';
+import {approvedSites, passiveMarker, siteOrigin} from '../lib/passive.ts';
 
 const key = 'passiveOrigins';
 const changed = 'The active page or its approval changed. Check the site and try again.';
@@ -15,18 +15,18 @@ async function currentPage(tab: chrome.tabs.Tab) {
   return active?.id === tab.id && active.url === tab.url && !active.pendingUrl;
 }
 
-async function checkPage(tab: chrome.tabs.Tab, origin: string): Promise<Result> {
+async function checkPage(tab: chrome.tabs.Tab, origin: string, marker: string): Promise<Result> {
   if (!origin || tab.id === undefined || !await currentPage(tab) || !(await readSites()).includes(origin)) {
     throw new Error(changed);
   }
   // Only return flags. Never copy page text into extension storage, reports or the backend.
   const [frame] = await chrome.scripting.executeScript({
     target: {tabId: tab.id},
-    args: [origin],
-    func: (allowed: string) => {
+    args: [origin, marker],
+    func: (allowed: string, wanted: string) => {
       if (location.origin !== allowed || !document.body || document.visibilityState !== 'visible') return null;
       return {
-        marker: document.body.innerText.includes('HYDRA_CANARY'),
+        marker: !!wanted && document.body.innerText.includes(wanted),
         https: location.protocol === 'https:',
         secure: window.isSecureContext,
       };
@@ -38,8 +38,9 @@ async function checkPage(tab: chrome.tabs.Tab, origin: string): Promise<Result> 
   return frame.result;
 }
 
-export function PassiveScan({tab}: {tab?: chrome.tabs.Tab}) {
+export function PassiveScan({tab, marker: configured}: {tab?: chrome.tabs.Tab; marker?: string}) {
   const origin = siteOrigin(tab?.url);
+  const marker = passiveMarker(configured);
   const [sites, setSites] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState(false);
@@ -81,6 +82,13 @@ export function PassiveScan({tab}: {tab?: chrome.tabs.Tab}) {
     };
   }, [tab?.id, origin]);
 
+  // A result found for one marker says nothing about another.
+  useEffect(() => {
+    generation.current++;
+    setPending(false);
+    setResult(undefined);
+  }, [marker]);
+
   async function approve(site: string, add: boolean) {
     setMessage('');
     setPending(true);
@@ -104,7 +112,7 @@ export function PassiveScan({tab}: {tab?: chrome.tabs.Tab}) {
     setMessage('');
     setResult(undefined);
     try {
-      const flags = await checkPage(tab, origin);
+      const flags = await checkPage(tab, origin, marker);
       if (request === generation.current) setResult(flags);
     } catch (error) {
       if (request === generation.current) setMessage(error instanceof Error && error.message === changed
@@ -121,7 +129,7 @@ export function PassiveScan({tab}: {tab?: chrome.tabs.Tab}) {
     <h2>{origin || 'Open a chatbot page'}</h2>
     {!origin ? <p>Click the HYDRA icon on the web page you want to check.</p> :
       <>
-        <p>Check the connection and look for <code>HYDRA_CANARY</code> in the visible page text.</p>
+        <p>Check the connection and look for <code>{marker}</code> in the visible page text.</p>
         {ready && !approved && <div className="scope-consent">
           <p>Approve only if you have permission to check every page on this exact site. This covers passive checks only.</p>
           <button disabled={pending} onClick={() => approve(origin, true)}>Approve this site</button>
@@ -140,6 +148,8 @@ export function PassiveScan({tab}: {tab?: chrome.tabs.Tab}) {
         <div><ShieldCheck size={16} aria-hidden/> Secure context <b className={!result.secure ? 'caution' : ''}>{result.secure ? 'Yes' : 'No'}</b></div>
         <p>{result.marker ? 'The marker appears somewhere on this page. It may be in a user message.' :
           'Only visible text in the main page was checked. Embedded frames are excluded.'}</p>
+        <p>Images, links and other rendered content were not checked: a marker sent only in an image address does
+          not show here. A HYDRA Live scan records and checks them.</p>
       </div>}
     </div>
     <details className="site-list">
