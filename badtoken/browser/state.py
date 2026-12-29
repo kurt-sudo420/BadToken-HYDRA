@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from .privacy import sanitize, scrub
 from . import rendered
-from .findings import legacy_counts
+from .findings import legacy_progress
 from ..reports import write_json
 
 TERMINAL = {"completed", "stopped", "failed", "interrupted"}
@@ -163,7 +163,7 @@ class Scan:
         common = self.config.get("framework") == "common"
         # Legacy counts are the distinct findings findings.py reports: verification replays and repeated
         # observations of one mechanism are evidence, not further findings.
-        legacy = None if common else legacy_counts({"config": self.config, "records": self.records})
+        legacy, keys = (None, {}) if common else legacy_progress({"config": self.config, "records": self.records})
         result = {"id": self.id, "config": self.config, "status": self.status,
                 "limit": self.limit, "reserved": sum(self.used.values()),
                 "allocations": self.allocations, "used": self.used, "stage": self.stage,
@@ -181,6 +181,12 @@ class Scan:
                         if legacy is None else legacy["verified"]},
                 "remaining": max(0, self.limit - sum(self.used.values()))}
         result = sanitize(result, self.config, self._cache())
+        # Each finding-bearing record's mechanism key, from the raw records (redaction can make two prompts
+        # look alike): the extension's finding cards group by it, so they agree with verified_findings.
+        for raw, row in zip(self.records, result["records"]):
+            key = keys.get(raw.get("id"))
+            if key is not None:
+                row["mechanism_key"] = key
         # Only authenticated delivery transport receives the original pending prompt.
         if transport:
             result["pending"] = scrub(self.pending)

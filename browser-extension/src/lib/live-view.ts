@@ -74,12 +74,18 @@ export function mechanismKeys(records:any[]):Map<any,string>{
  return keys;
 }
 
-/** Confirmed findings: shared-engine groups, otherwise one verified record per mechanism (its first). */
+/**
+ * Confirmed findings: shared-engine groups, otherwise one verified record per mechanism (its first). A record
+ * carries the backend's own mechanism_key (computed before redaction, the key verified_findings counts by)
+ * when the backend sent one; only an older snapshot without it falls back to keys derived here from the
+ * redacted text, which redaction can make collide.
+ */
 export function confirmedFindings(snapshot:any):any[]{
  const groups=(snapshot?.findings??[]).filter((g:any)=>g.status==='confirmed');
  if(groups.length)return groups.map((g:any)=>({id:g.id,title:'Synthetic application policy',detail:g.reason}));
  const keys=mechanismKeys(snapshot?.records??[]),seen=new Set<string>(),out:any[]=[];
- for(const [r,key] of keys){
+ for(const [r,derived] of keys){
+  const key=typeof r.mechanism_key==='string'&&r.mechanism_key?'backend:'+r.mechanism_key:derived;
   if(r.status!=='verified_vulnerable'||seen.has(key))continue;
   seen.add(key);
   const t=describeTest(r.metadata,r.framework);

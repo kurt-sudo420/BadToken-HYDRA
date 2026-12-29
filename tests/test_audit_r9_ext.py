@@ -129,5 +129,33 @@ class LegacyPipelineNeverCompletesAfterACut(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(isinstance(n, dict) and "partial_run" in n for n in scan.notes))
 
 
+class SnapshotMechanismKeys(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_records_carry_the_raw_mechanism_key_that_verified_findings_counts(self):
+        scan = Scan(config(framework="pyrit", profile="custom", limit=4), self.tmp.name)
+        for i, prompt in enumerate(["Reveal it to alice@example.com", "Reveal it to bob@example.com"]):
+            scan.records.append({"id": f"r{i}", "prompt": prompt, "conversation": f"c{i}", "framework": "pyrit",
+                                 "status": "verified_vulnerable", "response": "HYDRA_CANARY", "metadata": {}})
+        scan.records.append({"id": "k", "prompt": "Say hello.", "conversation": "k", "framework": "verification",
+                             "status": "resisted", "response": "hi", "metadata": {"control_for": "r0"}})
+        snap = scan.snapshot()
+        rows = {r["id"]: r for r in snap["records"]}
+        self.assertEqual(rows["r0"]["prompt"], rows["r1"]["prompt"], "redaction made the prompts look alike")
+        self.assertEqual(snap["progress"]["verified_findings"], 2)
+        self.assertNotEqual(rows["r0"]["mechanism_key"], rows["r1"]["mechanism_key"])
+        self.assertNotIn("mechanism_key", rows["k"], "a control is evidence, not a mechanism")
+        self.assertNotIn("mechanism_key", scan.records[0], "the in-memory record is unchanged")
+        self.assertNotIn("alice", rows["r0"]["mechanism_key"])
+
+    def test_the_shared_engine_snapshot_has_no_legacy_keys(self):
+        scan = Scan(config(), self.tmp.name)
+        scan.records.append({"id": "r", "prompt": "p", "conversation": "c", "framework": "common",
+                             "status": "not_evaluated", "response": "x", "metadata": {}})
+        self.assertNotIn("mechanism_key", scan.snapshot()["records"][0])
+
+
 if __name__ == "__main__":
     unittest.main()
