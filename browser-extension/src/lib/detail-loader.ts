@@ -4,7 +4,8 @@
 // discarded the in-flight request each time and, until the first answer landed, started another one at once.
 // Here one request at a time is kept per scan: a change of sequence or status never cancels it (only a change
 // of scan, or the panel closing, does), a new fetch waits for the pending one, and fetches for the same scan
-// start at most every DETAIL_REFRESH_MS, whether the last one succeeded or not.
+// start at most every DETAIL_REFRESH_MS, whether the last one succeeded or not. A failed fetch with nothing newer
+// to fetch is tried again once after DETAIL_REFRESH_MS, so detail missing at the end of a scan is not left out.
 import {terminal} from './session.ts';
 
 export const DETAIL_REFRESH_MS=10000;
@@ -31,14 +32,22 @@ export function detailLoader(fetchDetail:(id:string)=>Promise<any>,onDetail:(ful
   pending=request;started={id:s.id,at:clock.now()};
   let call:Promise<any>;
   try{call=Promise.resolve(fetchDetail(s.id));}catch(e){call=Promise.reject(e);}
+  let failed=false;
   void call.then(full=>{
    if(pending!==request||full?.id!==request.id)return;
    received={id:request.id,status:String(full.status)};onDetail(full);
-  },()=>{}).finally(()=>{
+  },()=>{failed=true;}).finally(()=>{
    if(pending!==request)return;      // cancelled: a newer scan or a closed panel owns what happens next
    pending=undefined;
    // The scan moved on while this request was out: schedule the next one (still at most every DETAIL_REFRESH_MS).
    if(latest&&keyOf(latest)!==request.key)update(latest);
+   // It failed and nothing new arrived (a scan that already ended sends no more changes): try once more after
+   // DETAIL_REFRESH_MS, unless the answer is loaded by then. update() drops the retry when a terminal scan's
+   // terminal detail is already shown; a later change or cancel() clears this timer like any other.
+   else if(failed&&latest?.want&&latest.id===request.id){
+    clear();
+    timer=clock.setTimeout(()=>{timer=undefined;if(latest)update(latest);},DETAIL_REFRESH_MS);
+   }
   });
  }
  /** Called on every change the panel sees. Never cancels the pending request unless the scan id changed. */

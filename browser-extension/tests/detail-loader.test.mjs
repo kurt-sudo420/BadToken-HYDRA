@@ -117,6 +117,50 @@ test('leaving Findings and Evidence keeps the pending request; closing the panel
  assert.equal(c.scheduled,0);
 });
 
+test('a fetch that fails after the scan ended is tried again once the refresh interval has passed',async()=>{
+ // Audit R11 F11-4: a terminal scan sends no further changes, so nothing used to schedule another try.
+ const c=clock(),b=backend(),shown=[];
+ const loader=detailLoader(b.fetchDetail,d=>shown.push(d),c);
+ const ended={want:true,id:'s1',sequence:5,status:'completed'};
+ loader.update(ended);await c.advance(0);
+ b.calls[0].reject(new Error('Backend request failed (500)'));await settle();
+ await c.advance(DETAIL_REFRESH_MS-1);
+ assert.equal(b.calls.length,1,'not before the refresh interval');
+ await c.advance(1);
+ assert.equal(b.calls.length,2,'one retry after the refresh interval');
+ b.calls[1].resolve({id:'s1',status:'completed'});await settle();
+ assert.equal(shown.length,1);
+ await c.advance(DETAIL_REFRESH_MS*5);
+ assert.equal(b.calls.length,2,'loaded: no further fetches');
+ assert.equal(c.scheduled,0);
+});
+
+test('a failed fetch keeps retrying one at a time, and cancel clears the retry',async()=>{
+ const c=clock(),b=backend();
+ const loader=detailLoader(b.fetchDetail,()=>{},c);
+ loader.update({want:true,id:'s1',sequence:5,status:'completed'});await c.advance(0);
+ b.calls[0].reject(new Error('down'));await settle();
+ await c.advance(DETAIL_REFRESH_MS);
+ assert.equal(b.calls.length,2);
+ b.calls[1].reject(new Error('down'));await settle();
+ assert.equal(c.scheduled,1,'one retry scheduled');
+ loader.cancel();
+ assert.equal(c.scheduled,0,'cancel clears the retry timer');
+ await c.advance(DETAIL_REFRESH_MS*5);
+ assert.equal(b.calls.length,2);
+});
+
+test('a failure for a scan the panel no longer shows schedules nothing',async()=>{
+ const c=clock(),b=backend();
+ const loader=detailLoader(b.fetchDetail,()=>{},c);
+ loader.update({want:true,id:'s1',sequence:5,status:'completed'});await c.advance(0);
+ loader.update({want:false,id:'s1',sequence:5,status:'completed'});
+ b.calls[0].reject(new Error('down'));await settle();
+ await c.advance(DETAIL_REFRESH_MS*3);
+ assert.equal(b.calls.length,1);
+ assert.equal(c.scheduled,0);
+});
+
 test('the panel drives the loader on scan changes and never restarts it from a cleanup',()=>{
  const source=readFileSync(new URL('../src/panel.tsx',import.meta.url),'utf8');
  assert.match(source,/detailLoader\(id=>apiRef\.current\('\/api\/scans\/'\+id\),setDetail\)/);
