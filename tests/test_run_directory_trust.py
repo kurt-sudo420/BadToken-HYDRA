@@ -28,7 +28,17 @@ from badtoken.reports import write_json  # noqa: E402
 
 HAVE_API = bool(importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"))
 POSIX = os.name != "nt"
+FIFOS = POSIX and hasattr(os, "mkfifo")
 RUN_ID = "20261229T000000Z-0000dddd"
+
+
+def link(path, target, directory=False):
+    """Create a symbolic link at path, or skip the test where this account may not (Windows without Developer
+    Mode or the symlink privilege; GitHub's Windows runners allow it)."""
+    try:
+        os.symlink(target, path, target_is_directory=directory)
+    except (OSError, NotImplementedError) as exc:
+        raise unittest.SkipTest(f"symbolic links cannot be created by this Windows account ({type(exc).__name__})") from None
 
 
 def finishes(fn, seconds=5.0):
@@ -46,6 +56,7 @@ class Runs(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name).resolve() / "runs"
         self.root.mkdir()
+        os.chmod(self.root, 0o755)  # a private runs directory, whatever the umask (0o755 on Windows is a no-op)
         self.secret = Path(self._tmp.name).resolve() / "private.txt"
         self.secret.write_text('{"stages": [], "secret": "outside the run"}\n', encoding="utf-8")
 
@@ -58,7 +69,6 @@ class Runs(unittest.TestCase):
         return run
 
 
-@unittest.skipUnless(POSIX and hasattr(os, "mkfifo"), "symbolic links and FIFOs as an unprivileged user (POSIX)")
 class RunFileTests(Runs):
     """Every file the dashboard opens from a run is a regular file reached without links."""
 
@@ -70,19 +80,20 @@ class RunFileTests(Runs):
 
     def test_a_link_to_a_private_file_is_refused(self):
         run = self.write_run()
-        (run / "report.html").symlink_to(self.secret)
+        link(run / "report.html", self.secret)
         with self.assertRaisesRegex(runfiles.UnsafeFile, "symbolic link"):
             runfiles.read_bytes(run, "report.html")
         self.assertIsNone(runfiles.regular_file(run, "report.html"))
 
     def test_a_linked_folder_inside_the_run_is_refused(self):
         run = self.write_run()
-        (run / "pyrit").symlink_to(self.secret.parent)
+        link(run / "pyrit", self.secret.parent, directory=True)
         with self.assertRaisesRegex(runfiles.UnsafeFile, "symbolic link"):
             runfiles.read_bytes(run, "pyrit", self.secret.name)
         with self.assertRaises(runfiles.UnsafeFile):
             runfiles.read_bytes(run, "..", "private.txt")
 
+    @unittest.skipUnless(FIFOS, "FIFOs are POSIX only")
     def test_a_fifo_is_refused_without_blocking(self):
         run = self.write_run()
         os.mkfifo(run / "report.html")
@@ -100,6 +111,7 @@ class RunFileTests(Runs):
         self.assertEqual(finishes(lambda: events.read(run))[1], [])
         self.assertEqual(finishes(lambda: events.EventTail(run / events.FILENAME).poll())[1], [])
 
+    @unittest.skipUnless(FIFOS, "FIFOs are POSIX only")
     def test_a_fifo_swapped_in_after_the_check_does_not_block(self):
         run = self.write_run()
         os.mkfifo(run / "report.html")
@@ -112,7 +124,7 @@ class RunFileTests(Runs):
         run = self.write_run()
         target = self.root.parent / "elsewhere.jsonl"
         target.write_text('{"seq": 1, "type": "run_started"}\n', encoding="utf-8")
-        (run / events.FILENAME).symlink_to(target)
+        link(run / events.FILENAME, target)
         self.assertEqual(events.read(run), [])
         self.assertEqual(events.EventTail(run / events.FILENAME).poll(), [])
 
@@ -123,7 +135,7 @@ class RunFileTests(Runs):
         self.assertEqual(run_directory(self.root, RUN_ID), run)
         other = self.root.parent / "planted.json"
         (run / "manifest.json").rename(other)
-        (run / "manifest.json").symlink_to(other)
+        link(run / "manifest.json", other)
         self.assertIsNone(run_directory(self.root, RUN_ID))
         with self.assertRaises(runfiles.UnsafeFile):
             load_run(run)
@@ -132,8 +144,8 @@ class RunFileTests(Runs):
         cases = self.root.parent / "cases.json"
         cases.write_text("[]", encoding="utf-8")
         (run / "pyrit").mkdir()
-        (run / "pyrit" / "cases.json").symlink_to(cases)
-        (run / events.FILENAME).symlink_to(self.secret)
+        link(run / "pyrit" / "cases.json", cases)
+        link(run / events.FILENAME, self.secret)
         with patch("badtoken.hydra.view.annotate_pyrit", side_effect=lambda result, cases: result) as seen:
             view = build_view(manifest, run)
         self.assertIsNone(seen.call_args[0][1], "a linked pyrit/cases.json is not read")
@@ -143,11 +155,11 @@ class RunFileTests(Runs):
         from badtoken.hydra import store
         from badtoken.reports import run_history
         run = self.write_run()
-        (run / "report.html").symlink_to(self.secret)
+        link(run / "report.html", self.secret)
         outside = self.root.parent / "outside-run"
         outside.mkdir()
         write_json(outside / "manifest.json", dict(_base_manifest(), run_id="outside", status="completed"))
-        (self.root / "20261229T000001Z-0000eeee").symlink_to(outside)
+        link(self.root / "20261229T000001Z-0000eeee", outside, directory=True)
         entries = {e["run_id"]: e for e in run_history(self.root)}
         self.assertIsNone(entries[RUN_ID]["report"])
         linked = entries["20261229T000001Z-0000eeee"]
@@ -159,7 +171,7 @@ class RunFileTests(Runs):
 
     def test_a_launch_log_is_not_written_through_a_link(self):
         log = self.root / "planted.log"
-        log.symlink_to(self.secret)
+        link(log, self.secret)
         before = self.secret.read_text(encoding="utf-8")
         with self.assertRaises(OSError):
             runfiles.open_append(log)
@@ -204,13 +216,6 @@ class ResumeTrustTests(Runs):
         (run / "manifest.json").symlink_to(target)
         self.assertIn("symbolic link", runfiles.untrusted(run))
 
-    def test_windows_has_no_such_check(self):
-        run = self.write_run()
-        os.chmod(run, 0o777)
-        with patch.object(runfiles.os, "name", "nt"):
-            self.assertIsNone(runfiles.untrusted(run))
-        os.chmod(run, 0o700)
-
     def test_the_dashboard_refuses_to_resume_and_spawns_nothing(self):
         from badtoken.hydra.launcher import Launcher, UntrustedRun
         run = self.write_run()
@@ -244,6 +249,24 @@ class ResumeTrustTests(Runs):
         self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), 0o755, "an existing runs directory is not chmodded")
 
 
+class WindowsTrustTests(Runs):
+    """Windows has no owner or mode bits to judge a run by: the check passes there (run on every platform)."""
+
+    def test_windows_has_no_such_check(self):
+        run = self.write_run()
+        os.chmod(run, 0o777)
+        try:
+            if POSIX:
+                with patch.object(runfiles.os, "name", "nt"):
+                    self.assertIsNone(runfiles.untrusted(run))
+                    self.assertIsNone(runfiles.require_trusted(run))
+            else:
+                self.assertIsNone(runfiles.untrusted(run))
+                self.assertIsNone(runfiles.require_trusted(run))
+        finally:
+            os.chmod(run, 0o700)
+
+
 @unittest.skipUnless(HAVE_API, "dashboard optional dependencies")
 class RouteTests(Runs):
     def client(self, **options):
@@ -251,7 +274,6 @@ class RouteTests(Runs):
         from badtoken.hydra.api import create_app
         return TestClient(create_app(self.root, **options), base_url="http://127.0.0.1:8765")
 
-    @unittest.skipUnless(POSIX, "symbolic links as an unprivileged user")
     def test_the_report_export_serves_only_a_regular_file(self):
         run = self.write_run()
         client = self.client(launch=False)
@@ -260,7 +282,7 @@ class RouteTests(Runs):
         self.assertEqual((response.status_code, response.text), (200, "<p>report</p>"))
         self.assertIn("attachment", response.headers["content-disposition"])
         (run / "report.html").unlink()
-        (run / "report.html").symlink_to(self.secret)
+        link(run / "report.html", self.secret)
         response = client.get(f"/api/runs/{RUN_ID}/export/html")
         self.assertEqual(response.status_code, 422)
         self.assertNotIn("outside the run", response.text)

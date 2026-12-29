@@ -17,6 +17,7 @@ are removed.
 import functools
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -147,7 +148,11 @@ def _touch(connection, path):
 def _connect(root):
     path = Path(root) / ".hydra" / "index.sqlite"
     try:
-        path.parent.mkdir(exist_ok=True)
+        # .hydra private when created, and neither it nor the index may be a link or FIFO planted by another
+        # account that can write to the runs directory (SQLite would follow it); else the index is in memory.
+        runfiles.own_dir(root, ".hydra")
+        if os.path.lexists(path):
+            runfiles.check(root, ".hydra", "index.sqlite")
         connection = sqlite3.connect(path, timeout=10)
         try:
             _create_tables(connection)

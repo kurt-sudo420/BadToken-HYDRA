@@ -93,13 +93,20 @@ and are refused if they name another `output`.
 
 **Shared runs directories.** On group-writable project space (setgid with umask 002) or with a run folder
 copied in from elsewhere, another account may have written into a run. The dashboard therefore serves and
-indexes only regular files inside a run (a symbolic link, FIFO or device is refused with a reason), and on
-Linux and macOS it resumes a run only when you own its folder and `manifest.json` and no other account can
-write them (a group that is your own private group counts as yours); resuming runs the configuration recorded
-in that manifest, including the programs it names and the endpoint an API key is sent to. If you trust such a
-run, check its `manifest.json` and continue it from a shell with `badtoken resume <run>`, which prints a
-warning and continues. A runs directory and its `.hydra-launch` folder that the dashboard creates are private
-to your account (mode 700); existing ones keep their permissions.
+indexes only regular files inside a run, an engine run, its launch records and logs, and browser-scan evidence
+(a symbolic link, FIFO or device is refused with a reason, and a launch record can only point at its own log in
+`.hydra-launch`). On Linux and macOS it resumes a run only when you own its folder and `manifest.json`, no other
+account can write them (a group that is your own private group counts as yours), and no other account can write
+the runs directory holding it unless that directory is sticky (`chmod +t`), since otherwise the run folder could
+be swapped for another one. Resuming runs the configuration recorded in that manifest, including the programs it
+names and the endpoint an API key is sent to, so the resume the dashboard starts
+(`badtoken resume --require-trusted`) repeats this check itself and refuses instead of continuing. If you trust
+such a run, check its `manifest.json` and continue it from a shell with `badtoken resume <run>`, which prints a
+warning and continues. On filesystems that have no permission model of their own (WSL's `/mnt/c`, SMB/CIFS
+shares, FAT/exFAT, NTFS) every file reports the same owner and mode 777, so there owners and modes are not used
+to refuse a resume; links still are. The runs directory and the `.hydra-launch`, `.hydra-engine` and `.hydra`
+folders that the dashboard creates, and every new run folder, are private to your account (mode 700); existing
+ones keep their permissions.
 
 To just read a finished run, copy `hydra.html` down. It is one file and needs
 no server or network.

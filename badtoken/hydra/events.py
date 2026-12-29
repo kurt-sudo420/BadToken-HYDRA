@@ -28,7 +28,8 @@ def last_seq(path):
     """Highest sequence number already in an event log; 0 when there is none."""
     highest = 0
     try:
-        with Path(path).open("rb") as handle:
+        path = Path(path)
+        with runfiles.open_file(path.parent, path.name) as handle:  # never through a link, never a FIFO
             for line in handle:
                 try:
                     event = json.loads(line)
@@ -53,7 +54,8 @@ def open_sink(directory, resume=False):
 def _end_torn_line(path):
     """Finish a last line that a killed run left without its newline, so the next event is not merged into it."""
     try:
-        with path.open("rb+") as handle:
+        # Not through a link planted at the log's name, and without blocking on a FIFO there.
+        with runfiles.open_update(path) as handle:
             if handle.seek(0, 2) and (handle.seek(-1, 2), handle.read(1))[1] != b"\n":
                 handle.write(b"\n")
     except OSError:
@@ -79,7 +81,9 @@ def emit(kind, **fields):
             _sink["seq"] += 1
             event = {"schema": SCHEMA, "seq": _sink["seq"], "ts": now(), "type": kind,
                      "stage": fields.pop("stage", _sink["stage"]), **fields}
-            with path.open("a", encoding="utf-8") as handle:
+            # Not through a link planted at the log's name (it would append to the file it points to), and
+            # without blocking on a FIFO there: emitting must never stall the evaluation.
+            with runfiles.open_append(path, errors="strict") as handle:
                 handle.write(json.dumps(event, ensure_ascii=False) + "\n")
             return event
     except Exception:

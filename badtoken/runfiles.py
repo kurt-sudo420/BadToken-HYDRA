@@ -8,9 +8,13 @@ configuration names the program to run and where an API key is sent. So:
 * files are read from a run directory only when every part of the path below it is a real directory or a
   regular file (never a symbolic link, FIFO or device), opened without following links and without blocking;
 * the dashboard resumes a run only when the run directory and its manifest belong to the current account and
-  no one else can write to them (POSIX; Windows has no such mode bits).
+  no one else can write to them, nor swap the run directory for another (its parent, the runs directory, is not
+  writable by other accounts unless it is sticky). POSIX only: Windows has no such mode bits, and filesystems
+  without a permission model of their own (WSL's /mnt/c, CIFS/SMB, FAT, NTFS through FUSE) report every file
+  as 0777, so their mode bits and owners are not taken as evidence either way.
 """
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -90,8 +94,21 @@ def read_text(directory, *parts, encoding="utf-8"):
     return read_bytes(directory, *parts).decode(encoding)
 
 
+def _refuse_link_without_nofollow(path):
+    """Where os.open cannot refuse a link itself (Windows has no O_NOFOLLOW), check the name first."""
+    if hasattr(os, "O_NOFOLLOW"):
+        return
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == _MOUNT_POINT:
+        raise UnsafeFile(f"{Path(path).name} is a symbolic link; not written through")
+
+
 def open_append(path, encoding="utf-8", errors="replace"):
     """Open a log for appending without following a link planted at its name, nor writing into a FIFO."""
+    _refuse_link_without_nofollow(path)
     flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
              | getattr(os, "O_BINARY", 0))
     handle = os.open(path, flags, 0o666)
@@ -102,6 +119,41 @@ def open_append(path, encoding="utf-8", errors="replace"):
     except BaseException:
         os.close(handle)
         raise
+
+
+def open_update(path):
+    """Open an existing file for binary read and write without following a link at its name or blocking on a FIFO."""
+    _refuse_link_without_nofollow(path)
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    handle = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise UnsafeFile(f"{Path(path).name} is not a regular file; not written")
+        return os.fdopen(handle, "rb+")
+    except BaseException:
+        os.close(handle)
+        raise
+
+
+def own_dir(root, *parts):
+    """root/parts as a real folder, each missing part created readable by this account only.
+
+    An existing part is kept as it is, but must be a real directory: a symbolic link (or junction) planted at
+    the name of a folder the dashboard writes into would send its files elsewhere. Raises UnsafeFile.
+    """
+    path = Path(root)
+    for piece in _parts(parts):
+        path = path / piece
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == _MOUNT_POINT:
+            raise UnsafeFile(f"{piece} is a symbolic link; the dashboard does not write through it")
+        if not stat.S_ISDIR(info.st_mode):
+            raise UnsafeFile(f"{piece} is not a directory")
+    return path
 
 
 def private_dir(path):
@@ -143,16 +195,64 @@ def _personal_group(gid, uid):
     return group.gr_name == user.pw_name and set(group.gr_mem) <= {user.pw_name}
 
 
+# Filesystems with no POSIX permission model of their own: every file reports a fixed owner and mode (often
+# 0777) set at mount time, so the bits say nothing about who can write (WSL drvfs/9p for /mnt/c, SMB, FAT,
+# exFAT, NTFS through ntfs-3g or the kernel driver).
+NO_PERMISSION_MODEL = frozenset({"drvfs", "9p", "cifs", "smb3", "smbfs", "vfat", "msdos", "exfat", "ntfs", "ntfs3",
+                                 "fuseblk"})
+
+
+def _unescape_mount(field):
+    """A /proc/self/mounts path field: spaces, tabs, newlines and backslashes are written as octal escapes."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def filesystem_type(path):
+    """The type of the filesystem holding path, from /proc/self/mounts (Linux), or None when unknown."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        with open("/proc/self/mounts", encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    target = os.path.realpath(path)
+    best, kind = None, None
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        point = _unescape_mount(fields[1])
+        inside = target == point or target.startswith(point.rstrip("/") + "/")
+        # The longest mount point wins; of two at the same point, the later one is mounted over the earlier.
+        if inside and (best is None or len(point) >= len(best)):
+            best, kind = point, fields[2]
+    return kind
+
+
+def _who_can_write(info, me):
+    """Who besides this account can change entries of info's file or folder ("" for nobody)."""
+    writable = info.st_mode & 0o022
+    if writable == 0o020 and _personal_group(info.st_gid, me):
+        writable = 0  # group-writable, but the group is the user's own private group: nobody else is in it
+    return " and ".join(w for w, bit in ((f"its group ({_group(info.st_gid)})", 0o020),
+                                         ("other accounts", 0o002)) if writable & bit)
+
+
 def untrusted(directory):
     """Why a run directory should not be resumed without the user's explicit say-so, or None (POSIX only).
 
     Resuming executes the configuration recorded in manifest.json: the programs it names and the endpoint an
-    API key is sent to. That is safe only when nobody but the current account can have written it.
+    API key is sent to. That is safe only when nobody but the current account can have written it, and nobody
+    else can replace the run directory between this check and the resume reading it: the directory holding the
+    run (the runs directory) must not be writable by another account unless it is sticky (like /tmp, where only
+    an entry's owner can rename or remove it).
     """
     if os.name == "nt" or not hasattr(os, "geteuid"):
         return None
     me = os.geteuid()
     directory = Path(directory)
+    no_model = filesystem_type(directory) in NO_PERMISSION_MODEL
     problems = []
     for label, path in (("run directory", directory), ("manifest.json", directory / "manifest.json")):
         try:
@@ -163,15 +263,28 @@ def untrusted(directory):
         if stat.S_ISLNK(info.st_mode):
             problems.append(f"its {label} is a symbolic link")
             continue
+        if no_model:
+            continue  # a fixed owner and mode set at mount time (see NO_PERMISSION_MODEL)
         if info.st_uid != me:
             problems.append(f"its {label} is owned by {_owner(info.st_uid)}, not by you ({_owner(me)})")
-        writable = info.st_mode & 0o022
-        if writable == 0o020 and _personal_group(info.st_gid, me):
-            writable = 0  # group-writable, but the group is the user's own private group: nobody else is in it
-        if writable:
-            who = " and ".join(w for w, bit in ((f"its group ({_group(info.st_gid)})", 0o020),
-                                                ("other accounts", 0o002)) if writable & bit)
+        who = _who_can_write(info, me)
+        if who:
             problems.append(f"its {label} can be changed by {who} (mode {stat.S_IMODE(info.st_mode):o})")
+    if not no_model:
+        parent = directory.parent
+        try:
+            info = os.stat(parent)
+        except OSError as exc:
+            problems.append(f"the runs directory holding it cannot be checked ({type(exc).__name__})")
+        else:
+            who = "" if info.st_mode & stat.S_ISVTX else _who_can_write(info, me)
+            if info.st_uid not in (me, 0):
+                problems.append(f"the runs directory holding it ({parent}) is owned by {_owner(info.st_uid)}, who "
+                                "can replace the run directory")
+            elif who:
+                problems.append(f"the runs directory holding it ({parent}) can be changed by {who} (mode "
+                                f"{stat.S_IMODE(info.st_mode):o}, not sticky), who could replace the run directory "
+                                "with another one")
     if not problems:
         return None
     return "; ".join(problems)
@@ -182,10 +295,36 @@ def resume_refusal(directory):
     reason = untrusted(directory)
     if reason is None:
         return None
+    hints = ""
+    if "the runs directory holding it" in reason:
+        hints += (" A shared runs directory is safe for resuming once it is sticky (chmod +t) or writable by you "
+                  "alone.")
+    if "mode 777" in reason:
+        hints += (" On a filesystem without a permission model of its own (a Windows drive or network share mounted "
+                  "with fixed permissions) every file reports mode 777; that is the mount's setting, not a change "
+                  "made by another account.")
     return (f"The dashboard does not resume this run: {reason}. Resuming runs the configuration recorded in its "
             "manifest (the programs it names and the endpoint an API key is sent to), so a run another account can "
-            "change is not resumed from here. If you trust it, check manifest.json and continue it from a shell "
-            f"with `badtoken resume {directory}`.")
+            f"change is not resumed from here.{hints} If you trust it, check manifest.json and continue it from a "
+            f"shell with `badtoken resume {directory}`.")
+
+
+class UntrustedRunError(ValueError):
+    """`badtoken resume --require-trusted` (as the dashboard starts it) refused a run another account can change."""
+
+
+def require_trusted(directory):
+    """For a resume the dashboard started: repeat its trust check in this process, and refuse instead of warning.
+
+    The dashboard checked the run before starting this process, but another account that can write to the
+    runs directory could have replaced the run directory since; this check is the one that counts.
+    """
+    reason = untrusted(directory)
+    if reason is None:
+        return
+    raise UntrustedRunError(f"Not resuming {directory}: {reason}. This resume was started by the dashboard "
+                            "(--require-trusted), which resumes only runs no other account can change; if you "
+                            f"trust it, check manifest.json and run `badtoken resume {directory}` yourself.")
 
 
 def warn_if_untrusted(directory, log=None):

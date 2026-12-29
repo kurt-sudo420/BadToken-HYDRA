@@ -29,8 +29,11 @@ def read_state(path):
 
     ensure_ascii JSON keeps a lone surrogate as an escape, so reading it back recreates the string that
     no UTF-8 writer or JSON response can encode; it is replaced here."""
+    from ..runfiles import read_text
+    path = Path(path)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        # Never through a link planted at the name, nor blocking on a FIFO there (badtoken.runfiles).
+        data = json.loads(read_text(path.parent, path.name))
     except RecursionError:
         raise ValueError("Saved scan state is nested too deeply") from None
     if not isinstance(data, dict):
@@ -119,7 +122,7 @@ class Scan:
         self.id = uuid.uuid4().hex
         self.config = config
         self.directory = Path(directory) / self.id
-        self.directory.mkdir(parents=True)
+        self.directory.mkdir(mode=0o700, parents=True)  # private: the scan's evidence, state and event log
         self.status = "created"
         self.created_at = time.time()
         self.started_at = None
@@ -222,7 +225,8 @@ class Scan:
         if self.retired:
             return
         try:
-            with (self.directory / "events.jsonl").open("a", encoding="utf-8") as f:
+            from ..runfiles import open_append
+            with open_append(self.directory / "events.jsonl", errors="strict") as f:
                 f.write(json.dumps(event) + "\n")
         except FileNotFoundError:
             if self.directory.is_dir():

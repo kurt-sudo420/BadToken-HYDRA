@@ -256,7 +256,7 @@ class Launcher:
             write_json(self.root / LAUNCH_DIR / f"{run_id}.engine.json",
                        {"spec": spec, "plan": plan, "profile": profile, "versions": implementation_versions()})
             output = self.root / ENGINE_DIR / run_id
-            output.parent.mkdir(parents=True, exist_ok=True)
+            runfiles.own_dir(self.root, ENGINE_DIR)  # private when created; never a link planted at its name
             process, log_path = self._spawn(run_id, [self.python, "-m", "badtoken", "assess", str(spec_path),
                                                       "--output", str(output)], "assess")
             write_json(self._record_path(run_id), {
@@ -366,7 +366,10 @@ class Launcher:
                                    "can resume")
             self._refuse_if_busy("Another scan is still running")
             before = _manifest_process(directory)
-            command = [self.python, "-m", "badtoken", "resume", str(directory)] + (["--retry-failed"] if retry_failed else [])
+            # --require-trusted: the child repeats the trust check itself and refuses, since another account that
+            # can write to the runs directory could replace the run directory between this check and the spawn.
+            command = ([self.python, "-m", "badtoken", "resume", "--require-trusted", str(directory)]
+                       + (["--retry-failed"] if retry_failed else []))
             process, log_path = self._spawn(run_id, command, "resume")
             self._set_process(run_id, process)
             self._note(run_id, "resume", pid=process.pid, log=str(log_path))

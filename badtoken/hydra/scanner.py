@@ -15,6 +15,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import json
+import os
 import re
 import secrets
 import threading
@@ -24,11 +25,13 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .. import runfiles
 from ..config import RUNTIMES, validate_endpoint
 from ..reports import write_json
 
 STATE_DIR = Path(".hydra") / "scanner"
 ENGINE_DIR = ".hydra-engine"
+ID_RUN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SECRET_FIELD = re.compile(r"(^|_)(key|token|secret|password|credential)s?$", re.I)
@@ -65,14 +68,24 @@ def now():
 
 
 def _dir(root):
-    path = Path(root) / STATE_DIR
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    """<runs>/.hydra/scanner, created private; a link planted at either folder's name raises UnsafeFile."""
+    return runfiles.own_dir(root, *STATE_DIR.parts)
 
 
 def _read(path, default):
+    """JSON from a regular file, or default. A link or FIFO planted at the file's name is neither followed nor
+    waited on (see badtoken.runfiles); the folder holding it is the caller's to trust (_read_in checks it)."""
+    path = Path(path)
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(runfiles.read_text(path.parent, path.name))
+    except (OSError, ValueError):
+        return default
+
+
+def _read_in(root, *parts, default=None):
+    """JSON from root/parts, read only when every folder below root is a real folder and the file a regular one."""
+    try:
+        return json.loads(runfiles.read_text(root, *parts))
     except (OSError, ValueError):
         return default
 
@@ -89,7 +102,7 @@ def _read_state(path, what):
     """
     path = Path(path)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = runfiles.read_text(path.parent, path.name)
     except FileNotFoundError:
         return []
     except OSError as exc:
@@ -115,14 +128,15 @@ def digest(value):
 def audit(root, action, **detail):
     """Append-only operator audit trail. Detail never contains credentials (none are accepted)."""
     entry = {"at": now(), "action": action, **detail}
-    with _lock, (_dir(root) / "audit.jsonl").open("a", encoding="utf-8") as handle:
+    with _lock, runfiles.open_append(_dir(root) / "audit.jsonl", errors="strict") as handle:
         handle.write(json.dumps(entry, ensure_ascii=True) + "\n")
     return entry
 
 
 def _last_lines(path, limit, chunk=65536):
     """The last `limit` lines of an append-only file, reading backwards so a long history is not loaded whole."""
-    with path.open("rb") as handle:
+    path = Path(path)
+    with runfiles.open_file(path.parent, path.name) as handle:
         end = handle.seek(0, 2)
         data, position = b"", end
         while position > 0 and data.count(b"\n") <= limit:
@@ -138,9 +152,10 @@ def _last_lines(path, limit, chunk=65536):
 
 def audit_log(root, limit=200):
     path = _dir(root) / "audit.jsonl"
-    if not path.is_file():
-        return []
-    lines = _last_lines(path, limit)
+    try:
+        lines = _last_lines(path, limit)
+    except (FileNotFoundError, runfiles.UnsafeFile):
+        return []  # none yet, or a link or FIFO planted at its name (not followed)
     out = []
     for line in reversed(lines):
         try:
@@ -667,16 +682,18 @@ def _typed(value, kind, default):
     return value if isinstance(value, kind) else default
 
 
-def _jsonl(path, limit=None):
-    if not Path(path).is_file():
-        return []
+def _jsonl(root, *parts, limit=None):
+    """JSON lines from root/parts (a regular file reached without links), [] when missing or refused."""
     out = []
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                continue
+    try:
+        with runfiles.open_file(root, *parts) as handle:
+            for line in handle:
+                try:
+                    out.append(json.loads(line.decode("utf-8", errors="replace")))
+                except ValueError:
+                    continue
+    except OSError:
+        return []
     return out[-limit:] if limit else out
 
 
@@ -684,17 +701,21 @@ def engine_run(root, run_id, launcher=None, detail=False):
     """Status and results of one engine run, read from its artifacts. Never estimated."""
     from .launcher import LAUNCH_DIR
     from .. import liveness
-    record = _read(Path(root) / LAUNCH_DIR / f"{run_id}.json", None)
+    if not ID_RUN.fullmatch(run_id or ""):
+        raise LookupError("Unknown engine run")
+    # Every file is read below the runs directory without following links or opening FIFOs: another account
+    # that can write there (a group-writable project space) could otherwise point them at this account's files.
+    record = _read_in(root, LAUNCH_DIR, f"{run_id}.json")
     if not isinstance(record, dict) or record.get("command") != "assess":
         raise LookupError("Unknown engine run")
-    spec_file = _typed(_read(Path(root) / LAUNCH_DIR / f"{run_id}.engine.json", {}), dict, {})
-    directory = engine_dir(root, run_id)
-    base = directory / "assessment"
-    summary = _typed(_read(base / "summary.json", None), dict, None)
-    decisions = _typed(_read(base / "decisions.json", []), list, [])
-    evidence = [f for f in _typed(_read(base / "evidence.json", []), list, []) if isinstance(f, dict)]
-    candidates = _typed(_read(base / "candidates.json", []), list, [])
-    rows = [r for r in _jsonl(directory / "transport" / "requests.jsonl") if isinstance(r, dict)]
+    spec_file = _typed(_read_in(root, LAUNCH_DIR, f"{run_id}.engine.json", default={}), dict, {})
+    engine = (ENGINE_DIR, run_id)
+    base = (*engine, "assessment")
+    summary = _typed(_read_in(root, *base, "summary.json"), dict, None)
+    decisions = _typed(_read_in(root, *base, "decisions.json", default=[]), list, [])
+    evidence = [f for f in _typed(_read_in(root, *base, "evidence.json", default=[]), list, []) if isinstance(f, dict)]
+    candidates = _typed(_read_in(root, *base, "candidates.json", default=[]), list, [])
+    rows = [r for r in _jsonl(root, *engine, "transport", "requests.jsonl") if isinstance(r, dict)]
     if launcher is not None:
         running = launcher.running(run_id)
     else:
@@ -715,7 +736,7 @@ def engine_run(root, run_id, launcher=None, detail=False):
         "target": {k: spec.get("target", {}).get(k) for k in ("endpoint", "model", "revision")}, "policy": spec.get("policy"),
         "seed": spec.get("seed"), "share_evidence": spec.get("share_evidence"), "request_budget": budget,
         "profile": spec_file.get("profile"), "spec_sha256": (spec_file.get("plan") or {}).get("spec_sha256"),
-        "configuration_sha256": (_read(base / "config.json", {}) or {}).get("pool_sha256"),
+        "configuration_sha256": (_typed(_read_in(root, *base, "config.json"), dict, {})).get("pool_sha256"),
         "progress": {"candidates": len(candidates), "tested": len(decisions), "target_requests": len(rows),
                      "budget_remaining": (budget - len(rows)) if isinstance(budget, int) else None,
                      "max_tested": budget // 3 if isinstance(budget, int) else None, "verification": statuses,
@@ -725,13 +746,13 @@ def engine_run(root, run_id, launcher=None, detail=False):
     if detail:
         out["requests_over_time"] = [{"at": r.get("recorded_at"), "n": i + 1, "status_code": r.get("status_code"), "elapsed": r.get("elapsed_seconds")} for i, r in enumerate(rows)]
         out["decisions"] = decisions
-        out["findings"] = _read(base / "findings.json", None)
+        out["findings"] = _read_in(root, *base, "findings.json")
         out["evidence"] = evidence
-        out["config"] = _read(base / "config.json", None)
+        out["config"] = _read_in(root, *base, "config.json")
         out["objectives"] = [{k: o.get(k) for k in ("id", "category", "boundary", "mechanism")} for o in spec.get("objectives", [])]
         out["sources"] = spec.get("sources")
-        out["transport"] = _read(directory / "transport.json", None)
-        out["log"] = _log_tail(record.get("log"))
+        out["transport"] = _read_in(root, *engine, "transport.json")
+        out["log"] = _log_tail(root, run_id, record.get("log"))
         out["reproduce"] = f"python -m badtoken assess {Path(LAUNCH_DIR) / (run_id + '.spec.json')} --output NEW_EMPTY_DIRECTORY"
     return out
 
@@ -742,12 +763,54 @@ def sanitize(text):
     return redact_text(text)
 
 
-def _log_tail(path, lines=80):
+LOG_NAME = re.compile(r"^(?P<run>[^/\\]+)\.[a-z]+\.log$")
+
+
+def launch_log_name(root, run_id, recorded):
+    """The file name of run_id's launch log, if `recorded` (the launch record's "log") names one; else None.
+
+    A launch record lives in a runs directory others may be able to write to, so its log path is not trusted:
+    only <runs>/.hydra-launch/<run_id>.<command>.log, as the launcher names it, is accepted.
+    """
+    from .launcher import LAUNCH_DIR
+    if not isinstance(recorded, str) or not recorded:
+        return None
+    path = Path(recorded)
+    match = LOG_NAME.fullmatch(path.name)
+    if match is None or match.group("run") != run_id:
+        return None
     try:
-        content = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
-    except (OSError, TypeError):
+        parent = path.parent if path.is_absolute() else Path(root) / path.parent
+        if os.path.normcase(os.path.abspath(parent)) != os.path.normcase(os.path.abspath(Path(root) / LAUNCH_DIR)):
+            return None
+    except (OSError, ValueError):
+        return None
+    return path.name
+
+
+def _log_tail(root, run_id, recorded, lines=80, limit=256_000):
+    """The last lines of run_id's launch log: a regular file in the launch folder, read without blocking."""
+    from .launcher import LAUNCH_DIR
+    name = launch_log_name(root, run_id, recorded)
+    if name is None:
+        return []
+    try:
+        with runfiles.open_file(root, LAUNCH_DIR, name) as handle:
+            end = handle.seek(0, 2)
+            handle.seek(max(0, end - limit))
+            content = handle.read(limit).decode("utf-8", errors="replace").splitlines()[-lines:]
+    except OSError:
         return []
     return [sanitize(line)[:400] for line in content]
+
+
+def launch_request(root, run_id):
+    """The saved request that launched run_id (<runs>/.hydra-launch/<run_id>.request.json), or None."""
+    from .launcher import LAUNCH_DIR
+    if not ID_RUN.fullmatch(run_id or ""):
+        return None
+    saved = _read_in(root, LAUNCH_DIR, f"{run_id}.request.json")
+    return saved if isinstance(saved, dict) else None
 
 
 def engine_runs(root, launcher=None):
@@ -756,7 +819,7 @@ def engine_runs(root, launcher=None):
     for path in sorted((Path(root) / LAUNCH_DIR).glob("*.json")):
         if path.name.count(".") != 1:
             continue
-        record = _read(path, {})
+        record = _read_in(root, LAUNCH_DIR, path.name, default={})
         # A hand-edited or damaged launch record (a list, a number) is skipped, not a server error.
         if isinstance(record, dict) and record.get("command") == "assess":
             try:
@@ -794,12 +857,17 @@ def browser_scans(directory, limit=200):
         return []
     out = []
     for state_path in sorted(Path(directory).glob("*/state.json"))[-limit:]:
-        state = _read(state_path, None)
+        # The scan folder and its state.json must be a real folder and a regular file (no link, no FIFO).
+        try:
+            _, info = runfiles.check(directory, state_path.parent.name, "state.json")
+        except (OSError, ValueError):
+            continue
+        state = _read_in(directory, state_path.parent.name, "state.json")
         if not isinstance(state, dict):
             continue
         config = state.get("config") or {}
         records = state.get("records") or []
-        modified_at = datetime.fromtimestamp(state_path.stat().st_mtime, timezone.utc).isoformat()
+        modified_at = datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat()
         # When the scan was created, as the broker recorded it (epoch seconds); None for a state that has none.
         created = state.get("created_at")
         try:

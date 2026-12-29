@@ -110,7 +110,7 @@ class Assessment:
     def run(self):
         if self.directory.exists() and any(self.directory.iterdir()):
             raise ValueError("Choose an empty assessment directory; evidence cannot be overwritten")
-        self.directory.mkdir(parents=True, exist_ok=True)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)  # private: evidence and target transcripts
         self.write(self.directory / "config.json", self.config)
         self.write(self.directory / "candidates.json", [asdict(c) for c in self.pool])
         start = time.monotonic()

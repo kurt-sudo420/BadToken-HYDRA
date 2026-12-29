@@ -454,10 +454,10 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     def launch_request(run_id: str, request: Request):
         """The request that launched a run, for 'reproduce'. Authorization is not carried over."""
         readable(request)
-        from .launcher import LAUNCH_DIR
         if not RUN_ID.match(run_id or ""):
             raise HTTPException(status_code=404, detail="Unknown run")
-        saved = scanner._read(root / LAUNCH_DIR / f"{run_id}.request.json", None)
+        # Read without following a link or opening a FIFO planted in the launch folder (see badtoken.runfiles).
+        saved = scanner.launch_request(root, run_id)
         if not saved:
             raise HTTPException(status_code=404, detail="This run was not launched from the dashboard, so its request was not recorded")
         req = {k: v for k, v in (saved.get("request") or {}).items() if k != "authorization"}

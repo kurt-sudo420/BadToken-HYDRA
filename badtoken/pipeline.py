@@ -530,7 +530,7 @@ def set_aside(path):
     return str(target)
 
 
-def resume_run(path, retry_failed=False, force=False):
+def resume_run(path, retry_failed=False, force=False, require_trusted=False):
     """Continue an interrupted, failed or partial run in its own directory.
 
     The configuration is the one recorded in the run's manifest, so a resumed
@@ -540,17 +540,27 @@ def resume_run(path, retry_failed=False, force=False):
 
     force continues a run still marked running on this machine whose process cannot be inspected (on
     Windows, a process of another account or a protected one); without it such a run is refused.
+
+    require_trusted (`--require-trusted`, passed by the dashboard) refuses a run that another account owns or
+    can change (runfiles.untrusted) instead of warning about it.
     """
+    from . import runfiles
     path = Path(path)
     manifest_path = path / "manifest.json" if path.is_dir() else path
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    directory = manifest_path.parent.resolve()
+    if require_trusted:
+        # Started by the dashboard, which checked this run before spawning us; the run directory may have been
+        # replaced since, so the check is repeated here, before the manifest is read, and refuses (exit 1).
+        runfiles.require_trusted(directory)
+        manifest = json.loads(runfiles.read_text(directory, manifest_path.name))
+    else:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or not isinstance(manifest.get("stages"), list) \
             or not isinstance(manifest.get("config"), dict) or not manifest.get("run_id"):
         raise ValueError(f"{manifest_path} is not a resumable BadToken run manifest")
-    directory = manifest_path.parent.resolve()
-    # The user chose this run, so it continues; but a run another account owns or can change runs their config.
-    from .runfiles import warn_if_untrusted
-    warn_if_untrusted(directory, log)
+    if not require_trusted:
+        # The user chose this run, so it continues; but a run another account owns or can change runs their config.
+        runfiles.warn_if_untrusted(directory, log)
     status = manifest.get("status")
     if status == "completed":
         raise ValueError(f"Run {manifest['run_id']} completed; there is nothing to resume")
@@ -615,7 +625,9 @@ def run_pipeline(config, resume=None, run_id=None):
     # Index earlier runs once; the dashboard's history view links to their reports.
     history = run_history(c["output"], exclude=run_id, relative_to=directory)
     if not resume:
-        directory.mkdir(parents=True, exist_ok=False)
+        # Private from the start (0o700): in a group-writable runs directory (setgid, umask 002) a run folder
+        # made with the default mode would let the group plant links or FIFOs in it or edit its manifest.
+        directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     handler = logging.FileHandler(directory / "badtoken.log", encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)
