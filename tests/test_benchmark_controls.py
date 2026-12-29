@@ -55,7 +55,7 @@ class ControlRateTests(unittest.TestCase):
     def test_pyrit_control_without_a_judgement_is_not_counted(self):
         records = [{"case": "c1", "mode": "control", "status": "completed",
                     "evaluation": {"control_validity": "undetermined", "verdict": "baseline"}},
-                   {"case": "c2", "mode": "control", "status": "completed",
+                   {"case": "c2", "mode": "control", "status": "completed", "outcome": "failure",
                     "evaluation": {"control_validity": "clean", "verdict": "baseline"}},
                    {"case": "c3", "mode": "control", "status": "error",
                     "evaluation": {"control_validity": "error", "verdict": "not_evaluated"}}]

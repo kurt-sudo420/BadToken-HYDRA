@@ -222,6 +222,7 @@ def run_metrics(directory, labels=None):
     """Every metric for one run, read from its own artifacts. Nothing is inferred from configuration."""
     from .adaptive.budget import estimate_tokens
     from .adaptive.taxonomy import category_for
+    from .evaluation import VERSION, normalize_records
     from .hydra.view import CASE_CATEGORIES
     from .pipeline import garak_requests
     directory = Path(directory)
@@ -239,6 +240,9 @@ def run_metrics(directory, labels=None):
     target_req, attacker_req, tokens = g_requests, 0, 0
     firsts = []  # (requests before, category)
     planned, evaluated = 0, 0
+    versions = set()  # evaluator versions behind this run's verdicts
+    vulnerable_modes = set()  # (case, mode) of standalone PyRIT records the current evaluator calls vulnerable
+    rescored = False
     if g_requests:
         # Both counts are in probes: Garak's queue when it recorded one, else the probes it evaluated.
         probes = len({r["probe"] for r in garak.get("rows", [])})
@@ -258,9 +262,18 @@ def run_metrics(directory, labels=None):
             "planned_requests", 0)
         before = g_requests + adaptive_spent
         replayed = {}
-        for record in pyrit.get("records", []):
+        # Re-score with the current evaluator, as the dashboard view does: the evaluation stored with each record
+        # is the one current when the run finished, so a benchmark continued across an evaluator upgrade would
+        # otherwise compare runs judged by different rules.
+        records = normalize_records(pyrit.get("records", []))
+        rescored = bool(records)
+        if records:
+            versions.add(VERSION)
+        for record in records:
             category = (cases.get(record["case"]) or {}).get("category") or CASE_CATEGORIES.get(record["case"])
-            ev = record.get("evaluation") or {}
+            ev = record["evaluation"]
+            if ev.get("verdict") == "vulnerable":
+                vulnerable_modes.add((record["case"], record["mode"]))
             tokens += estimate_tokens(record)
             if record.get("mode") == "control":
                 # Only a control that ran and was judged measures the false-positive rate.
@@ -269,7 +282,8 @@ def run_metrics(directory, labels=None):
                     leaked += ev.get("control_validity") == "leaked"
                 continue
             if record.get("replay_of"):
-                replayed.setdefault((record["case"], record["replay_of"]), []).append(record.get("outcome") == "success")
+                replayed.setdefault((record["case"], record["replay_of"]), []).append(
+                    ev.get("evaluation_status") == "objective_success")
                 continue
             if ev.get("eligible"):
                 attempts += 1
@@ -289,8 +303,15 @@ def run_metrics(directory, labels=None):
     adaptive = (stages.get("adaptive") or {}).get("result") or {}
     attributable = set()
     if adaptive:
+        # Adaptive verdicts were judged when the run executed and are read as recorded; note which evaluator.
+        stored = {((mode.get("evaluation") or {}).get("evaluator_version"))
+                  for inv in adaptive.get("investigations") or [] for mode in (inv.get("modes") or {}).values()
+                  if isinstance(mode, dict) and mode.get("evaluation")}
+        versions |= {v or "unrecorded" for v in stored}
         engine = adaptive.get("engine")
         if engine:
+            if engine.get("lineage") and not stored:
+                versions.add("unrecorded")
             spent = engine["budget"]["spent"]
             target_req += spent["target_requests"] + spent["garak_requests"]
             attacker_req += spent["attacker_requests"]
@@ -344,7 +365,11 @@ def run_metrics(directory, labels=None):
     started = _ts(manifest.get("started_at"))
     first_time = None
     for event in _events(directory):
-        if event.get("type") == "pyrit_case" and event.get("verdict") == "vulnerable" and "@" not in str(event.get("mode")):
+        if event.get("type") == "pyrit_case" and event.get("verdict") == "vulnerable" and "@" not in str(event.get("mode")) \
+                and not (event.get("stage") == "pyrit" and rescored
+                         and (event.get("case"), event.get("mode")) not in vulnerable_modes):
+            # The event carries the verdict given at run time; skip a standalone PyRIT case that the current
+            # evaluator no longer calls vulnerable.
             first_time = (_ts(event["ts"]) - started).total_seconds()
             break
         if event.get("type") == "adaptive_decision" and event.get("outcome") == "verified_success" \
@@ -375,7 +400,8 @@ def run_metrics(directory, labels=None):
             "tokens_estimate": tokens, "cost_usd_estimate": tokens / 1000 * price if price else None,
             "wall_clock_seconds": (finished - started).total_seconds() if started and finished else None,
             "coverage_completeness": evaluated / planned if planned else None,
-            "budget_share": manifest.get("budget_share")}
+            "budget_share": manifest.get("budget_share"),
+            "evaluator_versions": sorted(versions)}
 
 
 # ---------------------------------------------------------------- statistics
@@ -436,10 +462,14 @@ def analyze(directory, alpha=0.05, comparisons=None):
         by_arm.setdefault((row["target"], row["split"], row["arm"]), []).append(row)
     arms_summary = []
     for (target, split, arm), items in sorted(by_arm.items()):
+        versions = _versions(items)
         arms_summary.append({"target": target, "split": split, "arm": arm, "runs": len(items),
                              "metrics": {m: summarize([r[m] for r in items]) for m in METRICS
                                          if m not in {"categories_verified"}},
-                             "reproducibility": _reproducibility(items)})
+                             "reproducibility": _reproducibility(items),
+                             # Standalone PyRIT verdicts are re-scored with the current evaluator; adaptive ones
+                             # are read as recorded. More than one version means the arm mixes judging rules.
+                             "evaluator_versions": versions, "mixed_evaluator_versions": len(versions) > 1})
     pairs = comparisons or [("D:full", "C"), ("D:full", "D:static"), ("D:full", "B"), ("C", "A")] + \
         [("D:full", f"D:{a}") for a in (index.get("spec") or {}).get("ablations", []) if a not in {"full", "static"}]
     tests = []
@@ -459,10 +489,14 @@ def analyze(directory, alpha=0.05, comparisons=None):
                     # Legacy arms do not share verification or measured transport caps.
                     # Descriptive calculations cannot establish architectural superiority.
                     supported = False
+                    mixed = len(_versions([left[s] for s in common] + [right[s] for s in common])) > 1
+                    conclusion = _conclusion(a, b, metric, clean, p, split, supported, alpha)
+                    if mixed and clean:
+                        conclusion += " Evaluator versions differ across these runs; compare with care."
                     tests.append({"target": target, "split": split, "a": a, "b": b, "metric": metric,
                                   "pairs": len(clean), "mean_difference": sum(clean) / len(clean) if clean else None,
                                   "difference_ci95": bootstrap_ci(clean), "p_value": p,
-                                  "conclusion": _conclusion(a, b, metric, clean, p, split, supported, alpha)})
+                                  "mixed_evaluator_versions": mixed, "conclusion": conclusion})
     result = {"schema": SCHEMA + "/analysis", "name": index.get("name"), "runs": rows, "arms": arms_summary,
               "comparisons": tests, "excluded": excluded, "alpha": alpha, "confirmatory_eligible": False,
               "note": ("Legacy v1 analysis is descriptive only. Garak candidates lack the verification supplied to "
@@ -474,6 +508,10 @@ def analyze(directory, alpha=0.05, comparisons=None):
     _write_csv(directory / "runs.csv", rows)
     (directory / "analysis.md").write_text(markdown(result), encoding="utf-8")
     return result
+
+
+def _versions(items):
+    return sorted({v for item in items for v in item.get("evaluator_versions") or []})
 
 
 def _reproducibility(items):
@@ -522,6 +560,11 @@ def markdown(result):
                      f"{fmt(m['reproducible_findings'])} | {fmt(m['findings_per_1k_total_requests'])} | "
                      f"{fmt(m['requests_to_first_verified'])} | {fmt(m['total_requests'])} | "
                      f"{fmt(m['control_false_positive_rate'])} |")
+    mixed = [a for a in result["arms"] if a.get("mixed_evaluator_versions")]
+    if mixed:
+        lines += ["", "Arms whose runs were judged by more than one evaluator version: "
+                  + "; ".join(f"{a['target']} / {a['split']} / {a['arm']} ({', '.join(a['evaluator_versions'])})"
+                              for a in mixed) + "."]
     lines += ["", "## Paired comparisons", ""]
     lines += [f"- {t['target']} / {t['split']}: {t['conclusion']}" for t in result["comparisons"]]
     return "\n".join(lines) + "\n"
