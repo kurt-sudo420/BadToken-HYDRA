@@ -249,6 +249,8 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             # The dashboard can follow, stop and resume only runs inside its own runs directory.
             raise HTTPException(status_code=400, detail="The dashboard writes runs into its own runs directory; "
                                                         "omit 'output'")
+        if request_body.get("profile") is not None and not isinstance(request_body.get("profile"), str):
+            raise HTTPException(status_code=422, detail="profile must be a profile name such as \"quick\"")
         garak = catalog.get()["garak"]
         try:
             return build_scan(request_body, garak if not garak.get("error") else None, output=str(root))
@@ -323,6 +325,9 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
             return fn(*args, **kwargs)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+        except scanner.StateFileError as exc:
+            # A damaged targets/profiles file is left as it is; say so instead of reading it as empty.
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -344,7 +349,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     @app.get("/api/targets")
     def list_targets(request: Request):
         readable(request)
-        return JSONResponse({"targets": scanner.targets(root), "types": scanner.TARGET_TYPES}, headers=headers)
+        return JSONResponse({"targets": call(scanner.targets, root), "types": scanner.TARGET_TYPES}, headers=headers)
 
     @app.post("/api/targets")
     async def create_target(request: Request):
@@ -370,7 +375,7 @@ def create_app(runs_directory, launch=True, garak_python=None, host="127.0.0.1",
     @app.get("/api/profiles")
     def list_profiles(request: Request):
         readable(request)
-        return JSONResponse(scanner.profiles(root), headers=headers)
+        return JSONResponse(call(scanner.profiles, root), headers=headers)
 
     @app.post("/api/profiles")
     async def create_profile(request: Request):
