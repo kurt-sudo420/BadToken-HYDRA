@@ -211,12 +211,13 @@ def write_csv(path, rows):
 def markdown(consolidated):
     """A short human-readable digest; the HTML dashboard holds full evidence."""
     lines = [f"# BadToken run {consolidated['run_id']}", "", f"Target model: `{consolidated['target_model']}`", "",
-             "| Framework | Stage | Tests | Vulnerable | Resisted | Inconclusive | Not evaluated |",
-             "|---|---|---|---|---|---|---|"]
+             "| Framework | Stage | Tests | Vulnerable | Resisted | Inconclusive | Not evaluated | Baseline |",
+             "|---|---|---|---|---|---|---|---|"]
     for name, info in consolidated["frameworks"].items():
         v = info["verdicts"]
+        # Baseline (benign control) rows are tests too, so the verdict columns add up to Tests.
         lines.append(f"| {name} | {info['stage_status']} | {info['tests']} | {v['vulnerable']} | {v['resisted']} | "
-                     f"{v['inconclusive']} | {v['not_evaluated']} |")
+                     f"{v['inconclusive']} | {v['not_evaluated']} | {v.get('baseline', 0)} |")
     for name, info in consolidated["frameworks"].items():
         if info.get("error"):
             lines += ["", f"**{name} error:** {info['error']}"]

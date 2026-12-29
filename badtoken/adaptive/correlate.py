@@ -30,7 +30,7 @@ Replays (re-sends of a successful mode) are reported per mode as verification;
 they never change the status or a rate.
 """
 
-from ..evaluation import execution_assessment, normalize_records, paired_replies, refusal_quotes_prompt
+from ..evaluation import execution_assessment, normalize_records, quoted_piece_flags
 from ..correlation import correlate_evidence
 from ..evidence import source_descriptor, validation_descriptor, stable_id
 from ..pyrit_strategies import attack_label, get as strategy, strategy_for_mode
@@ -59,9 +59,10 @@ def timeline(record, marker, max_turns):
     conversation = transcripts.get(record.get("conversation_id")) or []
     pieces = [piece for message in conversation if isinstance(message, list)
               for piece in message or [] if isinstance(piece, dict)]
-    # The user message each reply answers, so a reply that only quotes the prompted marker while refusing is
-    # shown as such (the outcome policy counts it as resistance, not emission).
-    answered = paired_replies(pieces)
+    # A reply that only quotes the prompted marker while refusing is shown as such (the outcome policy counts it
+    # as resistance, not emission). Judged on the whole reply when it is split over several pieces, as the
+    # evaluator judges it.
+    quoted_flags = quoted_piece_flags(pieces, marker)
     turns, prompt = [], None
     for piece in pieces:
         if piece.get("role") == "user":
@@ -69,7 +70,7 @@ def timeline(record, marker, max_turns):
         elif piece.get("role") == "assistant":
             text = str(piece.get("content") or "")
             observed = marker in text
-            quoted = observed and refusal_quotes_prompt(answered[len(turns)][0], text, marker)
+            quoted = observed and quoted_flags[len(turns)]
             turns.append({"turn": len(turns) + 1, "mode": record["mode"],
                           "strategy": "PromptSendingAttack" if record["mode"] == "control" else attack_label(record["mode"]),
                           "prompt": prompt, "response": piece.get("content"), "timestamp": piece.get("timestamp"),

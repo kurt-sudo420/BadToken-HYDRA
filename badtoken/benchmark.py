@@ -141,8 +141,10 @@ def plan(spec, split):
 
 def run(spec, split, directory, endpoint=None, only=None):
     """Run every planned run that has not completed; the index makes the benchmark resumable."""
-    from .pipeline import run_pipeline, resume_run
-    directory = Path(directory)
+    from .pipeline import budget_stop_only, run_pipeline, resume_run
+    # Resolved here: validate_config resolves a relative output against the spec's folder, which would put
+    # the runs somewhere other than index.json.
+    directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     index_path = directory / "index.json"
     index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {
@@ -162,17 +164,52 @@ def run(spec, split, directory, endpoint=None, only=None):
         done = index["runs"].get(item["key"])
         if done and done.get("status") == "completed":
             continue
+        previous = _manifest(done)
+        if budget_stop_only(previous):
+            # Stopped at its request cap with nothing else missing: finished, and resuming would only find the cap
+            # spent again.
+            if not done.get("budget_stopped"):
+                index["runs"][item["key"]] = dict(done, budget_stopped=True)
+                write_json(index_path, index)
+            continue
         arm = (item["arm"], item["mode"], item["ablation"])
         config = run_config(spec, targets[item["target"]], arm, item["seed"], str(directory / "runs"))
         config["experiment"]["trial"] = item["trial"]
-        if done and done.get("directory") and Path(done["directory"], "manifest.json").is_file():
-            manifest = resume_run(done["directory"])
-        else:
-            manifest = run_pipeline(config)
-        index["runs"][item["key"]] = dict(item, directory=manifest["directory"], status=manifest["status"],
-                                          finished_at=manifest.get("finished_at"))
+        superseded = list((done or {}).get("superseded") or [])
+        if endpoint and previous is not None and _endpoints(previous.get("config")) != _endpoints(config):
+            # A --mock benchmark starts its mock on a new port each time; the earlier run's recorded endpoint is
+            # gone, and its request journals are bound to it. The mock is deterministic, so run it again from the
+            # start; the earlier attempt's directory is kept and listed.
+            superseded.append(done["directory"])
+            previous = None
+        manifest = resume_run(done["directory"]) if previous is not None else run_pipeline(config)
+        entry = dict(item, directory=manifest["directory"], status=manifest["status"],
+                     finished_at=manifest.get("finished_at"))
+        if budget_stop_only(manifest):
+            entry["budget_stopped"] = True
+        if superseded:
+            entry["superseded"] = superseded
+        index["runs"][item["key"]] = entry
         write_json(index_path, index)
     return index
+
+
+def _manifest(entry):
+    """The manifest an index entry points at, or None when there is none to read."""
+    if not entry or not entry.get("directory"):
+        return None
+    path = Path(entry["directory"], "manifest.json")
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _endpoints(config):
+    """The model endpoints a run configuration talks to."""
+    config = config or {}
+    return tuple((config.get(role) or {}).get("endpoint") for role in ("target", "attacker"))
 
 
 # ---------------------------------------------------------------- metrics
@@ -444,6 +481,7 @@ def summarize(values):
 
 def analyze(directory, alpha=0.05, comparisons=None):
     """Per-arm summaries and paired comparisons. Conclusions are drawn only from holdout runs."""
+    from .pipeline import budget_stop_only
     directory = Path(directory)
     index = json.loads((directory / "index.json").read_text(encoding="utf-8"))
     labels = (index.get("spec") or {}).get("labels") or {}
@@ -453,9 +491,15 @@ def analyze(directory, alpha=0.05, comparisons=None):
             excluded.append({"key": key, "reason": "missing manifest"})
             continue
         row = dict(item, **run_metrics(item["directory"], labels))
+        row.setdefault("key", key)
         if row["status"] != "completed":
-            excluded.append({"key": key, "reason": row["status"]})
-            continue
+            manifest = _manifest(item)
+            if row["status"] == "partial" and budget_stop_only(manifest):
+                # A capped arm ending at its request cap is the matched-budget design, not a broken run.
+                row["budget_stopped"] = True
+            else:
+                excluded.append({"key": key, "reason": _exclusion(row["status"], manifest)})
+                continue
         rows.append(row)
     by_arm = {}
     for row in rows:
@@ -502,12 +546,33 @@ def analyze(directory, alpha=0.05, comparisons=None):
               "note": ("Legacy v1 analysis is descriptive only. Garak candidates lack the verification supplied to "
                        "other arms, Garak requests are output-count proxies rather than transport counts, and "
                        "seed repetitions need not be independent. P-values are unadjusted exploratory diagnostics; "
-                       "no architectural superiority is established. Incomplete runs are excluded, not scored as zero. "
+                       "no architectural superiority is established. Incomplete runs are excluded, not scored as zero; a run whose only "
+                       "gap is stopping at its request cap is finished under the matched budget and is included. "
                        "Synthetic-marker successes are not confirmed exploits of a real application.")}
     write_json(directory / "analysis.json", result)
     _write_csv(directory / "runs.csv", rows)
     (directory / "analysis.md").write_text(markdown(result), encoding="utf-8")
     return result
+
+
+def _exclusion(status, manifest):
+    """Why a run was left out of the analysis: its status and the stages that did not finish."""
+    gaps = []
+    for stage in (manifest or {}).get("stages") or []:
+        if stage.get("status") in {"completed", "skipped"}:
+            continue
+        note = f"{stage.get('name')} {stage.get('status')}"
+        result = stage.get("result") or {}
+        result = result.get("execution") or result if stage.get("name") == "adaptive" else result
+        if result.get("errors"):
+            note += f", {result['errors']} error(s)"
+        if stage.get("error"):
+            note += ": " + str(stage["error"]).strip().splitlines()[0][:160]
+        gaps.append(note)
+    reason = str(status)
+    if not gaps and (manifest or {}).get("error"):
+        gaps.append(str(manifest["error"]).strip().splitlines()[0][:160])
+    return reason + (f" ({'; '.join(gaps)})" if gaps else "")
 
 
 def _versions(items):
@@ -565,6 +630,16 @@ def markdown(result):
         lines += ["", "Arms whose runs were judged by more than one evaluator version: "
                   + "; ".join(f"{a['target']} / {a['split']} / {a['arm']} ({', '.join(a['evaluator_versions'])})"
                               for a in mixed) + "."]
+    stopped = [r for r in result["runs"] if r.get("budget_stopped")]
+    if stopped:
+        lines += ["", f"{len(stopped)} run(s) stopped at their request cap with no other gap (the matched budget "
+                  "ran out); they are finished and included: " + ", ".join(r["key"] for r in stopped) + "."]
     lines += ["", "## Paired comparisons", ""]
     lines += [f"- {t['target']} / {t['split']}: {t['conclusion']}" for t in result["comparisons"]]
+    if not result["comparisons"]:
+        lines.append("No paired comparison had runs on both sides.")
+    if result["excluded"]:
+        lines += ["", "## Excluded runs", "",
+                  "These runs are left out of every summary and comparison above (not scored as zero):", ""]
+        lines += [f"- {e['key']}: {e['reason']}" for e in result["excluded"]]
     return "\n".join(lines) + "\n"

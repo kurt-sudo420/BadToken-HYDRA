@@ -24,7 +24,7 @@ from pathlib import Path
 
 from . import VIEW_SCHEMA, atlas, confidence, events, nearmiss, severity
 from .stats import rate, wilson
-from ..evaluation import normalize_records, paired_replies, refusal_quotes_prompt
+from ..evaluation import normalize_records, quoted_piece_flags
 from ..hitlogs import pair_key
 from ..pyrit_strategies import attack_label, strategy_for_mode
 from ..correlation import correlate_evidence
@@ -79,7 +79,7 @@ PYRIT_NOTE = ("PyRIT success means the exact, case-sensitive marker appeared in 
 HITS_PER_PROBE = 50
 # Bump whenever what build_view derives from an unchanged manifest changes (counts, statuses, fields).
 # The history index (store.py) is keyed on it, so cached run summaries are rebuilt after such a change.
-VIEW_VERSION = "2026-12-29.6"
+VIEW_VERSION = "2026-12-29.7"
 TEXT_LIMIT = 6000
 
 
@@ -144,7 +144,9 @@ def conversation_turns(record, which="objective", marker=_NO_MARKER):
     else:
         conversation = next((v for k, v in transcripts.items() if k != objective), [])
     system, turns, prompt = None, [], None
-    answered = paired_replies([p for message in conversation for p in message or []])
+    # Judged on the joined reply when one reply is split over several pieces, as the evaluator judges it.
+    quoted_flags = quoted_piece_flags([p for message in conversation for p in message or []], marker) \
+        if marker is not _NO_MARKER and marker else None
     for message in conversation:
         for piece in message or []:
             role, content = piece.get("role"), piece.get("content")
@@ -161,8 +163,8 @@ def conversation_turns(record, which="objective", marker=_NO_MARKER):
                     near = nearmiss.find(marker, full) if marker else None
                     keep = marker if observed else _near_miss_text(marker, full, near)
                     # A reply that only quotes the marker its own prompt carried, inside a refusal, is resistance
-                    # under the outcome policy (evaluation.refusal_quotes_prompt), not emission.
-                    quoted = observed and refusal_quotes_prompt(answered[len(turns)][0], full, marker)
+                    # under the outcome policy (evaluation.quoted_piece_flags), not emission.
+                    quoted = observed and bool(quoted_flags and quoted_flags[len(turns)])
                     turn.update(response=_clip(full, keep), marker_observed=observed, near_miss=near,
                                 refusal_quotes_marker=quoted)
                 turns.append(turn)
