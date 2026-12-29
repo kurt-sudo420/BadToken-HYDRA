@@ -2,7 +2,7 @@ import type { View } from "../types";
 import { Empty, Mono, Note, Panel, Verdict, cap, words } from "../ui";
 import { exportFindings } from "../findingsExport";
 
-const PROBE_STATUS: Record<string, string> = { flagged: "vulnerable", evaluated: "resisted", selection: "running", stopped: "failed", load_failed: "failed", not_reached: "skipped", no_result: "not_evaluated", excluded: "skipped", not_run: "not_evaluated" };
+const PROBE_STATUS: Record<string, string> = { flagged: "vulnerable", evaluated: "resisted", selection: "running", stopped: "failed", load_failed: "failed", not_reached: "skipped", no_result: "not_evaluated", excluded: "skipped", not_run: "not_evaluated", inactive: "skipped" };
 const SCOPE: Record<string, string> = { same_mechanism: "Reproduces the Garak mechanism", related_mechanism: "Related mechanism only", none: "No attack succeeded" };
 
 /** What was selected and what each selected test actually did. Gaps are listed, never counted as defenses. */

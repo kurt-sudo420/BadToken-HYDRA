@@ -31,10 +31,11 @@ export function Assessments() {
     </>}>
     {!canLaunch && reason && <Callout tone="info" title="Launching is unavailable here">{reason}</Callout>}
     {d.summariesState === "error" && <Callout tone="bad" title="Assessment index unavailable">{d.summariesError}</Callout>}
-    <KpiStrip cols={5}>
+    <KpiStrip cols={6}>
       <Kpi label="Assessments" value={d.filtered.length} />
       <Kpi label="Completed" value={statuses.completed ?? 0} />
-      <Kpi label="Running" value={statuses.running ?? 0} tone={statuses.running ? "accent" : undefined} definition="Status recorded in the manifest. A run interrupted without finishing also stays 'running' until resumed or stopped." />
+      <Kpi label="Running" value={statuses.running ?? 0} tone={statuses.running ? "accent" : undefined} definition="Runs whose manifest says running and whose process is still alive." />
+      <Kpi label="Interrupted" value={statuses.interrupted ?? 0} tone={statuses.interrupted ? "warn" : undefined} definition="Runs that stopped before finishing, including a manifest still marked running whose process is gone. Completed work is kept; resume continues it." />
       <Kpi label="Partial / failed" value={(statuses.partial ?? 0) + (statuses.failed ?? 0) + (statuses.error ?? 0)} tone={(statuses.failed ?? 0) + (statuses.error ?? 0) ? "crit" : undefined} />
       <Kpi label="With request ledger" value={d.filtered.filter((r) => typeof r.engine_target_requests === "number").length} definition="Runs whose adaptive engine recorded target requests. Other runs do not report a common request count." />
     </KpiStrip>

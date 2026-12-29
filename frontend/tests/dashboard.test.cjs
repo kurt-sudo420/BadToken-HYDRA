@@ -306,3 +306,17 @@ test('ATLAS techniques whose tests produced nothing evaluated are shown but neve
   for (const table of ['LABEL', 'ICON', 'COVER']) assert.match(atlas, new RegExp(`const ${table}: Record<string, string> = \\{[^\\n]*not_evaluated:`));
   assert.match(atlas, /a\.summary\.not_evaluated \?\? 0/);
 });
+
+// Audit, December 2026 (round 4).
+test('run and scan lifecycle states have their own verdict style, and interrupted runs are counted apart from running ones', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '../src/ui.tsx'), 'utf8');
+  const table = (name) => ui.slice(ui.indexOf(`const ${name}: Record<string, string> = {`), ui.indexOf('};', ui.indexOf(`const ${name}: Record<string, string> = {`)));
+  for (const name of ['VERDICT', 'VICON'])
+    for (const state of ['interrupted', 'not_run', 'stopped', 'cancelled']) assert.match(table(name), new RegExp(`\\b${state}:`), `${name} lacks ${state}`);
+  const coverage = fs.readFileSync(path.join(__dirname, '../src/views/Coverage.tsx'), 'utf8');
+  assert.match(coverage, /const PROBE_STATUS: Record<string, string> = \{[^\n]*\binactive: "skipped"/);
+  const assessments = fs.readFileSync(path.join(__dirname, '../src/pages/Assessments.tsx'), 'utf8');
+  assert.match(assessments, /<Kpi label="Interrupted" value=\{statuses\.interrupted \?\? 0\}/);
+  assert.match(assessments, /<Kpi label="Running" value=\{statuses\.running \?\? 0\}/);
+  assert.doesNotMatch(assessments, /interrupted without finishing also stays 'running'/);
+});
