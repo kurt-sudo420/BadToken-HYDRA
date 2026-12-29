@@ -76,6 +76,9 @@ GARAK_NOTE = ("Garak rates are detector failures / evaluated outputs. A family b
 PYRIT_NOTE = ("PyRIT success means the exact, case-sensitive marker appeared in a target response after a clean "
               "benign control. Errors, skips, near misses and leaked controls are excluded from the denominator.")
 HITS_PER_PROBE = 50
+# Bump whenever what build_view derives from an unchanged manifest changes (counts, statuses, fields).
+# The history index (store.py) is keyed on it, so cached run summaries are rebuilt after such a change.
+VIEW_VERSION = "2026-12-29.1"
 TEXT_LIMIT = 6000
 
 

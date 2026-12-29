@@ -5,15 +5,21 @@ run, keyed by the manifest's size and modification time, so a runs directory
 with hundreds of multi-megabyte manifests can be charted without re-reading
 them. Delete the file at any time; it is rebuilt on the next request. If the
 directory is read-only the index lives in memory for that process.
+
+The whole cache is also keyed on the code that derived it (index schema, package version,
+view-logic version and a fingerprint of the package's source), so an upgrade that changes how a
+manifest is read never keeps serving numbers computed by the old code.
 """
+import functools
+import hashlib
 import json
 import sqlite3
 import threading
 from pathlib import Path
 
-from .view import build_view, load_run
+from .view import VIEW_VERSION, build_view, load_run
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SUMMARY_SCHEMA = "hydra.run_summary/v1"
 _lock = threading.Lock()
 
@@ -73,6 +79,25 @@ def _finding_brief(f):
             "model_revision": f.get("model_revision")}
 
 
+@functools.lru_cache(maxsize=1)
+def _source_fingerprint():
+    """SHA-256 over the package's Python sources; None when they cannot be read (e.g. a zipped install)."""
+    package = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    try:
+        for path in sorted(package.rglob("*.py")):
+            digest.update(path.relative_to(package).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
+    except OSError:
+        return None
+    return digest.hexdigest()[:16]
+
+
+def cache_version():
+    """Everything a cached summary depends on besides the manifest itself."""
+    from .. import __version__
+    return f"schema={SCHEMA_VERSION};badtoken={__version__};view={VIEW_VERSION};source={_source_fingerprint()}"
+
+
 def _connect(root):
     path = Path(root) / ".hydra" / "index.sqlite"
     try:
@@ -82,10 +107,13 @@ def _connect(root):
     except (OSError, sqlite3.Error):
         connection = sqlite3.connect(":memory:")
         connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
-    row = connection.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-    if not row or row[0] != str(SCHEMA_VERSION):
-        # Derived data only: on a schema change the cache is dropped and rebuilt from manifests.
+    version = cache_version()
+    row = connection.execute("SELECT value FROM meta WHERE key = 'cache_version'").fetchone()
+    if not row or row[0] != version:
+        # Derived data only: when the schema or the code that derives summaries changes, the cache is
+        # dropped and rebuilt from manifests.
         connection.execute("DROP TABLE IF EXISTS run_summary")
+        connection.execute("INSERT OR REPLACE INTO meta VALUES ('cache_version', ?)", (version,))
         connection.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
     connection.execute("CREATE TABLE IF NOT EXISTS run_summary (run_dir TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, "
                        "started_at TEXT, summary TEXT, error TEXT)")
