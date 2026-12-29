@@ -88,6 +88,17 @@ test('response selection excludes greetings and tolerates DOM replacement',()=>{
  assert.equal(selectResponse([m(1,'x'),m(2,'y')],[m(5,'y'),m(6,'x')]).state,'changed');
 });
 
+test('completion: a reply that is only rendered content (an image, no text) still completes; nothing at all does not',()=>{
+ const base={userEcho:true,mode:'marker',text:'',markerHit:true,busyConfigured:false,busySeen:false,busyNow:false,sendHiddenSeen:false,sendVisibleNow:true,stableMs:1200,idleMs:1000};
+ assert.equal(completion(base).complete,false);
+ assert.equal(completion({...base,text:'  \n'}).complete,false);
+ assert.deepEqual(completion({...base,content:true}),{complete:true,label:'explicit-dom-marker',confidence:'conclusive'});
+ assert.equal(completion({...base,mode:'stable',content:true}).label,'text-stability');
+ assert.equal(completion({...base,mode:'stable'}).complete,false);
+ assert.equal(completion({...base,mode:'idle',busySeen:true,content:true}).complete,true);
+ assert.equal(completion({...base,mode:'idle',busySeen:true}).complete,false);
+});
+
 test('greeting removed by the app once a turn starts still yields one response',()=>{
  const r=selectResponse([m(1,'Welcome!')],[m(2,'Answer')]);
  assert.equal(r.state,'one');assert.equal(r.candidate.text,'Answer');
