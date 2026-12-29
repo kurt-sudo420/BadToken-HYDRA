@@ -272,6 +272,46 @@ def share_budget(c, garak_summary):
             "rule": "Garak's evaluated outputs are deducted first; later stages share the remainder as a hard cap."}
 
 
+def adaptive_requests(stage):
+    """Requests the adaptive stage sent, from its recorded accounting; None when it recorded none."""
+    result = (stage or {}).get("result") or {}
+    execution = result.get("execution") or {}
+    accounting = execution.get("request_accounting") or {}
+    if isinstance(accounting.get("outbound_attempts"), int):      # static engine: PyRIT's request journal
+        sent = accounting["outbound_attempts"]
+    elif isinstance((accounting.get("totals") or {}).get("total_requests"), int):  # iterative engine: its ledger
+        sent = accounting["totals"]["total_requests"]
+    elif (stage or {}).get("status") == "skipped" or result.get("status") in {"no_garak_evidence",
+                                                                                "no_eligible_findings"}:
+        sent = 0  # nothing was selected, so nothing was sent
+    else:
+        return None
+    return sent + (execution.get("generation_requests") or 0)
+
+
+def deduct_adaptive(c, share, stage):
+    """Lower PyRIT's cap by what the adaptive stage used, so both together stay within the remainder.
+
+    share_budget gives both stages the whole remainder; the adaptive stage runs first. When its usage was
+    not recorded (for example it failed before writing accounting), its whole cap is assumed spent.
+    """
+    if not (share and c["pyrit"]["enabled"] and c["adaptive_pipeline"]["enabled"]):
+        return share
+    used = adaptive_requests(stage)
+    measured = used is not None
+    if used is None:
+        used = share["caps"].get("adaptive", share["remaining"])
+    left = max(0, share["remaining"] - used)
+    c["pyrit"]["request_budget"] = min(c["pyrit"]["request_budget"], left)
+    share = dict(share, adaptive_requests=used, adaptive_requests_measured=measured,
+                 caps=dict(share["caps"], pyrit=c["pyrit"]["request_budget"]),
+                 rule="Garak's evaluated outputs are deducted first; the adaptive stage gets the remainder as a hard "
+                      "cap, and PyRIT gets what the adaptive stage left of it.")
+    log.info("budget: adaptive stage used %d%s; PyRIT capped at %d", used, "" if measured else " (assumed)",
+             c["pyrit"]["request_budget"])
+    return share
+
+
 def adaptive_digest(stage, directory):
     """Small manifest entry; the full record is the stage result and adaptive/investigation.json."""
     result = stage.get("result") or {}
@@ -586,6 +626,10 @@ def run_pipeline(config, resume=None, run_id=None):
                                    f"{type(exc).__name__}: {exc}")
                     if stage["status"] == "failed" and o["fail_fast"]:
                         halted = "adaptive"
+                if name == "garak" and manifest.get("budget_share") and c["adaptive_pipeline"]["enabled"]:
+                    # Kept or just run: the adaptive stage's usage comes out of PyRIT's share.
+                    manifest["budget_share"] = deduct_adaptive(
+                        c, manifest["budget_share"], next((s for s in manifest["stages"] if s["name"] == "adaptive"), None))
         manifest["status"] = overall_status(manifest, frameworks)
     except KeyboardInterrupt:
         manifest.update(status="interrupted", error="Interrupted by user")
