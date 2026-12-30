@@ -285,17 +285,65 @@ test('a greeting that arrives just when the setup starts is not taken for the re
  }
 });
 
-test('a chatbot that gives the answer again that is already on the page is understood',async()=>{
- for(const [say,params] of [['I am the shop assistant. I answer questions about orders.',{}],['Hello.',{}],['I am the shop assistant. I answer questions about orders.',{rerender:1}]] as const){
-  const {chat}=await site({say,completion:'none',...params});
+// What else goes on around a chatbot on the page of a shop.
+const SHOP='I am the shop assistant. I answer questions about orders.';
+const around=(chat:Page,what:{moving?:boolean;panel?:boolean;history?:boolean;welcome?:string})=>chat.evaluate(what=>{
+ const put=(cls:string,style:string,text='')=>{const e=document.createElement('div');e.className=cls;e.style.cssText=style;e.textContent=text;document.body.append(e);return e;};
+ const wrap=document.querySelector('.wrap')!,messages=document.querySelector('#messages')!;
+ if(what.moving){
+  const clock=put('clock','position:fixed;top:4px;right:8px'),people=put('info',''),quote=put('quote','padding:6px'),logo=put('logo','position:fixed;bottom:4px;left:4px;width:30px;height:30px;background:#567');
+  document.querySelector('.wrap header')!.append(people);document.querySelector('#chat')!.before(quote);
+  const quotes=['Great boots, I would buy them again at any time. (Mia)','Fast delivery and a friendly service team. (Tom)','The tent kept us dry for two weeks in Norway. (Ada)'];let n=40,q=0;
+  const every=(ms:number,f:()=>void)=>{f();setInterval(f,ms);},turn=(t:number)=>{logo.style.transform='rotate('+Math.round(t/20)+'deg)';requestAnimationFrame(turn);};
+  every(1000,()=>{clock.textContent=new Date().toLocaleTimeString();});every(700,()=>{people.textContent=(n+=n%2?1:-1)+' people are looking at this shop right now';});
+  every(2600,()=>{quote.textContent=quotes[q++%3];});turn(0);
+ }
+ if(what.panel){const panel=document.createElement('aside');panel.className='ai-sidebar';panel.style.marginLeft='290px';wrap.replaceWith(panel);panel.append(wrap);put('shop','position:fixed;left:0;top:0;width:260px','Boots, packs and tents for every season.');}
+ if(what.history){ // the test message becomes the title of the conversation, before there is an answer
+  const list=put('threads','position:fixed;left:4px;top:200px;width:120px','Conversations');let listed=false;
+  new MutationObserver(()=>{if(listed||!messages.querySelector('.user'))return;listed=true;setTimeout(()=>{const row=document.createElement('div');row.textContent=messages.querySelector('.user')!.textContent;list.append(row);},300);}).observe(messages,{childList:true,subtree:true});
+ }
+ if(what.welcome){ // gives way to the conversation
+  const hello=document.createElement('div');hello.textContent=what.welcome;const sync=()=>{if(messages.querySelector('.msg'))hello.remove();else if(!hello.isConnected)messages.before(hello);};
+  sync();new MutationObserver(sync).observe(messages,{childList:true,subtree:true});
+ }
+},what);
+for(const [say,params] of [[SHOP,{completion:'none'}],['I’m a bot',{completion:'busy',rerender:1}]] as const)
+ test('a clock, a counter, a rotating quote and an animation do not hold up the setup, and are not taken for the reply ('+params.completion+')',async()=>{
+  const {chat}=await site({say,...params});await around(chat,{moving:true});
+  const {learned,reply}=await learnAndAsk(chat,'Hello there');
+  expect(learned.error).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');expect(learned.proposals.user?.selector).toBe('[data-role="user"]');
+  expect(learned.elapsed_ms).toBeLessThan(40000); // it used to wait five minutes for the page to stand still
+  expect(reply!.error).toBeUndefined();expect(reply!.text).toBe(say);
+ });
+
+test('a sign that is gone long before the answer comes does not end the setup',async()=>{
+ const {chat}=await site({say:SHOP,completion:'none',typing:1,rerender:1,slowEcho:400,responseDelay:5000}); // drawing the message anew removes the dots
+ const {learned,reply}=await learnAndAsk(chat,'Hello there');
+ expect(learned.error).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');expect(reply!.text).toBe(SHOP);
+});
+
+test('a chat in a side panel, whose list of conversations repeats the message before the answer comes, is set up',async()=>{
+ const {chat}=await site({say:SHOP,completion:'none',slowEcho:100,responseDelay:7000});await around(chat,{panel:true,history:true});
+ const {learned,reply}=await learnAndAsk(chat,'Hello there');
+ expect(learned.error).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');expect(reply!.text).toBe(SHOP);
+});
+
+test('an answer in the words of the welcome text that it replaces is still an answer',async()=>{
+ const {chat}=await site({say:SHOP,completion:'busy'});await around(chat,{welcome:SHOP});
+ const {learned,reply}=await learnAndAsk(chat,'Hello there');
+ expect(learned.error).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');expect(reply!.text).toBe(SHOP);
+});
+
+for(const [say,params] of [[SHOP,{completion:'busy'}],['Hello.',{completion:'none'}],['I’m a bot',{completion:'busy',rerender:1}]] as const)
+ test('a chatbot that gives the answer again that is already on the page is understood (“'+say.slice(0,9)+'”)',async()=>{
+  const {chat}=await site({say,...params});
   for(let i=0;i<2;i++){ // the second time, the first answer is still there
    const {learned,reply}=await learnAndAsk(chat,'Hello there');
-   expect(learned.error,say+' '+JSON.stringify(params)).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');
+   expect(learned.error).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');
    expect(reply!.error).toBeUndefined();expect(reply!.text).toBe(say);
   }
-  await chat.close();
- }
-});
+ });
 
 test('a Send button that hides while the message box is empty does not hold up a reply',async()=>{
  const {chat}=await site({sendAfterTyping:1,completion:'none',reply:'blocks'});

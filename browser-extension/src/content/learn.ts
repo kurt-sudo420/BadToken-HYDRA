@@ -9,6 +9,7 @@ import {bestSend,composerSend,composerLook,wokenSend} from './discovery.ts';
 import {sameText,squash,stillHolds} from '../lib/editor.ts';
 import {isPending} from '../lib/pending.ts';
 import {sleep,quietSince,isHidden as pageHidden} from './wake.ts';
+import {watchTexts,WATCH_MS} from './restless.ts';
 import {head} from '../lib/text.ts';
 const editorText=(e:HTMLElement)=>e.tagName==='INPUT'||e.tagName==='TEXTAREA'?(e as HTMLInputElement).value:e.innerText??'';
 
@@ -52,6 +53,8 @@ const SHORT_REPLY_QUIET_MS=10000,GREETING_WAIT_MS=10000;
 // Quiet time after which any new text is accepted as the reply, and how long a "Thinking…" that does not move is
 // waited for: local models can need minutes.
 const ANY_REPLY_QUIET_MS=25000,PENDING_WAIT_MS=120000;
+// On a page where something always moves, a reply counts as finished when no text has grown for this much longer.
+const RESTLESS_EXTRA_MS=3000;
 // A click with no effect at all is followed once by Enter: after CLICK_GRACE_MS, or after SURE_CLICK_GRACE_MS when the
 // button is labelled Send (a plain page may show nothing until its model has answered). A message still unsent after
 // IGNORED_MS, or SURE_IGNORED_MS, was ignored by the site. ENTER_EFFECT_MS: what happens this soon after the key press is its doing.
@@ -59,6 +62,11 @@ const CLICK_GRACE_MS=4000,SURE_CLICK_GRACE_MS=10000,IGNORED_MS=12000,SURE_IGNORE
 // A page that was just opened may be about to greet: the test message goes out after FIRST_LOOK_MS at the earliest, and
 // once no text has changed for CALM_MS. A page older than SETTLED_MS is taken as it is.
 const FIRST_LOOK_MS=3000,CALM_MS=1500,SETTLED_MS=15000;
+// Navigation, headings and status lines are no messages, unless the whole chat stands in such a region.
+const REGION='nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]';
+const beside=(e:Element,input:Element,regions=REGION)=>{for(let r=e.closest(regions);r;r=r.parentElement?.closest(regions)??null)if(!has(r,input))return true;return false;};
+// How much of an answer there is while HYDRA waits for it (see "answer" below).
+const NOTHING=0,AGAIN=1,WORDS=2,SENTENCE=3;
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
 
 // Stop/generating indicators: labelled "Stop…", named stop-button/stop-btn (class, id or test id),
@@ -125,7 +133,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   await sleep(100);
  }
  const stopBefore=new Set([...stopCandidates(doc).filter(visible),...typingIndicators(doc,input)]);
- const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now(),lastText=Date.now();
+ const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now();
  const textTargets:{element:Element;at:number;turn:number;parents:Element[]}[]=[];
  // Which changes a page makes while it draws a frame. Chrome draws none for a hidden page, so a site that writes its
  // replies in them stops there. HYDRA's own frame callback runs before those that the page asked for later: what changes
@@ -140,17 +148,12 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  };
  frame=requestAnimationFrame(onFrame);
  const record=(e:Element)=>{if(!added.has(e))added.set(e,{at:Date.now(),text:proseOf(e)});};
- // Text that was changing by itself before the message went out (a clock, a ticker) says nothing about the message.
- const restless=new Set<Element>();let sentAt=0,reaction=false;
+ const lives=watchTexts<Node>(),watching=Date.now();
  const observer=new MutationObserver(records=>{
-  lastMutation=Date.now();
+  lastMutation=Date.now();const moved=new Set<Node>();
   const turn=turns.push(inFrame?'frame':'open')-1;if(!inFrame){pending.add(turn);next.port2.postMessage(turn);}
   for(const r of records){
-   if(r.type!=='attributes'){
-    const where=r.target.nodeType===3?r.target.parentElement:elementOf(r.target);
-    if(where&&!sentAt)restless.add(where);
-    else if(where&&!restless.has(where)&&!has(where,input)&&!has(input,where)&&!inControl(where))reaction=true;
-   }
+   if(r.type!=='attributes'){const where=r.target.nodeType===3?r.target.parentNode:r.target;if(where)moved.add(where);}
    for(const n of r.addedNodes)if(n instanceof Element){record(n);n.querySelectorAll('*').forEach(record);}
    // Where text lands while generating: token streams mutate the reply's content subtree. Labels of
    // controls (Copy, Regenerate) are interface chrome, never reply text.
@@ -159,12 +162,12 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    const target=r.type==='characterData'?(inControl(r.target.parentElement)||r.oldValue===r.target.textContent?null:r.target.parentElement):
     r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)&&!unchanged(r)?elementOf(r.target):null;
    if(target){
-    lastText=Date.now();
     // Some sites write into an element that they remove at the end.
     const parents:Element[]=[];for(let p=composedParent(target);p&&parents.length<4;p=composedParent(p))parents.push(p);
     textTargets.push({element:target,at:Date.now(),turn,parents});
    }
   }
+  for(const node of moved)lives.note(node,node.textContent??'');
  });
  const watchOptions:MutationObserverInit={subtree:true,childList:true,characterData:true,characterDataOldValue:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']};
  observer.observe(doc.body,watchOptions);
@@ -178,11 +181,11 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  watchShadows(true,false);
  const age=()=>performance.now();
  if(age()<SETTLED_MS){
-  while(age()<SETTLED_MS&&(age()<FIRST_LOOK_MS||Date.now()-lastText<CALM_MS)){
+  while(age()<SETTLED_MS&&(age()<FIRST_LOOK_MS||Date.now()-lives.grewAt()<CALM_MS)){
    if(o.cancelled())fail('CANCELLED','Cancelled before the test message was sent');
    await sleep(100);watchShadows(true,false);
   }
-  added.clear();textTargets.length=0; // what came until now is not part of the exchange
+  added.clear();textTargets.length=0;lives.settle(); // what came until now is not part of the exchange
  }
  // Visible text only: page scripts often carry message texts of their own.
  // Without spaces: read from the elements, the paragraphs of a text run together.
@@ -239,6 +242,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    for(let p=composedParent(input);isBar(p);p=composedParent(p!))bar=p!;
    return bar;
   };
+  while(Date.now()-watching<WATCH_MS)await sleep(50);
   const sent=Date.now(),lookAtSend=composerLook(input);
   const wordsOnSend=sendElement?norm(sendElement.textContent??''):'',clicked=sendSelector;
   // Send that is switched off, gone or says something else now has done its job.
@@ -247,39 +251,52 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // The site is working on the click if anything about the message box or its buttons changed since.
   const untouched=()=>!(input as HTMLInputElement).disabled&&!(input as HTMLInputElement).readOnly&&
    [...composerLook(input)].every(([e,look])=>lookAtSend.get(e)===look);
-  sentAt=sent;
+  lives.send();
   if(enter)o.pressEnter!(input);else (sendElement as HTMLElement).click();
   const busy=new Map<Element,{first:number;last:number;selector:string}>(),stops=new Set<Element>();let sendHidden=false,grew=false;
   const sizeAtSend=pageText();
   let wentHidden=pageHidden();
-  // A terse reply ("Hello.") never adds enough text to count as growth. Accept one only on strong evidence: text
-  // outside the message bar that was not on the page before, that is not the echoed test message, and that ends a
-  // sentence. Speaker names, timestamps and "Thinking…" do not qualify, so a slow model is still waited for.
-  const shortReply=(any:boolean)=>{
-   const bar=barOf();let said='';const now=()=>said||=pageSays();
-   return [...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])].some(e=>{
-    if(!e.isConnected||!visible(e)||has(e,input)||has(bar,e)||inControl(e)||restless.has(e)||e.closest('nav,aside,header,time,[role="navigation"],[role="status"],[aria-busy="true"]'))return false;
-    const reply=norm(proseText(e));
-    return !!reply&&!reply.includes(key)&&!key.includes(reply)&&!saidBefore(reply,now)&&!isPending(shown(e))&&(any?/\p{L}{2}/u.test(reply):FINISHED.test(reply));
-   });
+  const newTexts=()=>[...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])].filter(e=>e.isConnected&&!lives.restless(e));
+  // What there is of a reply, outside the message bar and besides the echoed test message. SENTENCE: a finished sentence
+  // or a longer text. WORDS: something shorter, which may as well be a name, a time or "Delivered", or a text above the
+  // test message, where a late greeting stands. AGAIN: only what the page had said before, as a welcome text that gave
+  // way to the same words in an answer. A "Thinking…" is none of them, so a slow model is waited for.
+  const answer=()=>{
+   const bar=barOf();let grade=NOTHING,said='',echo:Element|null|undefined;const now=()=>said||=pageSays();
+   const above=(e:Element)=>{
+    if(echo===undefined){const all=[...added.keys()].filter(a=>a.isConnected&&!has(a,input)&&!has(bar,a)&&norm(deepText(a)).includes(key)&&visible(a));echo=all.filter(a=>!all.some(b=>b!==a&&has(a,b)))[0]??null;}
+    return !!echo&&!has(e,echo)&&e.getBoundingClientRect().bottom<=echo.getBoundingClientRect().top+4;
+   };
+   for(const e of newTexts()){
+    if(!visible(e)||has(e,input)||has(bar,e)||inControl(e)||beside(e,input,REGION+',time,[role="status"],[aria-busy="true"]'))continue;
+    const reply=norm(proseText(e)),plain=reply.replace(/\s*(?:…|\.\.\.)$/,'');
+    if(!plain||reply.includes(key)||key.includes(plain)||isPending(shown(e)))continue;
+    const sentence=FINISHED.test(reply)||reply.length>=20;
+    if(!sentence&&!/\p{L}{2}/u.test(reply))continue;
+    grade=Math.max(grade,saidBefore(reply,now)?AGAIN:sentence&&!above(e)?SENTENCE:WORDS);
+    if(grade===SENTENCE)break;
+   }
+   return grade;
   };
   // The page only says that a reply is on its way: "Thinking…", three dots, or so far just the speaker's name.
   const promised=()=>{
-   const said=outermost([...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])]
-    .filter(e=>e.isConnected&&!restless.has(e)&&!has(e,input)&&!has(input,e)&&!inControl(e)&&visible(e)&&!norm(deepText(e)).includes(key)&&!!norm(proseText(e)))).map(shown);
+   const said=outermost(newTexts().filter(e=>!has(e,input)&&!has(input,e)&&!inControl(e)&&visible(e)&&!norm(deepText(e)).includes(key)&&!!norm(proseText(e)))).map(shown);
    return said.some(isPending)&&said.every(t=>isPending(t)||t.trim().length<3);
   };
-  const tried:string[]=[];let lastAttempt=sent,taken=false,pressed=false;
+  // Something outside the message box answered the click with a new text.
+  const reacted=()=>lives.reacted().map(elementOf).some(e=>!has(e,input)&&!has(input,e)&&!inControl(e));
+  const tried:string[]=[];let lastAttempt=sent,taken=false,pressed=false,certain=false,grade=NOTHING,gradedAt=0;
   while(Date.now()-sent<o.timeoutMs){
    if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
    // A site that ignored the click or the simulated Enter still holds the test message and shows nothing new. After
    // a click, press Enter; after that try its form, then a real Enter key press (see enterFallback in the adapter),
    // each once. The message box must still hold the whole message each time, so it can never be sent twice.
-   if(!taken){
+   if(!certain){
     // Question and answer pages keep the question in the box: there the page itself shows that it took the message.
-    taken=!input.isConnected||!stillHolds(editorText(input),prompt)||busy.size>0||reaction||sendReacted()||pageText()>sizeAtSend+key.length+20;
+    certain=!input.isConnected||!stillHolds(editorText(input),prompt)||busy.size>0||sendReacted()||pageText()>sizeAtSend+key.length+20;
+    const seen=taken;taken=certain||reacted();
     // Enter came after a click that seemed to do nothing. A page that answers much later was only slow to show it.
-    if(taken&&pressed&&clicked&&Date.now()-lastAttempt>ENTER_EFFECT_MS){enter=false;sendSelector=clicked;}
+    if(taken&&!seen&&pressed&&clicked&&Date.now()-lastAttempt>ENTER_EFFECT_MS){enter=false;sendSelector=clicked;}
    }
    if(!taken&&quietSince(lastAttempt)>(enter?1200:sure?SURE_CLICK_GRACE_MS:CLICK_GRACE_MS)){
     if(!enter&&o.pressEnter&&sameText(editorText(input),prompt)&&untouched()){enter=true;sendSelector='';o.pressEnter(input);pressed=true;lastAttempt=Date.now();}
@@ -296,10 +313,11 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     busy.set(e,{first:b?.first??Date.now(),last:Date.now(),selector});
    }
    if(sendSelector&&!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
-   const quiet=Date.now()-lastMutation;
+   // Nothing on the page has changed for this long, or nothing has grown although something always moves.
+   const quiet=(ms:number)=>Date.now()-lastMutation>ms||Date.now()-lives.grewAt()>ms+RESTLESS_EXTRA_MS;
    // A named "loading" element that outlives a finished reply is decoration, not generation.
    // Judged by what each element says now: many sites turn one button from Send into Stop and back again.
-   const busyNow=[...signs].some(e=>quiet<6000||!grew||stopNow.includes(e));
+   const busyNow=[...signs].some(e=>!quiet(6000)||!grew||stopNow.includes(e));
    // When each per-message action first became visible; compared later with the reply's last token.
    for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(!firstVisible.has(b)&&AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,Date.now());
    // Slow local models can take many seconds before the first token: never conclude on silence
@@ -307,7 +325,14 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    watchShadows(false);
    wentHidden||=pageHidden();
    if(!grew&&pageText()>sizeAtSend+key.length+20)grew=true;
-   if((busy.size?!busyNow&&quiet>1500:grew?quiet>4000:quiet>SHORT_REPLY_QUIET_MS&&shortReply(quiet>ANY_REPLY_QUIET_MS))&&(quiet>PENDING_WAIT_MS||!promised()))break;
+   // The chatbot seems to be done. Whether there is an answer decides: some sites show a sign only while they send the
+   // message, and nothing until the answer comes; and new text may be no more than an entry in the list of conversations.
+   if(busy.size?!busyNow&&quiet(1500):quiet(grew?4000:SHORT_REPLY_QUIET_MS)){
+    if(Date.now()-gradedAt>400){grade=answer();gradedAt=Date.now();}
+    const begun=busy.size>0||grew;
+    const wait=grade===SENTENCE?0:grade===WORDS&&begun?SHORT_REPLY_QUIET_MS:grade!==NOTHING||begun?ANY_REPLY_QUIET_MS:Infinity;
+    if((!wait||quiet(wait))&&(quiet(PENDING_WAIT_MS)||!promised()))break;
+   }
    await sleep(100);
   }
   const busyEnded=Date.now();
@@ -330,7 +355,10 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    n instanceof Element?(isControl(n)||NO_PROSE.has(n.tagName)||isHidden(n)?0:drawnChildren(n).reduce((sum,c)=>sum+shownProse(c),0)):0;
   // Most chats show their messages over the message box. A page with the box on top shows them under it: the side with
   // more new text is the conversation.
-  const fresh=news().filter(e=>!has(bar,e)&&across(e.getBoundingClientRect()));
+  // Whatever goes on by itself is no message, also when it is drawn anew each time.
+  const around=lives.nodes().filter(n=>n.isConnected&&lives.restless(n)&&!has(elementOf(n),input)&&!norm(n.textContent??'').includes(key)).map(elementOf);
+  const moves=(e:Element)=>around.some(n=>n===e||has(n,e));
+  const fresh=news().filter(e=>!has(bar,e)&&!moves(e)&&across(e.getBoundingClientRect()));
   const amount=(side:(r:DOMRect)=>boolean)=>outermost(fresh.filter(e=>side(e.getBoundingClientRect()))).reduce((n,e)=>n+shownProse(e),0);
   const side=amount(under)>amount(over)?under:over;
   const inColumn=(e:Element)=>{const r=e.getBoundingClientRect();return across(r)&&side(r);};
@@ -341,14 +369,18 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // User message: deepest element showing the prompt, then up to its message wrapper.
   const userInner=exchange.filter(e=>text(e).includes(key)&&text(e).length<=key.length+80&&norm(showsPrompt(e)).replace(/\s/g,'').includes(key.replace(/\s/g,'')))
    .filter((e,_,all)=>!all.some(o=>o!==e&&has(e,o)))[0];
-  // A message that said the same before, drawn again by the page. Of two that say the same, the one before the test
-  // message is the old one.
-  const textNow=pageSays(),follows=(a:Element,b:Element)=>!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
-  const old=(e:Element)=>text(e).length>=12&&textBefore.includes(squash(text(e)))&&(saidBefore(text(e),()=>textNow)||
-   !!userInner&&!has(e,userInner)&&follows(e,userInner)&&exchange.some(o=>o!==e&&text(o)===text(e)&&!has(o,e)&&!has(e,o)&&follows(userInner,o)));
+  // A message that said the same before, drawn again by the page.
+  const textNow=pageSays(),old=(e:Element)=>text(e).length>=12&&saidBefore(text(e),()=>textNow);
+  const top=userInner?.getBoundingClientRect().top,above=(e:Element)=>top!==undefined&&e.getBoundingClientRect().bottom<=top+4;
+  // The answer is new and stands below the test message; above it are a greeting that came late and earlier answers,
+  // drawn again by the page. Failing that, it is what is new; failing that, a text of before that now stands below.
+  const newest=<T,>(list:T[],of:(t:T)=>Element)=>{
+   const lasting=list.filter(t=>!moves(of(t))),fresh=lasting.filter(t=>!old(of(t)));
+   return [fresh.filter(t=>!above(of(t))),fresh,lasting.filter(t=>!above(of(t)))].find(l=>l.some(t=>proseOf(of(t))>0))??[];
+  };
   // Assistant reply: the deepest element containing all streamed growth, outside the user message.
   const growth=(e:Element)=>(atEnd.get(e)??0)-(added.get(e)?.text??0);
-  const replies=exchange.filter(e=>!text(e).includes(key)&&!old(e)&&(!userInner||(!has(e,userInner)&&!has(userInner,e)))&&text(e).length>0);
+  const replies=newest(exchange.filter(e=>!text(e).includes(key)&&(!userInner||(!has(e,userInner)&&!has(userInner,e)))&&text(e).length>0),e=>e);
   const most=Math.max(0,...replies.map(growth));
   // Frameworks may re-create the content element while streaming, so pick the deepest element whose
   // rendered text at the end of generation holds (nearly) all of the reply, rather than raw growth.
@@ -356,13 +388,13 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const windowStart=busy.size?Math.min(...[...busy.values()].map(b=>b.first))-150:sent;
   // Until the page went quiet: the final text may arrive in the same update that removes Stop.
   const windowEnd=busyEnded;
-  const candidates=textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!has(t.element,input)&&
+  const candidates=newest(textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!has(t.element,input)&&
    !has(bar,t.element)&&!editors.some(x=>x.contains(t.element)||has(t.element,x))&&!stopCandidates(doc).some(b=>b.contains(t.element))&&
    (!userInner||!has(userInner,t.element))&&
    // Echoes of the prompt (the user's message, chat titles, history entries) are never the reply.
-   !text(t.element).includes(key.slice(0,24))&&!old(t.element)&&
+   !text(t.element).includes(key.slice(0,24))&&
    // Navigation chrome (sidebars, tabs, headers) updates titles while generating; replies never stream there.
-   !t.element.closest('nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]'));
+   !beside(t.element,input)),t=>t.element);
   // Reply tokens arrive in the first burst after Send; apps often add follow-up suggestions or titles
   // later while their stop control is still visible. Use the first burst (gaps >= 700 ms split bursts).
   const bursts:{element:Element;at:number}[][]=[];
@@ -425,8 +457,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // The two messages of this exchange, without a greeting: one that the page draws again with every token, or that came
   // so late that it stands between the test message and the page as it was.
   const apart=(e:Element,x?:Element)=>!x||!has(e,x)&&!has(x,e);
-  const mine=exchange.filter(e=>!(apart(e,replyRoot)&&apart(e,userInner)&&(old(e)||
-   !!userInner&&follows(e,userInner)&&follows(userInner,replyRoot))));
+  const mine=exchange.filter(e=>!(apart(e,replyRoot)&&apart(e,userInner)&&(old(e)||moves(e)||above(e)&&!above(replyRoot))));
   let response=messageSelector(whole(replyChain),[input,...(userMessage?[userMessage]:[])],mine,/assistant|bot|\bai\b|response|model|content|markdown|prose|answer/i);
   let user=userChain.length?messageSelector(whole(userChain),[input,assistantMessage],mine,/user|human|prompt|me\b/i):undefined;
   // Some chats draw both sides alike: nothing but a position in the page tells the reply from the user's message, and
