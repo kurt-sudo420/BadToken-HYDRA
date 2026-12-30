@@ -5,7 +5,9 @@
 export const plainLabel=(raw:string)=>raw.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/g,'').replace(/\s+/g,' ')
  .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N})]+$/gu,'').trim();
 
-export type Match={score:number;reason:string};
+// general: the words do not name the chat, so they could mean another part of the page ("Start over", "Clear history").
+export type Match={score:number;reason:string;general?:boolean};
+const NAMES_CHAT=/chat|conversation|convo|thread|message|unterhaltung|gespr|conversa|plática|charla|discussion|gesprek|czat|rozmow|sohbet|konuşma|чат|диалог|бесед|对话|對話|会话|會話|聊天|チャット|会話|채팅|대화|محادثة|دردشة|चैट|बातचीत/iu;
 
 const TALK='(?:chats?|conversations?|threads?|sessions?|topics?|dialog(?:ue)?s?|discussions?)';
 const NEW_TALK=new RegExp('^(?:start|begin|open|create)?\\s*(?:an?\\s|the\\s)?(?:new|fresh|another)\\s(?:ai\\s|chat\\s)?'+TALK+'(?![\\p{Ll}])','iu');
@@ -30,9 +32,10 @@ const OTHER_JOB=/\b(?:search|filter|form|selection|cookies?|cache|cart|basket|pa
 export function newChatLabel(raw:string):Match|undefined {
  const label=plainLabel(raw);
  if(!label||label.length>60||DESTRUCTIVE.test(label))return undefined;
- if(NEW_TALK.test(label)||NEW_TALK_OTHER.some(p=>p.test(label)))return {score:65,reason:'labelled “'+label+'”'};
- if(START_OVER.test(label))return {score:65,reason:'labelled “'+label+'”'};
- if(RESET_TALK.test(label)&&!/\bwindow\b/i.test(label))return {score:65,reason:'labelled “'+label+'”'};
+ const outright={score:65,reason:'labelled “'+label+'”',...(NAMES_CHAT.test(label)?{}:{general:true})};
+ if(NEW_TALK.test(label)||NEW_TALK_OTHER.some(p=>p.test(label)))return outright;
+ if(START_OVER.test(label))return outright;
+ if(RESET_TALK.test(label)&&!/\bwindow\b/i.test(label))return outright;
  if(OTHER_JOB.test(label))return undefined;
  if(/^(?:clear|reset)$/i.test(label))return {score:35,reason:'labelled “'+label+'”'};
  if(/new (?:chat|conversation|thread)|start over/i.test(label))return {score:40,reason:'label mentions a new conversation'};
@@ -45,7 +48,7 @@ const spaced=(name:string)=>name.replace(/([a-z0-9])([A-Z])/g,'$1-$2');
 export function newChatName(names:string):Match|undefined {
  const text=spaced(names);
  if(DESTRUCTIVE.test(text.replace(/[-_]/g,' ')))return undefined;
- return NEW_CHAT_NAME.test(text)?{score:62,reason:'named as a new-conversation control'}:undefined;
+ return NEW_CHAT_NAME.test(text)?{score:62,reason:'named as a new-conversation control',...(NAMES_CHAT.test(text)?{}:{general:true})}:undefined;
 }
 
 const SEND_LABEL=/^(?:send|send (?:a |the |your )?(?:message|prompt|text|question|chat|query|input)|submit|submit (?:message|prompt|question)|ask|go)$/i;

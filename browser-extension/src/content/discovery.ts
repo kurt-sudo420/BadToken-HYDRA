@@ -156,10 +156,22 @@ function resets(root:Root,input?:Element){
   if(beside){score+=25+beside*2;reasons.push('beside the message box');}
   // A row of a list of past conversations ("New chat" is also what an untitled one is called) opens that
   // conversation instead of starting a new one.
+  // "Start over" or "Clear history" far from the chat is about something else: a quiz, a configurator, past orders.
+  const names=says??named;
+  if(score>0&&input&&names&&(!says||says.general)&&(!named||named.general)&&!samePart(e,input)){score=Math.min(score,SELECT_AT*100-10);reasons.push('may belong to another part of the page');}
   if(score>0&&says&&e.closest('li,[role="listitem"],[role="option"],[role="treeitem"]')&&siblingsLike(e)>1){score-=30;reasons.push('one row of a list');}
   if(score>0)scored.push({element:e,score,reasons,job:says&&says.score>=60?'new conversation':undefined});
  }
  return scored;
+}
+// In the same part of the page as the message box: in its floating window if it has one (a low bar that only holds the
+// box is none), else in a container near it.
+function samePart(e:Element,input:Element){
+ for(let p=composedParent(input);p&&!p.matches('body,html');p=composedParent(p))
+  if(p.matches('dialog,[role="dialog"]')||p.ownerDocument.defaultView!.getComputedStyle(p).position==='fixed'&&p.getBoundingClientRect().height>=200)return composedContains(p,e);
+ let p=composedParent(input);
+ for(let i=0;p&&i<10&&!p.matches('body,html');i++,p=composedParent(p))if(composedContains(p,e))return true;
+ return false;
 }
 // Rows beside this one in its list that hold a control too.
 function siblingsLike(e:Element){

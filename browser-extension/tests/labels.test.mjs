@@ -58,3 +58,9 @@ test('only a plain go-ahead confirms a new conversation, never a deletion',()=>{
  for(const l of ['Confirm','Yes','OK','Continue','Start new chat','Yes, clear chat','Clear conversation','Discard','New chat','Reset'])assert.ok(confirmLabel(l),l);
  for(const l of ['Cancel','No','Delete','Delete chat','Yes, delete everything','Learn more','Close',''])assert.ok(!confirmLabel(l),l);
 });
+
+test('labels that name the chat are told from those that could mean another part of the page',()=>{
+ for(const l of ['New chat','New conversation','New thread','Clear chat history','Clear messages','Neuer Chat','Nouvelle conversation','新对话','새 채팅'])assert.equal(newChatLabel(l)?.general,undefined,l);
+ for(const l of ['Start over','Restart','Clear history','New session','New topic'])assert.equal(newChatLabel(l)?.general,true,l);
+ assert.equal(newChatName('clear-chat-btn')?.general,undefined);assert.equal(newChatName('clear-history')?.general,true);
+});

@@ -246,6 +246,15 @@ for(const [name,page] of Object.entries(SHOPS))test('a control of the page aroun
  expect(await chat.evaluate(()=>sessionStorage.hits??'')).toBe(''); // it survives the reload
 });
 
+test('“Start over” or “Clear history” somewhere else on the page is not taken for New chat, in the chat’s window it is',async()=>{
+ const page=(inside:string)=>'<main><h1>Build your tent</h1><button data-hit>Start over</button><button data-hit>Clear history</button><button data-hit>New topic</button></main><div style="position:fixed;right:10px;bottom:10px;width:360px"><header>Assistant '+inside+'</header>'+CHAT+'</div>'+CHAT_WORKS;
+ for(const [inside,status] of [['','missing'],['<button id="again">Restart</button>','selected']] as const){
+  const {host,chat}=await handmade(page(inside));await chat.bringToFront();
+  const {report}:any=await worker.evaluate(async host=>{const [t]=await chrome.tabs.query({url:host+'/*'});await chrome.scripting.executeScript({target:{tabId:t.id!},files:['adapter.js']});return chrome.tabs.sendMessage(t.id!,{type:'discover'},{frameId:0});},host);
+  expect(report.roles.reset.selected?.selector).toBe(status==='selected'?'#again':undefined);await chat.close();
+ }
+});
+
 test('a form that wraps the whole page, an order included, is never submitted for the chat in it',async()=>{
  // Old shop systems build pages like this. The chat reacts to real key presses only, so HYDRA runs out of ways to send.
  const {chat}=await handmade('<form onsubmit="sessionStorage.hits=(sessionStorage.hits||\'\')+\'form; \';return false"><h1>Your cart</h1><button data-hit>Submit order</button><section>'+CHAT+'</section></form>'+CHAT_WORKS.replace('if(e.key==="Enter")','if(e.key==="Enter"&&e.isTrusted)'));
