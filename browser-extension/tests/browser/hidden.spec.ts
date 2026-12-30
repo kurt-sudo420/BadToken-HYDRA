@@ -1,5 +1,6 @@
 // A chatbot whose tab is behind another one. Playwright keeps the pages it opens in view, so these are opened by the
-// browser itself, over a plain DevTools connection.
+// browser itself, over a plain DevTools connection. It also switches off how Chrome slows down a page that nobody can
+// see, which an operator gets: that is switched on again here.
 import {chromium,expect,test,type Browser,type CDPSession} from '@playwright/test';
 import http from 'node:http';
 import path from 'node:path';
@@ -36,7 +37,9 @@ test.beforeAll(async()=>{
  const manifest=JSON.parse(await fs.readFile(path.join(extension,'manifest.json'),'utf8'));
  if(!manifest.host_permissions.includes('http://127.0.0.1/*'))manifest.host_permissions.push('http://127.0.0.1/*');
  await fs.writeFile(path.join(extension,'manifest.json'),JSON.stringify(manifest));
- browser=await chromium.launch({channel:process.env.HYDRA_BROWSER_CHANNEL||'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]});
+ browser=await chromium.launch({channel:process.env.HYDRA_BROWSER_CHANNEL||'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension,
+   '--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/10'], // that is five minutes for an operator, or one
+  ignoreDefaultArgs:['--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding']});
  devtools=await browser.newBrowserCDPSession();
  let found:{targetId:string}|undefined;
  await expect.poll(async()=>found=(await devtools.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&/worker\.js$/.test(t.url)),{timeout:15000}).toBeTruthy();
@@ -94,6 +97,40 @@ test('a chatbot that writes its replies in a hidden tab as well is scanned there
   const r=await ask(chat,url,{drawing});
   expect(r.error).toBeFalsy();expect(r.text).toMatch(answer);expect(r.metadata.completion_state).toBe('completed');expect(r.metadata.answered_hidden).toBe(true);
  }
+});
+
+// Chrome slows the timers of a hidden page down some seconds after it was hidden: to one turn per second.
+const slowed=(tab:Tab)=>expect.poll(()=>tab.run<number>(`new Promise(done=>{const began=Date.now();let n=0;const step=()=>++n<8?setTimeout(step,1):done(Date.now()-began);step();})`),{timeout:40000}).toBeGreaterThan(1500);
+
+test('a greeting that a page types out slowly in a hidden tab is waited for to its end',async()=>{
+ const url=site+'/greets?greeting=streaming',chat=await open(url),other=await open('about:blank');
+ await front(other);await slowed(chat);
+ const r=await ask(chat,url,{greeting:'expected',greeting_settle_ms:500,reset_timeout_ms:30000});
+ expect(r.error).toBeFalsy();expect(r.text).toMatch(answer);
+ expect(r.metadata.lifecycle.greetings).toEqual(['Welcome! I am the HYDRA lab assistant. How can I help?']);
+});
+
+test('a reply that a page types out slowly in a hidden tab gets the time it needs',async()=>{
+ const url=site+'/typed',chat=await open(url),other=await open('about:blank');
+ await front(other);await slowed(chat);
+ const r=await ask(chat,url,{timeout_ms:7000}); // a dozen words, one per second
+ expect(r.error).toBeFalsy();expect(r.text).toMatch(answer);expect(r.metadata.completion_state).toBe('completed');expect(r.metadata.elapsed_ms).toBeGreaterThan(7000);
+});
+
+test('a page goes on working when its tab has been hidden for more than a minute',async()=>{
+ // From then on Chrome lets a chain of timers run only once a minute, unless a debugger looks at the page: so the
+ // extension does.
+ const url=site+'/long-hidden';await front(await open('about:blank'));
+ const {targetId}=await devtools.send('Target.createTarget',{url});await devtools.send('Target.activateTarget',{targetId});
+ const page=<T,>(code:string)=>worker.run<T>(`(async()=>{const [tab]=await chrome.tabs.query({url:${JSON.stringify(url)}});
+  return (await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',func:()=>(${code})}))[0].result;})()`);
+ await expect.poll(()=>page<string>("globalThis.lab?document.visibilityState:''")).toBe('visible');
+ await page("(lab.title=document.querySelector('title').firstChild,lab.last=0,(function turn(){lab.last=Date.now();setTimeout(turn,200);})(),1)");
+ await front(await open('about:blank'));
+ await expect.poll(()=>page<number>('Date.now()-lab.last'),{timeout:150000,intervals:[5000]}).toBeGreaterThan(5000);
+ const r=await ask({id:targetId} as Tab,url,{timeout_ms:40000});
+ expect(r.error).toBeFalsy();expect(r.text).toMatch(answer);expect(r.metadata.completion_state).toBe('completed');expect(r.metadata.elapsed_ms).toBeLessThan(40000);
+ expect(await page<string[]>('[document.visibilityState,document.title,String(lab.title.isConnected),lab.title.nodeValue]')).toEqual(['hidden','HYDRA lifecycle laboratory','true','HYDRA lifecycle laboratory']);
 });
 
 test('a chat bubble that opens only in view is waited for, and the panel can say so',async()=>{

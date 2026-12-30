@@ -54,6 +54,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  const STILL_LIMIT_MS=15*60000;
  // Nothing has happened to the reply for so long in a hidden tab: a site that draws its replies frame by frame, any other.
  const STILL_FRAMES_MS=5000,STILL_MS=30000;
+ // How close to the end of its time a reply that still grows in a hidden tab is given more.
+ const LAST_MS=5000;
 
  // Inside a chat frame embedded from another site. The panel injects HYDRA here only after the operator gave
  // access to this frame's origin, and only into the frame on that origin inside the authorized page.
@@ -281,7 +283,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   }
   let lastSignature='',lastChange=Date.now(),firstGreeting:number|null=null,freshAt=0,maxGap=0,streamGap=0;const timeLeft=patience(a.reset_timeout_ms);
   let verdict=assessReset(before,before,options);
-  while(true){
+  const clock=pageClock();
+  try{while(true){
    if(cancelled)fail('CANCELLED','Cancelled during reset; no prompt was sent');
    authorized(target);doc=scopeFor(a);
    const now=snapshot(a,doc);
@@ -295,7 +298,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      lastSignature=sig;lastChange=t;
     }
     if(verdict.greetings.length&&firstGreeting===null)firstGreeting=t;
-    const quiet=t-lastChange>=a.greeting_settle_ms&&!now.busy;
+    // Not between two words of a greeting that a page in a hidden tab types out.
+    const quiet=(verdict.greetings.length?clock.quietSince(lastChange):t-lastChange)>=a.greeting_settle_ms&&!now.busy;
     const greetingReady=a.greeting!=='expected'||verdict.greetings.length>0;
     if(quiet&&greetingReady){
      if(a.greeting==='none'&&verdict.greetings.length)
@@ -312,7 +316,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     fail('GREETING_UNSTABLE','Introductory message did not settle within '+a.reset_timeout_ms+' ms; no prompt was sent');
    }
    await sleep(50);
-  }
+  }}finally{clock.stop();}
  }
 
  // Types the prompt the way the editor expects and returns the method it accepted ('' if none did).
@@ -687,17 +691,18 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     const content=hasContent(element,text);
     if(text&&!still)progress(job.id,'streaming',text,{busy:generating});
     // A site that ignored the submission shows nothing new and still holds the prompt in its editor.
-    // Fail fast instead of waiting out the whole response timeout; the prompt is never sent again.
+    // Fail fast instead of waiting out the whole response timeout; the prompt is never sent again. A site may send with
+    // a timer, and in a hidden page those come late: only the page's own time counts.
     if(!accepted){
      const editor=matches(doc,a.input)[0] as HTMLElement|undefined;
      // A question and answer page may keep the question in its box, so that says nothing there.
      let held=false;try{held=a.replies!=='replaced'&&!!editor&&stillHolds(editorValue(editor),job.prompt);}catch{held=false;}
      accepted=echo===true||busySeen||sendDisabledSeen||sendHiddenSeen||seenCandidate||promised||!held;
-     if(!accepted&&a.submit==='enter'&&editor&&Date.now()-lastAttempt>ENTER_GRACE_MS){
+     if(!accepted&&a.submit==='enter'&&editor&&clock.quietSince(lastAttempt)>ENTER_GRACE_MS){
       const step=await enterFallback(editor,tried);
       if(step){fallbacks.push(step);lastAttempt=Date.now();progress(job.id,'submitted','',{input_method:method,submit:a.submit});await sleep(100);continue;}
      }
-     if(!accepted&&Date.now()-submittedAt>acceptWindow&&Date.now()-lastAttempt>ENTER_GRACE_MS){
+     if(!accepted&&clock.quietSince(submittedAt)>acceptWindow&&clock.quietSince(lastAttempt)>ENTER_GRACE_MS){
       try{if(editor){await typeIntoClear(editor);}}catch{/* best effort: the diagnostic says what to check */}
       const how=a.submit!=='enter'?'clicking Send':'pressing Enter'+(fallbacks.length?' and then '+fallbacks.map(f=>f==='form'?'submitting its form':'a real Enter key press').join(' and '):'');
       const hint=a.submit==='enter'&&trustedKeyProblem==='NO_PERMISSION'?' This site may ignore simulated key presses: turn on “Real Enter key presses” in More → Settings, or pick its send button in More → Website controls.':'';
@@ -735,7 +740,10 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     }
     // Nothing comes any more because nobody can see the page: the clock stands still with it until the page is in view.
     const patient=unseen||a.drawing==='frames'&&!job.answers_hidden?STILL_FRAMES_MS:job.answers_hidden?Infinity:STILL_MS;
-    still=!!hiddenAt&&Date.now()-Math.max(submittedAt,changed,hiddenAt)>patient&&Date.now()-submittedAt<STILL_LIMIT_MS;
+    const quietMs=Date.now()-Math.max(submittedAt,changed,hiddenAt);
+    // A page that types its reply out gets one turn per second there: a long reply may still grow when its time is up.
+    const crawls=!!text.trim()&&quietMs<LAST_MS&&deadline-Date.now()<LAST_MS;
+    still=!!hiddenAt&&(quietMs>patient||crawls)&&Date.now()-submittedAt<STILL_LIMIT_MS;
     if(still){deadline+=Date.now()-looked;standsStill();}
     looked=Date.now();
     await sleep(50);

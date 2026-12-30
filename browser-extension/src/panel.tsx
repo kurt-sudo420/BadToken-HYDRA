@@ -967,7 +967,7 @@ function App(){
   <progress aria-label="Live request budget" value={scan.reserved??0} max={scan.limit||1}/>
  </div>}
  {error&&<DiagnosticView d={error} onDismiss={()=>setError(null)}/>}{recovery&&<div className="notice">{recovery}</div>}
- {outOfView&&<div className="notice" role="status"><p>{waitsForView?'This chatbot does not go on writing while its tab is hidden. The scan is paused and goes on by itself once you show the tab.':'The chatbot’s tab is hidden. Chrome slows hidden pages down, and some chatbots do not finish their replies there.'}</p><div className="buttons"><button onClick={()=>guarded(showChat)}>Show the chatbot</button></div></div>}
+ {outOfView&&<div className="notice" role="status"><p>{waitsForView?'This chatbot finishes its replies only while its tab is in view. The scan is paused and goes on by itself once you show the tab.':'The chatbot’s tab is hidden. Chrome slows hidden pages down, and some chatbots do not finish their replies there.'}</p><div className="buttons"><button onClick={()=>guarded(showChat)}>Show the chatbot</button></div></div>}
  {picking&&<div className="notice picking">Selecting <b>{ROLES.find(r=>r[0]===picking)?.[1]}</b> in the page. Hover to highlight, click to choose, ↑ selects the parent, Esc cancels. Clicks never reach the site. <button className="link" onClick={()=>guarded(cancelPick)}>Cancel</button></div>}
  {!connected&&page_!=='Passive'&&page_!=='Reply'&&page_!=='Settings'&&page_!=='Setup'&&page_!=='Scanner'&&<section className="notice"><b>Connect the local assessment backend</b><p>Your browser session stays in the browser. Pair using the token from the HYDRA Live launcher.</p><button onClick={()=>setPage('Settings')}>Connection settings</button></section>}
  {page_==='Setup'&&(()=>{
