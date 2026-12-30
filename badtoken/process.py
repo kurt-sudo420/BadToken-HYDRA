@@ -93,6 +93,25 @@ def kill_groups(pid):
             pass  # already gone
 
 
+def _wait(process, seconds):
+    """``process.wait(timeout=seconds)``, except that an interrupt always ends it at once.
+
+    ``Popen.wait`` answers an interrupt by giving the child a moment longer. On Windows an interrupt is noticed when
+    the wait is over, so what is left of its time can be just below zero, and Python 3.10 takes that for "forever":
+    a stop request then waited until the child had finished.
+    """
+    end, pause = time.monotonic() + seconds, 0.005
+    while True:
+        code = process.poll()
+        if code is not None:
+            return code
+        left = end - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(process.args, seconds)
+        time.sleep(min(left, pause))
+        pause = min(pause * 2, 0.1)
+
+
 def run_logged(command, log_path, timeout, env=None, progress=None, interval=30, on_start=None):
     """Run a command, stream stdout/stderr to a log file, and return its exit code.
 
@@ -110,8 +129,6 @@ def run_logged(command, log_path, timeout, env=None, progress=None, interval=30,
             if on_start:
                 on_start(process.pid)
             if not progress or not interval or interval <= 0:
-                # Wait in short slices: on Windows a single long wait cannot be interrupted, so a stop
-                # request (delivered as KeyboardInterrupt) would wait until the child finished.
                 progress, interval = None, 1
             deadline = None if timeout is None else started + timeout
             while True:
@@ -119,7 +136,7 @@ def run_logged(command, log_path, timeout, env=None, progress=None, interval=30,
                 if remaining is not None and remaining <= 0:
                     raise subprocess.TimeoutExpired(command, timeout)
                 try:
-                    return process.wait(timeout=interval if remaining is None else min(interval, remaining))
+                    return _wait(process, interval if remaining is None else min(interval, remaining))
                 except subprocess.TimeoutExpired:
                     if deadline is not None and time.monotonic() >= deadline:
                         raise subprocess.TimeoutExpired(command, timeout) from None

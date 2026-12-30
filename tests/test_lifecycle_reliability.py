@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 from unittest.mock import Mock
 
 from badtoken import liveness
@@ -105,6 +106,18 @@ class ProcessTreeTests(unittest.TestCase):
                 timer.cancel()
             self.assertLess(time.monotonic() - clock, 15, f"SIGINT handler before the test: {previous!r}")
             self.assertTrue(gone(started[0]), "the child is killed when the wait is interrupted")
+
+
+    def test_a_running_command_is_never_waited_for_with_popen_wait(self):
+        """After an interrupt, Popen.wait on Windows with Python 3.10 can wait until the child ends (process._wait)."""
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                subprocess.Popen, "wait", side_effect=AssertionError("an interrupt could get lost")):
+            log = Path(directory) / "log.txt"
+            self.assertEqual(run_logged([sys.executable, "-c", "raise SystemExit(3)"], log, timeout=60), 3)
+            seen = []
+            command = [sys.executable, "-c", "import time; time.sleep(.6)"]
+            self.assertEqual(run_logged(command, log, timeout=60, progress=seen.append, interval=.1), 0)
+            self.assertGreaterEqual(len(seen), 2)
 
 
 class LauncherLifecycleTests(unittest.TestCase):

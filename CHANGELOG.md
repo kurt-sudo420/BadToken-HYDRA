@@ -62,6 +62,7 @@ starts with the repository stabilization work.
 - HYDRA Live can type in chats made of web components that listen outside their own shadow root, and sends each
   message only to the frame that holds the chat.
 - The automatic backend helper no longer exits at once when the browser has no error stream to pass on.
+- On Windows with Python 3.10, stopping a run could wait until the running scanner had finished by itself.
 - The manually started backend no longer prints a line per request. On Windows, selecting text in its console paused
   it, and with it the scan.
 - Thirteen audit rounds on 2026-12-29 (about 190 findings): rendered-output scoring, HYDRA Live pause, stop and
