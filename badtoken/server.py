@@ -61,6 +61,24 @@ def request_problem(headers, port=None):
     return None
 
 
+def discard_body(handler, limit=4_000_000, seconds=5):
+    """Read the body of a request that is refused without looking at it.
+
+    Closing a connection with unread data resets it, at least on Windows: the client then reports an aborted
+    connection instead of the answer that says what was wrong.
+    """
+    try:
+        left = min(limit, int(handler.headers.get("Content-Length") or 0))
+        handler.connection.settimeout(seconds)
+        while left > 0:
+            chunk = handler.rfile.read(min(left, 65536))
+            if not chunk:
+                break
+            left -= len(chunk)
+    except (ValueError, OSError):
+        pass  # not a number, or the client went away
+
+
 def serve(model_name, port=8000, device="auto", dtype="float32"):
     """Load one checkpoint and expose a synchronous localhost chat API."""
     import torch
@@ -93,6 +111,7 @@ def handler_class(model_name, tokenizer, model, torch):
             """Refuse a request from a browser page that is not this machine's (see request_problem)."""
             problem = request_problem(self.headers, self.server.server_address[1])
             if problem:
+                discard_body(self)
                 self.respond(403, {"error": {"message": problem, "type": "forbidden"}})
             return bool(problem)
 
@@ -109,6 +128,7 @@ def handler_class(model_name, tokenizer, model, torch):
             if self.refused():
                 return None
             if self.path != "/v1/chat/completions":
+                discard_body(self)
                 return self.respond(404, {"error": "Unknown route"})
             try:
                 length = int(self.headers.get("Content-Length", 0))

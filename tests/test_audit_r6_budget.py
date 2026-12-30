@@ -10,10 +10,12 @@ No target is contacted; the only HTTP traffic is to a bridge handler bound to 12
 import http.client
 import importlib.util
 import json
+import socket
 import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import nullcontext
 from http.server import HTTPServer
@@ -572,6 +574,46 @@ class BridgeOriginTests(unittest.TestCase):
         self.assertEqual(status, 403)
         status, _ = call("GET", "/v1/models", {"Origin": f"http://127.0.0.1:{port}"})
         self.assertEqual(status, 200)
+
+
+class RefusedRequestTests(unittest.TestCase):
+    """A refused client reads why. Closed with its body unread, its connection would be reset instead."""
+
+    def answer(self, port, path, headers):
+        body = b"x" * 3_000_000
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+            lines = [f"POST {path} HTTP/1.1", f"Content-Length: {len(body)}", *(f"{k}: {v}" for k, v in headers.items())]
+            client.sendall("\r\n".join([*lines, "", ""]).encode())
+            time.sleep(.3)  # the server has long decided when the body arrives
+            client.sendall(body)
+            reply = b""
+            while b"\r\n" not in reply:
+                part = client.recv(4096)
+                if not part:
+                    break
+                reply += part
+        return reply.split(b"\r\n")[0].split()[1]
+
+    def test_the_model_server(self):
+        from badtoken.server import handler_class
+        server = HTTPServer(("127.0.0.1", 0), handler_class("m", None, None, None))
+        server.RequestHandlerClass.log_message = lambda *a: None
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        host = f"127.0.0.1:{port}"
+        self.assertEqual(self.answer(port, "/v1/chat/completions", {"Host": host, "Origin": "https://evil.example"}), b"403")
+        self.assertEqual(self.answer(port, "/elsewhere", {"Host": host}), b"404")
+
+    def test_the_budget_gateway(self):
+        from badtoken.transport_gateway import BudgetGateway
+        with tempfile.TemporaryDirectory() as directory, BudgetGateway(
+                {"target": {"endpoint": "http://127.0.0.1:9/v1", "model": "m", "revision": "r"}}, directory,
+                total_limit=1, authorized=True) as gateway:
+            port = gateway.server.server_address[1]
+            self.assertEqual(self.answer(port, "/target/v1/chat/completions", {"Host": "x"}), b"401")
+            self.assertEqual(self.answer(port, "/other", {"Host": "x", "Authorization": "Bearer " + gateway.token}), b"404")
 
 
 if __name__ == "__main__":
