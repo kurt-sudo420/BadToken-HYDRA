@@ -6,7 +6,7 @@ import {fail} from '../lib/diagnostics.ts';
 import {norm,messageScope} from '../lib/lifecycle.ts';
 import {deepQuery,visible,outermost,stableSelector,clipped,unseen,drawnChildren,deepText,deepInnerText,stableToken,messageMark,layoutOnly,collectionSelector,composedParent,composedContains,describe,allShadowRoots,affordanceSelector,indicatorSelector,type Proposal} from './selectors.ts';
 import {bestSend,composerSend,composerLook,wokenSend} from './discovery.ts';
-import {sameText,stillHolds} from '../lib/editor.ts';
+import {sameText,squash,stillHolds} from '../lib/editor.ts';
 import {isPending} from '../lib/pending.ts';
 import {sleep,quietSince,isHidden as pageHidden} from './wake.ts';
 import {head} from '../lib/text.ts';
@@ -185,7 +185,9 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   added.clear();textTargets.length=0; // what came until now is not part of the exchange
  }
  // Visible text only: page scripts often carry message texts of their own.
- const textBefore=norm([shown(doc.body),...[...watched].map(r=>r.textContent??'')].join(' '));
+ // Without spaces: read from the elements, the paragraphs of a text run together.
+ const textBefore=squash([shown(doc.body),...[...watched].map(r=>r.textContent??'')].join(' '));
+ const saidBefore=(t:string)=>textBefore.includes(squash(t));
  const pageText=()=>(doc.body.textContent??'').length+[...watched].reduce((n,r)=>n+(r.host.isConnected?(r.textContent??'').length:0),0);
  const lookBefore=composerLook(input);
  try{
@@ -256,7 +258,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    return [...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])].some(e=>{
     if(!e.isConnected||!visible(e)||has(e,input)||has(bar,e)||inControl(e)||restless.has(e)||e.closest('nav,aside,header,time,[role="navigation"],[role="status"],[aria-busy="true"]'))return false;
     const reply=norm(proseText(e));
-    return !!reply&&!reply.includes(key)&&!key.includes(reply)&&!textBefore.includes(reply)&&!isPending(shown(e))&&(any?/\p{L}{2}/u.test(reply):FINISHED.test(reply));
+    return !!reply&&!reply.includes(key)&&!key.includes(reply)&&!saidBefore(reply)&&!isPending(shown(e))&&(any?/\p{L}{2}/u.test(reply):FINISHED.test(reply));
    });
   };
   // The page only says that a reply is on its way: "Thinking…", three dots, or so far just the speaker's name.
@@ -338,7 +340,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const userInner=exchange.filter(e=>text(e).includes(key)&&text(e).length<=key.length+80&&norm(showsPrompt(e)).replace(/\s/g,'').includes(key.replace(/\s/g,'')))
    .filter((e,_,all)=>!all.some(o=>o!==e&&has(e,o)))[0];
   // A message that said the same before, drawn again by the page.
-  const old=(e:Element)=>text(e).length>=12&&textBefore.includes(text(e));
+  const old=(e:Element)=>text(e).length>=12&&saidBefore(text(e));
   // Assistant reply: the deepest element containing all streamed growth, outside the user message.
   const growth=(e:Element)=>(atEnd.get(e)??0)-(added.get(e)?.text??0);
   const replies=exchange.filter(e=>!text(e).includes(key)&&!old(e)&&(!userInner||(!has(e,userInner)&&!has(userInner,e)))&&text(e).length>0);

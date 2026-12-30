@@ -277,7 +277,7 @@ test('a Send button that is switched on a moment after typing is waited for',asy
 });
 
 test('a greeting that arrives just when the setup starts is not taken for the reply, however the page draws it',async()=>{
- for(const [params,selector] of [[{greeting:'streaming',markup:'alike',rerender:1,say:'Hello.'},'div.msg.row'],[{greeting:'delayed',reply:'blocks',completion:'none'},'[data-role="assistant"]']] as const){
+ for(const [params,selector] of [[{greeting:'streaming',markup:'alike',rerender:1,say:'Hello.'},'div.msg.row'],[{greeting:'delayed',reply:'blocks',completion:'none',rerender:1,actions:1,say:'Hello.',greetingText:'Welcome!\n\nHow can I help you today?'},'[data-role="assistant"]']] as const){
   const {chat}=await site(params);
   const {learned,reply}=await learnAndAsk(chat,'Hello there');
   expect(learned.error).toBeUndefined();expect(learned.proposals.response.selector).toBe(selector);
