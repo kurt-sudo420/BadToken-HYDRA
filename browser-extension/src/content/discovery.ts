@@ -3,7 +3,7 @@
 import {DEFAULT_ADAPTER,type Adapter} from '../lib/adapter-config.ts';
 import type {FrameCandidate} from '../lib/frames.ts';
 import {head} from '../lib/text.ts';
-import {newChatLabel,newChatName,sendLabel,sendName,fieldPurpose,launcherLabel,launcherName} from '../lib/labels.ts';
+import {newChatLabel,newChatName,otherDeed,sendLabel,sendName,fieldPurpose,launcherLabel,launcherName} from '../lib/labels.ts';
 import {deepQuery,visible,outermost,stableSelector,deepText,composedParent,composedContains,layoutOnly,describe,frameDocument,type Root} from './selectors.ts';
 
 export type Candidate={selector:string;confidence:number;reasons:string[];matches:number;label:string};
@@ -99,18 +99,30 @@ function resetControls(root:Root){
  return outermost([...new Set([...buttons(root),...deepQuery(root,'a[href],[role="menuitem"],[role="link"]').filter(visible),...named])]);
 }
 
-// The button of another text field on the page: a contact form, a search box. A Send button belongs to the field with
-// which it shares its closest container.
-const TEXT_FIELDS='textarea,[contenteditable="true"],[contenteditable=""],input:not([type]),input[type="text"],input[type="email"],input[type="search"],input[type="tel"],input[type="url"]';
-function ofAnotherField(e:Element,input:Element){
- for(let p=composedParent(e);p&&!composedContains(p,input);p=composedParent(p))if(deepQuery(p,TEXT_FIELDS).some(visible))return true;
- return false;
+// What the chat's Send button cannot be, whatever it says: HYDRA would press it. Not the button of another form, a poll
+// or another text field (a contact form, a search box): a Send button belongs to the field with which it shares its
+// closest container. Not one that orders or pays by its own words. And not one that stands somewhere else on the page.
+const FIELDS='textarea,[contenteditable="true"],[contenteditable=""],input:not([type]),input[type="text"],input[type="email"],input[type="search"],input[type="tel"],input[type="url"],input[type="password"],input[type="radio"]';
+const SEND_REACH=200; // px between the message box and its Send button
+function notTheChats(e:Element,input:Element){
+ const form=e.closest('form');
+ if(form&&!composedContains(form,input)||otherDeed(label(e)))return true;
+ for(let p=composedParent(e);p&&!composedContains(p,input);p=composedParent(p))if(deepQuery(p,FIELDS).some(visible))return true;
+ const a=e.getBoundingClientRect(),b=input.getBoundingClientRect();
+ return Math.max(b.left-a.right,a.left-b.right,b.top-a.bottom,a.top-b.bottom)>SEND_REACH;
+}
+/** The form of the message box, if submitting it sends the chat message and nothing else. Some pages wrap everything in
+ *  one form, an order included. */
+export function chatForm(input:Element):HTMLFormElement|undefined {
+ const form=input.closest('form');
+ if(!form||deepQuery(form,FIELDS).some(f=>f!==input&&!f.contains(input)&&!input.contains(f)&&visible(f)&&f.getAttribute('aria-hidden')!=='true'))return undefined;
+ return deepQuery(form,'button,input[type="submit"]').some(b=>(b as HTMLButtonElement).type==='submit'&&visible(b)&&otherDeed(label(b)))?undefined:form;
 }
 
 function sends(root:Root,input?:Element){
  const scored=[];
  for(const e of buttons(root)){
-  if(input&&ofAnotherField(e,input))continue;
+  if(input&&notTheChats(e,input))continue;
   const reasons:string[]=[];let score=0;const l=label(e),testid=e.getAttribute('data-testid')||'',says=sendLabel(l);
   if(says){score+=says.score;reasons.push(says.reason);}
   if(/send|submit/i.test(testid)){score+=30;reasons.push('test id '+testid);}
@@ -234,20 +246,20 @@ export function composerLook(input:Element):ComposerLook {
 }
 // Send controls usually wake up, or first appear, once the message box holds text: exactly one such button is Send.
 export function wokenSend(before:ComposerLook,input:Element):{selector:string;evidence:string}|undefined {
- const woke=[...composerLook(input)].filter(([e,look])=>before.get(e)!==look&&!(e as HTMLButtonElement).disabled&&e.getAttribute('aria-disabled')!=='true'&&!notSend(e)&&!ofAnotherField(e,input));
+ const woke=[...composerLook(input)].filter(([e,look])=>before.get(e)!==look&&!(e as HTMLButtonElement).disabled&&e.getAttribute('aria-disabled')!=='true'&&!notSend(e)&&!notTheChats(e,input));
  const p=woke.length===1?stableSelector(woke[0][0]):undefined;
  return p?.unique?{selector:p.selector,evidence:'became available when text was typed'}:undefined;
 }
 export function composerSend(root:Document,input:Element):{selector:string;evidence:string}|undefined {
  let scope:Element|null=input.parentElement;
  for(let depth=0;scope&&depth<4;depth++,scope=scope.parentElement){
-  const candidates=outermost(deepQuery(scope,COMPOSER_BUTTONS)).filter(e=>visible(e)&&!e.contains(input)&&!notSend(e)&&!ofAnotherField(e,input));
+  const candidates=outermost(deepQuery(scope,COMPOSER_BUTTONS)).filter(e=>visible(e)&&!e.contains(input)&&!notSend(e)&&!notTheChats(e,input));
   if(candidates.length>1)return undefined;
   if(candidates.length===1){
    // A button whose words say something else ("Revert", "Export") is not Send just because it stands alone, unless it
    // submits the form of the message box. The Enter key cannot hit a wrong control.
    const [e]=candidates,words=label(e);
-   if(/\p{L}{2}/u.test(words)&&!sendLabel(words)&&!sendName(namesOf(e))&&!((e as HTMLButtonElement).type==='submit'&&!!input.closest('form')?.contains(e)))return undefined;
+   if(/\p{L}{2}/u.test(words)&&!sendLabel(words)&&!sendName(namesOf(e))&&!((e as HTMLButtonElement).type==='submit'&&!!chatForm(input)?.contains(e)))return undefined;
    const p=stableSelector(e);
    return p.unique?{selector:p.selector,evidence:'the only actionable button in the message composer (after typing)'}:undefined;
   }

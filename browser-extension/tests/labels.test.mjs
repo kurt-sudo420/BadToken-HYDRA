@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {plainLabel,newChatLabel,newChatName,sendLabel,sendName,fieldPurpose,launcherLabel,launcherName,confirmLabel} from '../src/lib/labels.ts';
+import {plainLabel,newChatLabel,newChatName,otherDeed,sendLabel,sendName,fieldPurpose,launcherLabel,launcherName,confirmLabel} from '../src/lib/labels.ts';
 
 const starts=l=>(newChatLabel(l)?.score??0)>=60;
 
@@ -34,7 +34,11 @@ test('Send is recognised by label, by language and by the developer’s name for
  for(const l of ['Send','Send message','Submit','Send prompt','Ask','Enviar','Envoyer','Senden','Nachricht senden','Invia','Отправить','发送','送信','보내기'])assert.equal(sendLabel(l)?.score,60,l);
  for(const l of ['Send feedback','Send invite','Resend code','Submit review','Attach','Stop',''])assert.ok((sendLabel(l)?.score??0)<60,l);
  for(const n of ['chat-submit','chat-input-send-button','cs-button--send','sendButton','rcb-send-button','react-chatbot-kit-chat-btn-send'])assert.ok(sendName(n),n);
- for(const n of ['sender','resend','newsletter-submit','search-submit','subscribe-send','submitted'])assert.ok(!sendName(n),n);
+ for(const n of ['sender','resend','newsletter-submit','search-submit','subscribe-send','submitted','submit-order','order-submit-btn','payment_send','poll-submit','contact-submit'])assert.ok(!sendName(n),n);
+ // What orders, pays, books or votes is never the chat's Send, in no way of finding it.
+ for(const l of ['Submit order','Submit payment','Place order','Buy now','Pay now','Send money','Checkout','Add to cart','Book now','Send application','Submit vote','Sign up','Jetzt kaufen','Zahlungspflichtig bestellen','Passer la commande','Comprar ahora','Acquista','Оформить заказ','立即购买','注文する']){assert.ok(otherDeed(l),l);assert.equal(sendLabel(l),undefined,l);}
+ for(const l of ['Send','Send message','Ask','Submit question','Senden','Envoyer','发送','Reorder list','Border','Playback','Bookmark'])assert.ok(!otherDeed(l),l);
+ for(const n of ['border-send','order-2 send-button','chat-submit'])assert.ok(sendName(n),n); // class names of the layout
 });
 
 test('a field’s label says whether it is a place to write to a chatbot',()=>{

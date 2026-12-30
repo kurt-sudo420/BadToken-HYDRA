@@ -7,7 +7,7 @@ import {isPending,endsLikeASentence} from '../lib/pending.ts';
 import {bindAdapter} from '../lib/profile.ts';
 import type {Check} from '../lib/preflight.ts';
 import {deepQuery,visible,outermost,deepText,deepInnerText,frameDocument,validSelector,stableSelector,type Root} from './selectors.ts';
-import {discover} from './discovery.ts';
+import {chatForm,discover} from './discovery.ts';
 import {confirmLabel} from '../lib/labels.ts';
 import {startPicker,stopPicker,preview,type PickRole} from './picker.ts';
 import {learn} from './learn.ts';
@@ -404,7 +404,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   input.dispatchEvent(new win.KeyboardEvent('keypress',{...init,charCode:13} as KeyboardEventInit));
   input.dispatchEvent(new win.KeyboardEvent('keyup',init));
   // A single-line input in a form submits on Enter natively; synthetic keys do not, so submit its form.
-  const form=(input as HTMLInputElement).form;
+  const form=chatForm(input);
   if(allowed&&input.tagName==='INPUT'&&form)submitForm(form);
  }
  // Submits a form the way the page's own script handles it. A form that no script handles would make the
@@ -423,7 +423,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  // prompt can never be sent twice. Returns the step taken, or '' when none is left.
  let trustedKeyProblem='';
  async function enterFallback(input:HTMLElement,tried:string[]):Promise<string>{
-  const form=input.closest('form');
+  const form=chatForm(input);
   if(form&&input.tagName!=='INPUT'&&!tried.includes('form')){tried.push('form');submitForm(form);return 'form';}
   if(!tried.includes('trusted-key')){
    tried.push('trusted-key');input.focus();

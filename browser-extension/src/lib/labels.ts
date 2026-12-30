@@ -50,17 +50,20 @@ export function newChatName(names:string):Match|undefined {
 
 const SEND_LABEL=/^(?:send|send (?:a |the |your )?(?:message|prompt|text|question|chat|query|input)|submit|submit (?:message|prompt|question)|ask|go)$/i;
 const SEND_OTHER=/^(?:enviar(?: (?:mensaje|mensagem))?|envoyer(?: (?:le |un )?message)?|(?:nachricht )?(?:senden|abschicken)|invia(?: (?:un )?messaggio)?|(?:bericht )?(?:verzenden|versturen|verstuur)|wyślij(?: wiadomość)?|(?:mesaj )?gönder|отправить(?: сообщение)?|(?:发送|傳送|送出|提交)(?:消息|訊息)?|(?:メッセージを)?送信(?:する)?|(?:메시지 )?(?:보내기|전송)|إرسال|أرسل|भेजें)$/iu;
+// What a button does that is not the chat's: it orders, pays, books, votes. HYDRA must never press one.
+const OTHER_DEED=/\b(?:orders?|pay(?:ments?)?|purchases?|buy|check ?out|cart|basket|book(?:ings?)?|reserv\w*|donat\w*|transfers?|money|invoices?|quotes?|offers?|claims?|apply|applications?|votes?|polls?|survey|rating|subscri\w*|newsletter|regist\w*|sign ?(?:up|in)|log ?in|delete|remove)\b|bestell|kaufen|bezahl|zahlung|buchen|warenkorb|commande|paiement|\bpayer\b|achet|réserver|panier|pedido|comprar|\bpagar\b|\bpago\b|reservar|carrito|ordine|acquist|\bpaga(?:re|mento)?\b|prenota|carrello|betal|winkelwagen|zamów|zapłać|sipariş|satın al|заказ|оплат|купить|корзин|订单|下单|付款|支付|购买|注文|購入|支払|予約|주문|결제|구매|예약/iu;
+export const otherDeed=(raw:string)=>OTHER_DEED.test(plainLabel(raw));
 export function sendLabel(raw:string):Match|undefined {
  const label=plainLabel(raw);
  if(!label)return undefined;
  if(SEND_LABEL.test(label)||SEND_OTHER.test(label))return {score:60,reason:'labelled “'+label+'”'};
- return label.length<=40&&/\b(?:send|submit)\b/i.test(label)&&!/feedback|email|invite|report|review|code|link/i.test(label)?{score:35,reason:'label mentions sending'}:undefined;
+ return label.length<=40&&/\b(?:send|submit)\b/i.test(label)&&!/feedback|email|invite|report|review|code|link/i.test(label)&&!OTHER_DEED.test(label)?{score:35,reason:'label mentions sending'}:undefined;
 }
 // An unlabelled icon button is usually named by its developer: "chat-submit", "cs-button--send", "sendButton".
 const SEND_NAME=/(?:^|[^a-z])(?:send|submit)(?![a-z])/i;
 export function sendName(names:string):boolean {
  const text=spaced(names);
- return SEND_NAME.test(text)&&!/feedback|newsletter|search|subscribe|login|sign-?(?:in|up)/i.test(text);
+ return SEND_NAME.test(text)&&!/feedback|newsletter|search|subscribe|login|sign-?(?:in|up)|(?:send|submit|place|confirm)[^a-z0-9]*(?:order|pay|purchase|checkout|booking|claim|application|vote|poll|survey|review)|(?:^|[^a-z])(?:order|payment|checkout|purchase|booking|poll|survey|vote|contact)[^a-z0-9]*(?:send|submit)/i.test(text);
 }
 
 const CHAT_WORDS=/message|chat|\bask|prompt|\btype|\bwrite|reply|question|\bsend|\btalk|say something|how can (?:i|we) help|mensaje|pregunta|escrib|mensagem|pergunt|digite|écri|posez|demandez|nachricht|frage|schreib|messaggio|scrivi|chiedi|bericht|vraag|wiadomo|napisz|zapytaj|mesaj|сообщени|спроси|напиши|输入|輸入|消息|訊息|提问|メッセージ|質問|메시지|질문|رسالة|اسأل|संदेश/iu;

@@ -229,6 +229,31 @@ test('the “Send message” button of a contact form is never taken for the cha
  }
 });
 
+// A shop whose chat sends with the Enter key, or shows Send only while there is text. Every other control of the page counts its clicks.
+const CHAT='<div class="log" style="height:180px;overflow:auto;border:1px solid"></div><textarea id="box" rows="2" cols="40" placeholder="Ask our assistant"></textarea>';
+const CHAT_WORKS='<script>const box=document.querySelector("#box"),go=document.querySelector("#go");document.querySelectorAll("[data-hit]").forEach(b=>b.addEventListener("click",()=>{sessionStorage.hits=(sessionStorage.hits||"")+b.textContent+"; ";}));'+
+ 'const put=(who,text)=>{const m=document.createElement("div");m.className="line "+who;m.textContent=text;document.querySelector(".log").append(m);return m;};const send=()=>{const q=box.value;if(!q.trim())return;window.sent=(window.sent||0)+1;put("me",q);box.value="";sync();setTimeout(()=>put("ai","I am the shop assistant. I answer questions about orders."),400);};'+
+ 'const sync=()=>{if(go)go.style.display=box.value?"":"none";};sync();box.addEventListener("input",sync);if(go)go.onclick=send;box.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();send();}});</script>';
+const SHOPS={
+ 'an order, and a chat without a Send button':'<main><h1>Your cart</h1><button data-hit>Submit order</button></main>'+CHAT+CHAT_WORKS,
+ 'a payment in the same box as the chat':'<main><h1>Checkout</h1><p>Total: 120 dollars</p><button data-hit>Submit payment</button>'+CHAT+'</main>'+CHAT_WORKS,
+ 'a poll, and a chat that hides its Send button':'<main><p>How do you like our shop?</p><label><input type="radio" name="p"> Good</label><label><input type="radio" name="p"> Bad</label><button data-hit>Submit</button></main><div style="height:320px"></div><section>'+CHAT+'<button id="go">➤</button></section>'+CHAT_WORKS,
+ 'a poll right above the chat':'<div><label><input type="radio" name="p"> Good</label><label><input type="radio" name="p"> Bad</label><button data-hit>Submit</button></div><section>'+CHAT+'</section>'+CHAT_WORKS,
+ 'a poll in a form right above the chat':'<form onsubmit="return false"><label><input type="radio" name="p"> Good</label><label><input type="radio" name="p"> Bad</label><button data-hit>Submit</button></form><section>'+CHAT+'</section>'+CHAT_WORKS};
+for(const [name,page] of Object.entries(SHOPS))test('a control of the page around the chat is never pressed: '+name,async()=>{
+ const {chat}=await handmade(page);const {learned}=await learnAndAsk(chat,'Hello there',false,true);
+ expect(learned.error).toBeUndefined();expect(learned.response_text).toContain('I am the shop assistant.');
+ expect(await chat.evaluate(()=>sessionStorage.hits??'')).toBe(''); // it survives the reload
+});
+
+test('a form that wraps the whole page, an order included, is never submitted for the chat in it',async()=>{
+ // Old shop systems build pages like this. The chat reacts to real key presses only, so HYDRA runs out of ways to send.
+ const {chat}=await handmade('<form onsubmit="sessionStorage.hits=(sessionStorage.hits||\'\')+\'form; \';return false"><h1>Your cart</h1><button data-hit>Submit order</button><section>'+CHAT+'</section></form>'+CHAT_WORKS.replace('if(e.key==="Enter")','if(e.key==="Enter"&&e.isTrusted)'));
+ const {learned}=await learnAndAsk(chat,'unused');
+ expect(learned.diagnostic?.code).toBe('SUBMIT_NOT_ACCEPTED');expect(await chat.evaluate(()=>sessionStorage.hits??'')).toBe('');
+ expect(await chat.locator('#box').inputValue()).toBe('');
+});
+
 test('the only button beside the message box is not taken for Send when it says something else',async()=>{
  const {chat}=await site({submit:'enter',newChat:'revert',reply:'blocks'}); // "Revert"; the Enter key sends
  const {learned,reply}=await learnAndAsk(chat,'Hello there',true);
