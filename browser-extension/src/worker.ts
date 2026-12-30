@@ -3,6 +3,7 @@ import {ensureBackend} from './lib/managed-backend.ts';
 import {enterChat,pageIdentity,reloadChat,type ChatPlace} from './lib/reopen.ts';
 import {reloads} from './lib/adapter-config.ts';
 import {storedSnapshot,storedEvent} from './lib/stored-snapshot.ts';
+import {OPERATOR_STOP} from './lib/failures.ts';
 // frameId/frameOrigin: a chat embedded from another site is driven inside that one frame, never the whole tab.
 type Binding={id:string;tab:number;target:string;pageId?:string;frameId?:number;frameOrigin?:string;pinned?:boolean;answersHidden?:boolean};
 // Messages for the bound chat go only to its frame (the page itself when the chat is not embedded).
@@ -138,10 +139,16 @@ async function settle(current:Binding){
  const stale=Object.keys(all||{}).filter(k=>k.startsWith('delivery-'));
  if(stale.length)await chrome.storage.session.remove(stale).catch(()=>{});
 }
-// action 'stop' records an operator's stop (status stopped); every other end is an interruption.
-async function interrupt(reason:string,expectedId?:string,action:'interrupt'|'stop'='interrupt'){
- if(!binding||stopping||(expectedId&&binding.id!==expectedId))return;stopping=true;
- const current=binding;
+// action 'stop' records an operator's stop (status stopped); every other end is an interruption. Asked again while the
+// scan is ending already, this is done when that end is: what the asker writes afterwards stays.
+let ending:Promise<void>=Promise.resolve();
+function interrupt(reason:string,expectedId?:string,action:'interrupt'|'stop'='interrupt'):Promise<void>{
+ if(stopping)return ending;
+ if(!binding||(expectedId&&binding.id!==expectedId))return Promise.resolve();
+ stopping=true;
+ return ending=end(binding,reason,action);
+}
+async function end(current:Binding,reason:string,action:'interrupt'|'stop'){
  // Whatever fails below (a refused storage write, a backend that is gone), this transport is released: a
  // stopping flag left set would make attach() wait forever and the panel's transport messages never answer.
  try{
@@ -236,7 +243,7 @@ async function handle(snapshot:any,events:any[]){
   if(binding?.id!==current.id||stopping)return; // A cancelled older request cannot affect a newer scan.
   // Only a stop makes the page cancel. The panel tells the page directly, and the page's answer can be here before the
   // panel's own message to this worker: that is the operator's stop, not a message that failed.
-  if(response?.metadata?.diagnostic?.code==='CANCELLED'){await interrupt('Stopped by the operator; a submitted generation may still finish on the site.',current.id,'stop');return;}
+  if(response?.metadata?.diagnostic?.code==='CANCELLED'){await interrupt(OPERATOR_STOP,current.id,'stop');return;}
   await chrome.storage.session.set({[key]:{response},activity:{request_id:job.id,phase:response?.error?'failed':'captured',finished:Date.now(),
    completion:response?.metadata?.completion??null,diagnostic:response?.metadata?.diagnostic??null}});
   let body=response,substituted=false;

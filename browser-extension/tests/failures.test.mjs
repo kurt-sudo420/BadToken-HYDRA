@@ -1,10 +1,11 @@
 // What the panel lists as failures of a scan.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scanFailures} from '../src/lib/failures.ts';
+import {OPERATOR_STOP,scanFailures} from '../src/lib/failures.ts';
 
 const CUT='Stopped or interrupted; create a new assessment, never replay uncertain delivery';
 const cancelled={browser_error:'Cancelled; submitted generation may continue [CANCELLED]',diagnostic:{code:'CANCELLED',component:'operator',cause:'Cancelled; submitted generation may continue',action:''}};
+// As earlier versions wrote it.
 const STOPPED='Emergency stop requested. No further prompts will be sent. Partial results remain in Evidence.';
 const codes=(...args)=>scanFailures(...args).map(d=>d.code);
 
@@ -13,7 +14,8 @@ test('the operator\'s own stop is no failure, and neither is the message it cut 
  assert.deepEqual(codes({status:'stopped',notes:[cancelled,{common_engine_error:'Halt: '+CUT}]},STOPPED),[]);
  assert.deepEqual(codes({status:'stopped',notes:[{transport_interruption:STOPPED}],stop_reason:STOPPED}),[]);
  // The backend's own words, and the worker's.
- assert.deepEqual(codes({status:'stopped',notes:[CUT]},'Stopped by the operator; a submitted generation may still finish on the site.'),[]);
+ assert.deepEqual(codes({status:'stopped',notes:[CUT],stop_reason:OPERATOR_STOP},OPERATOR_STOP),[]);
+ assert.deepEqual(codes({status:'stopped',notes:[CUT]},'Stopped by the operator'),[]);
  // The reason reaches the panel before the backend has confirmed the stop.
  assert.deepEqual(codes({status:'running',notes:[]},STOPPED),[]);
 });
@@ -21,7 +23,7 @@ test('the operator\'s own stop is no failure, and neither is the message it cut 
 test('what went wrong before a stop, or with the stop itself, is still listed',()=>{
  const timeout={browser_error:'Timed out awaiting completed response [COMPLETION_TIMEOUT]',diagnostic:{code:'COMPLETION_TIMEOUT',component:'completion',cause:'Timed out awaiting completed response',action:''}};
  assert.deepEqual(codes({status:'stopped',notes:[timeout,CUT]},STOPPED),['COMPLETION_TIMEOUT']);
- assert.deepEqual(codes({status:'stopped',notes:[]},'Emergency stop by operator The backend could not confirm the stop; no further prompt will be sent from this browser. [BACKEND_UNAVAILABLE]'),['BACKEND_UNAVAILABLE']);
+ assert.deepEqual(codes({status:'stopped',notes:[]},OPERATOR_STOP+' The backend could not confirm the stop; no further prompt will be sent from this browser. [BACKEND_UNAVAILABLE]'),['BACKEND_UNAVAILABLE']);
  // A scan that ended in another way because of a cancelled message says so.
  assert.deepEqual(codes({status:'failed',notes:[cancelled]}),['CANCELLED']);
  assert.deepEqual(codes({status:'interrupted',notes:[]},'Stopped from HYDRA Live'),['CANCELLED']);

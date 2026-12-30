@@ -19,7 +19,7 @@ import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
 import {HandoffList,type Handoff} from './panel/handoff.tsx';
 import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
 import {paceNote,resultSummary} from './lib/result-summary.ts';
-import {scanFailures} from './lib/failures.ts';
+import {OPERATOR_STOP,scanFailures} from './lib/failures.ts';
 import {PHASES,describeTest,liveFor,tileWindows,verifiedCount,replyText,resultLabel,engineName,byUrgency} from './lib/live-view.ts';
 import {RenderedList} from './panel/rendered-list.tsx';
 import {effectiveSnapshot,pairingBlocked,restorePlan} from './lib/session.ts';
@@ -632,13 +632,14 @@ function App(){
   try{
    // The worker first: it unbinds the tab, cancels the page and records the operator's stop with the backend,
    // so no further prompt is sent even while the steps below wait. Sent first, awaited last.
-   const dropped=chrome.runtime.sendMessage({type:'transport-stop',action:'stop',reason:'Emergency stop by operator; a submitted generation may still finish on the site.'}).catch(()=>{});
+   const dropped=chrome.runtime.sendMessage({type:'transport-stop',action:'stop',reason:OPERATOR_STOP}).catch(()=>{});
    if(tab!==undefined)await chrome.tabs.sendMessage(tab,{type:'cancel',scan_id:scan?.id}).catch(()=>{});
    // Also stopped directly (the worker's call may still be waiting); a scan already stopped answers as such.
    // A short timeout: a hung backend must not hold up the stop. With the backend down the worker's stop stands.
-   try{setScan(await api('/api/scans/'+scan.id+'/stop',{},3000));}catch{/* backend unreachable: the worker already dropped the transport */}
+   try{setScan(await api('/api/scans/'+scan.id+'/stop',{reason:OPERATOR_STOP},3000));}catch{/* backend unreachable: the worker already dropped the transport */}
    await dropped;
-   setRecovery('Emergency stop requested. No further prompts will be sent. Partial results remain in Evidence.');
+   // The worker may have said more: that the backend could not confirm the stop.
+   setRecovery(said=>said.startsWith(OPERATOR_STOP)?said:OPERATOR_STOP);
   }finally{stopping.current=false;}
  }
  async function report(format:string,view=false){if(view){await chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html')+'?scan='+scan.id+'&port='+port});return;}const r=await fetch(httpBase(port)+'/api/scans/'+scan.id+'/report?format='+format,{headers:{Authorization:'Bearer '+token}});if(!r.ok)throw new HydraError('BACKEND_REJECTED',await r.text());const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='hydra-'+scan.id+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}

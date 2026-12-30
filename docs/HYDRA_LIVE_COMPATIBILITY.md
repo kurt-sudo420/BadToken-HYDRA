@@ -112,6 +112,8 @@ Explicit per-origin authorization (local and backend), origin-bound adapters, re
 | `tests/browser/real-world.spec.ts` | the one-click start on the behaviors of §10, with submission counts, including the cases that must not start a scan |
 | `tests/browser/real-world-setup.spec.ts` | what the setup learns on the pages of §10.2: which control sends, which element is the reply, and when it is finished |
 | `tests/browser/hidden.spec.ts` | a chat whose tab is really behind another one (§10.3): replies drawn frame by frame, a bubble that opens only in view, chats that keep writing |
+| `tests/browser/side-panel.spec.ts` | the one-click start, closing and reopening the panel, and Stop in Chrome's real side panel; the other tests open the panel in a tab |
+| `tests/browser/stop.spec.ts` | Stop and Cancel setup at awkward moments: nothing more is sent, whichever of page, worker and backend hears of it first |
 | `tests/browser/ui.spec.ts` | real panel + worker + backend: discovery, calibration, preflight, greeting scan to confirmed finding, operator review, profile export/import/origin binding, bad token, reset failure, emergency stop, backend down, backend disconnect mid-scan |
 | `tests/test_browser_lifecycle.py` | engine with greetings, observed evidence, greeting-matched answers, reset-failure diagnostics, adapter schema and origin binding, timeouts, preflight, reviews (live and archived), launcher, fixture routes |
 | existing suites | unchanged behavior: 10/100-request budgets, pause/resume/stop, closed panel delivery, reload and worker-restart interruption, website discovery, frames, shadow DOM, native frameworks |

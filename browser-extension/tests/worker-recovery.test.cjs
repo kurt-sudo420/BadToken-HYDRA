@@ -189,10 +189,25 @@ test('a page that was cancelled before the stop reached the worker ends the scan
  vm.runInContext("token='t';presenceAt=Date.now();binding={id:'scan1',tab:1,target:'https://chat.test/'}",w.context);
  await vm.runInContext("handle({id:'scan1',status:'running',pending:{id:'r1'}},[])",w.context);
  assert.deepEqual(calls,['POST /api/scans/scan1/stop'],'the stop is recorded; no failed answer is posted');
- assert.equal(w.store.scan.status,'stopped');
+ assert.equal(w.store.scan.status,'stopped');assert.match(w.store.recovery,/^Stopped by the operator/);
  // The panel's own message, which arrives now, finds nothing left to stop.
  assert.equal((await w.panel({type:'transport-stop',action:'stop',reason:'Emergency stop by operator'})).ok,true);
  assert.deepEqual(calls,['POST /api/scans/scan1/stop']);
+});
+
+test('a stop that is asked for while the scan is ending already waits for that end',async()=>{
+ // Otherwise the panel would write its notice first, and the reason that the worker stores would take its place.
+ let confirm;const w=worker({tabStatus:()=>'complete',
+  sendMessage:m=>m.type==='request'?{request_id:m.job.id,text:'',error:'x [CANCELLED]',metadata:{diagnostic:{code:'CANCELLED',cause:'x'}}}:{},
+  fetch:async()=>{await new Promise(r=>{confirm=r;});return {ok:true,json:async()=>({id:'scan1',status:'stopped'})};}});
+ await vm.runInContext('initialized',w.context);
+ vm.runInContext("token='t';presenceAt=Date.now();binding={id:'scan1',tab:1,target:'https://chat.test/'}",w.context);
+ const handled=vm.runInContext("handle({id:'scan1',status:'running',pending:{id:'r1'}},[])",w.context);
+ while(!confirm)await wait(1);
+ let answered=false;const asked=w.panel({type:'transport-stop',action:'stop',reason:'Emergency stop by operator'}).then(()=>{answered=true;});
+ await wait(30);assert.equal(answered,false);
+ confirm();await Promise.all([handled,asked]);
+ assert.equal(w.store.scan.status,'stopped');assert.equal(vm.runInContext('stopping',w.context),false);
 });
 
 test('requests and cancels name their scan, so that the page can refuse a message that comes after the stop',async()=>{

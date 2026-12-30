@@ -1,6 +1,6 @@
 // Shared Playwright helpers. Every website here is synthetic and served by route interception;
 // no public chatbot is contacted.
-import {chromium,expect,type BrowserContext,type Worker} from '@playwright/test';
+import {chromium,expect,type BrowserContext,type Page,type Worker} from '@playwright/test';
 import {spawn,type ChildProcess} from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -18,7 +18,7 @@ export const api=async(p:string,body?:unknown)=>{const r=await fetch(API+'/api'+
 export const SERVER_STDIO=['ignore','ignore','pipe'] as ['ignore','ignore','pipe'];
 export const LAB_HTML=fs.readFile(path.join(root,'badtoken/browser/lab/chat-lab.html'),'utf8');
 
-export async function launch(prefix:string,hosts:string[]=['https://chat.hydra.test/*'],mutate?:(m:any)=>void){
+export async function launch(prefix:string,hosts:string[]=['https://chat.hydra.test/*'],mutate?:(m:any)=>void,args:string[]=[]){
  await fs.mkdir(path.join(root,'tmp'),{recursive:true});
  const temp=await fs.mkdtemp(path.join(root,'tmp/'+prefix+'-')),extension=path.join(temp,'extension');
  await fs.cp(process.env.HYDRA_EXTENSION_DIST||path.resolve('dist'),extension,{recursive:true});
@@ -27,11 +27,29 @@ export async function launch(prefix:string,hosts:string[]=['https://chat.hydra.t
  manifest.host_permissions.push(...hosts);mutate?.(manifest);
  await fs.writeFile(path.join(extension,'manifest.json'),JSON.stringify(manifest));
  const context=await chromium.launchPersistentContext(path.join(temp,'profile'),{channel:process.env.HYDRA_BROWSER_CHANNEL||'chromium',headless:true,
-  args:['--disable-extensions-except='+extension,'--load-extension='+extension]});
+  args:['--disable-extensions-except='+extension,'--load-extension='+extension,...args]});
  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
  const id=new URL(worker.url()).host;
  await seedPort(worker);
  return {context,worker,id,temp};
+}
+
+// The real side panel. Playwright does not list it among the pages of a context, so a second connection finds it; the
+// browser needs the argument SIDE_PANEL for that. Everywhere else the tests open the panel in a tab, where the worker
+// ignores what it says: only a page outside the tabs may control a scan.
+export const SIDE_PANEL='--remote-debugging-port=0';
+export async function openSidePanel({context,id,temp}:{context:BrowserContext;id:string;temp:string}):Promise<Page>{
+ // Chrome opens it only after a click.
+ const opener=await context.newPage();await opener.goto('chrome-extension://'+id+'/live.html');
+ const windowId=await opener.evaluate(()=>chrome.windows.getCurrent().then(w=>w.id!));
+ await opener.evaluate(windowId=>document.addEventListener('click',()=>{void chrome.sidePanel.open({windowId});},{once:true}),windowId);
+ await opener.mouse.click(200,200);
+ const port=(await fs.readFile(path.join(temp,'profile/DevToolsActivePort'),'utf8')).split('\n')[0];
+ const browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
+ let panel:Page|undefined;
+ await expect.poll(()=>{panel=browser.contexts().flatMap(c=>c.pages()).find(p=>p.url().endsWith('/panel.html'));return !!panel;},{timeout:20000}).toBe(true);
+ await opener.close();
+ return panel!;
 }
 
 export async function seedPort(worker:Worker){await worker.evaluate(port=>chrome.storage.local.set({connection:{port}}),PORT);}

@@ -66,9 +66,9 @@ starts with the repository stabilization work.
   "Submit" of a poll, or "Submit order" and "Submit payment" on a shop's page. Earlier versions took any button that
   stood alone near the message box. A comment field or a forum's reply box could also be taken for the chat, and "Reply"
   pressed. If you set up HYDRA Live on such a page, check that nothing was sent, ordered or published.
-- **HYDRA Live: Stop holds at any moment.** Pressed between two messages, it could let the next one out about a quarter of
-  a second later. Pressed during a reply, it could be recorded as a scan that failed. A stop of your own is also no
-  longer listed under **Failures**.
+- HYDRA Live: Stop also holds at any moment while the panel is open in a browser tab instead of the side panel. There it
+  could let one more message out, or record the scan as failed (3 of 100 stops; none of 260 in the side panel).
+- HYDRA Live no longer lists a stop of your own under **Failures**, and an interrupted scan always names its reason.
 - A scan that reached its time limit says so, with the time each message took, in **Activity**, **Results**, the Live
   Demo and the dashboard. It said "open Activity for the reason", and Activity showed none.
 - A scan that failed during its PyRIT part shows what went wrong on the website instead of "Unexpected error".

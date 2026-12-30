@@ -68,7 +68,7 @@ test('Stop during a reply is recorded as a stop, even where the page hears of it
   await expect.poll(()=>api('/scans/'+sid).then(s=>s.status)).not.toBe('running');
   const scan=await api('/scans/'+sid);
   expect(scan.status).toBe('stopped');expect(scan.stop_reason).toContain('Stopped by the operator');
-  await expect(panel.locator('.notice')).toContainText('No further prompts will be sent');
+  await expect(panel.locator('.notice')).toHaveText(scan.stop_reason);
   await chat.waitForTimeout(2500);expect(await submissions(chat)).toBe(1);
   expect((await api('/scans/'+sid)).status).toBe('stopped');
  }finally{await stopBackend(backend);await context.close();}

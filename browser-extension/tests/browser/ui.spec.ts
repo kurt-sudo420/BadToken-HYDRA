@@ -135,7 +135,7 @@ test('failures are explained: reset failure, bad token, backend unavailable, eme
   await panel.getByRole('button',{name:'Stop scan',exact:true}).click();
   await expect.poll(()=>api('/scans/'+sid).then(s=>s.status)).toBe('stopped');
   await chat.waitForTimeout(9000);expect((await lab(chat)).submissions).toBe(1);
-  await expect(panel.locator('.notice').filter({hasText:'Emergency stop requested'}).first()).toBeVisible();
+  await expect(panel.locator('.notice').filter({hasText:'Stopped by the operator. No further message is sent'}).first()).toBeVisible();
   // The operator's own stop is not listed as something that failed.
   await expect(panel.getByRole('heading',{name:'Live assessment stopped'})).toBeVisible();
   await expect(panel.getByRole('heading',{name:'Failures'})).toHaveCount(0);

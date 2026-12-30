@@ -1,4 +1,7 @@
 import {classify,type Diagnostic} from './diagnostics.ts';
+/** The operator's own stop: the reason that is recorded, and what the panel says. The panel and the worker both write it,
+ *  in either order. */
+export const OPERATOR_STOP='Stopped by the operator. No further message is sent; a reply already begun may still finish on the website.';
 // The note about the message that was being answered when a scan ended. It follows from the end and never explains it.
 const CUT_SHORT=/^(?:\w+: )?Stopped or interrupted; create a new assessment/;
 
