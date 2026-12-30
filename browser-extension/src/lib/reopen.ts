@@ -14,6 +14,8 @@ export async function pageIdentity(tabId:number,frameId=0):Promise<string|undefi
  return (await chrome.tabs.sendMessage(tabId,{type:'identity'},{frameId}))?.page_id;
 }
 
+// What Chrome says while a tab is between two documents: there is no page for a moment. It passes.
+const betweenPages=(e:unknown)=>/Frame with ID \d+ was removed|No frame with id|Receiving end does not exist|message channel|back\/forward cache/i.test(String((e as Error)?.message??e));
 const forget=(tabId:number,frameId:number)=>chrome.tabs.sendMessage(tabId,{type:'forget-visit'},{frameId});
 
 /** Puts HYDRA's adapter where the chat is: the page itself, or the one frame on the approved chat frame origin,
@@ -55,9 +57,14 @@ export async function reloadChat(o:{tabId:number;target:string;place:ChatPlace;b
   return tab;
  };
  const tab=await here();
- // Recognise the old document by its adapter, so it is never mistaken for the new one.
- await inject(o.tabId);
- const before=await pageIdentity(o.tabId);
+ // Recognise the old document by its adapter, so it is never mistaken for the new one. It may itself have only just
+ // begun: a New chat link that was clicked a moment ago is loading it.
+ let before:string|undefined;
+ for(const until=Date.now()+10000;;await sleep(100)){
+  try{await inject(o.tabId);before=await pageIdentity(o.tabId);break;}
+  catch(e){if(!betweenPages(e)||Date.now()>until)throw e;}
+  live();await here();
+ }
  // New chat in an embedded chat may load a new page in its frame alone.
  const frameOnly=!!o.by&&!!o.place.frame_origin;
  const chatBefore=frameOnly?await enterChat(o.tabId,o.place,5000).then(c=>pageIdentity(o.tabId,c.frameId)):undefined;
@@ -94,7 +101,7 @@ export async function reloadChat(o:{tabId:number;target:string;place:ChatPlace;b
    // While its frame changes page the chat can look closed; its button is clicked only in a page that is new.
    chat=await enterChat(o.tabId,moved?o.place:{...o.place,launcher:''},!moved?0:o.find&&!o.place.launcher?5000:10000,moved&&o.find);
    if(chat.frameId!==undefined)pageId=await pageIdentity(o.tabId,chat.frameId);
-  }catch(e){if(moved)throw e;continue;}
+  }catch(e){if(moved&&!betweenPages(e))throw e;continue;} // a page may load another one right away
   if(!moved&&(!pageId||pageId===chatBefore))continue;
   live();
   return {url:(await here()).url??o.target,pageId,frameId:chat.frameId,launcher:chat.launcher};

@@ -48,6 +48,17 @@ test('also when the conversation is only named after the # of the address',async
  assert.deepEqual(t.log,['go to https://chat.test/#/','reload https://chat.test/#/']);
 });
 
+test('a tab that is between two pages when HYDRA reaches for it is waited for, and any other refusal is not',async()=>{
+ const t=tab('https://chat.test/'),{executeScript}=chrome.scripting;let refusals=2;
+ // A New chat link was clicked just before: the page it loads is not there yet.
+ chrome.scripting.executeScript=async o=>{if(refusals-->0)throw new Error('Frame with ID 0 was removed.');return executeScript(o);};
+ const by=async()=>{t.log.push('click New chat');setTimeout(()=>{t.document++;t.adapters.clear();refusals=1;},50);};
+ assert.equal((await reloadChat({tabId:1,target:'https://chat.test/',place,by})).pageId,'document 2');
+ assert.deepEqual(t.log,['click New chat']);
+ chrome.scripting.executeScript=async()=>{throw new Error('Cannot access contents of the page. Extension manifest must request permission to access the respective host.');};
+ const began=Date.now();await assert.rejects(reloadChat({tabId:1,target:'https://chat.test/',place}),/Cannot access/);assert.ok(Date.now()-began<1000);
+});
+
 test('a page that ends up on another site is not used',async()=>{
  tab('https://chat.test/',{lands:'https://login.test/'});
  await assert.rejects(reloadChat({tabId:1,target:'https://chat.test/',place}),/ORIGIN_CHANGED/);

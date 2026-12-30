@@ -27,7 +27,9 @@ async function oneClick(chat:Page,host:string){
  return {panel,before};
 }
 async function finished(panel:Page){
- await expect(panel.getByRole('heading',{name:/Live assessment/})).toBeVisible({timeout:90000});
+ await expect(panel.getByRole('heading',{name:/Live assessment/})).toBeVisible({timeout:90000}).catch(async e=>{
+  throw new Error('No scan started. The panel says:\n'+(await panel.locator('body').innerText()).slice(0,2000),{cause:e});
+ });
  const sid=(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id;
  await expect.poll(()=>api('/scans/'+sid).then(s=>s.status),{timeout:150000,intervals:[500]}).toMatch(/completed|failed|interrupted|stopped/);
  return api('/scans/'+sid);
