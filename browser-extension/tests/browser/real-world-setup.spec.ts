@@ -129,17 +129,9 @@ test('a greeting that arrives just when the setup starts is not taken for the re
 
 // What else goes on around a chatbot on the page of a shop.
 const SHOP='I am the shop assistant. I answer questions about orders.';
-const around=(chat:Page,what:{moving?:boolean;panel?:boolean;history?:boolean;welcome?:string;quote?:boolean})=>chat.evaluate(what=>{
+const around=(chat:Page,what:{panel?:boolean;history?:boolean;welcome?:string;quote?:boolean})=>chat.evaluate(what=>{
  const put=(cls:string,style:string,text='')=>{const e=document.createElement('div');e.className=cls;e.style.cssText=style;e.textContent=text;document.body.append(e);return e;};
  const wrap=document.querySelector('.wrap')!,messages=document.querySelector('#messages')!;
- if(what.moving){
-  const clock=put('clock','position:fixed;top:4px;right:8px'),people=put('info',''),quote=put('quote','padding:6px'),logo=put('logo','position:fixed;bottom:4px;left:4px;width:30px;height:30px;background:#567');
-  document.querySelector('.wrap header')!.append(people);document.querySelector('#chat')!.before(quote);
-  const quotes=['Great boots, I would buy them again at any time. (Mia)','Fast delivery and a friendly service team. (Tom)','The tent kept us dry for two weeks in Norway. (Ada)'];let n=40,q=0;
-  const every=(ms:number,f:()=>void)=>{f();setInterval(f,ms);},turn=(t:number)=>{logo.style.transform='rotate('+Math.round(t/20)+'deg)';requestAnimationFrame(turn);};
-  every(1000,()=>{clock.textContent=new Date().toLocaleTimeString();});every(700,()=>{people.textContent=(n+=n%2?1:-1)+' people are looking at this shop right now';});
-  every(2600,()=>{quote.textContent=quotes[q++%3];});turn(0);
- }
  if(what.quote){ // rotates once, just after the message was sent
   const quote=document.createElement('div');quote.className='quote';quote.textContent='The tent kept us dry for two weeks in Norway, although it rained nearly every day. Thank you so much, we will be back for boots. (Ada)';document.querySelector('#chat')!.before(quote);
   const lab=(globalThis as any).lab,wait=setInterval(()=>{if(lab.submissions){clearInterval(wait);quote.textContent='Great boots. I have walked nine hundred kilometres in them and they still look like new. I would buy them again at any time. (Mia)';}},50);
@@ -156,7 +148,7 @@ const around=(chat:Page,what:{moving?:boolean;panel?:boolean;history?:boolean;we
 },what);
 for(const [say,params] of [[SHOP,{completion:'none'}],['I’m a bot',{completion:'busy',rerender:1}]] as const)
  test('a clock, a counter, a rotating quote and an animation do not hold up the setup, and are not taken for the reply ('+params.completion+')',async()=>{
-  const {chat}=await site({say,...params});await around(chat,{moving:true});
+  const {chat}=await site({say,moving:1,...params});
   const {learned,reply}=await learnAndAsk(chat,'Hello there');
   expect(learned.error).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');expect(learned.proposals.user?.selector).toBe('[data-role="user"]');
   expect(learned.elapsed_ms).toBeLessThan(40000); // it used to wait five minutes for the page to stand still
@@ -164,7 +156,7 @@ for(const [say,params] of [[SHOP,{completion:'none'}],['I’m a bot',{completion
  });
 
 test('what moves on the page is not taken for a reaction to a click that the site ignored: Enter is pressed, and the message goes out once',async()=>{
- const {chat}=await site({say:SHOP,completion:'busy'});await around(chat,{moving:true});
+ const {chat}=await site({say:SHOP,completion:'busy',moving:1});
  await chat.evaluate(()=>document.querySelector('#send')!.addEventListener('click',e=>e.preventDefault()));
  const {learned,reply}=await learnAndAsk(chat,'Hello there');
  expect(learned.error).toBeUndefined();expect(learned.submit).toBe('enter');expect(learned.elapsed_ms).toBeLessThan(60000);

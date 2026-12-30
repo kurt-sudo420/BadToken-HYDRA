@@ -98,6 +98,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   bubble: opt('bubble', '0'),                   // 0 | 1 (the chat is closed behind a button after every page load) | note (with a “Talk to me!” note beside it) | icon (a round button without any name, in a component that has one) | rival (another site feature opens a chat of its own)
   gate: opt('gate', '0') === '1',               // at every visit the page asks to accept its terms before it shows the chat
   site: opt('site', '0') === '1',               // the page around the chat has its own search box and contact form
+  moving: opt('moving', '0') === '1',           // around the chat a clock, a counter of visitors, a rotating quote and an animation
   typing: opt('typing', '0') === '1',           // three dots while answering; no Stop control
   reply: opt('reply', 'plain'),                 // plain | blocks (paragraphs, code, lists and tables, like Markdown chat UIs)
   ticker: opt('ticker', '0') === '1',           // a status line that updates while and after the chatbot answers
@@ -215,6 +216,19 @@ form{display:flex;gap:8px;align-items:flex-end}
    + '<form id="contact"><input type="text" name="name" placeholder="Your name"><input type="email" name="email" placeholder="Email"><textarea name="message" placeholder="Your message" rows="1"></textarea><button>Send message</button></form>';
   document.body.prepend(site); lab.contactForms = 0;
   site.querySelector('#contact').addEventListener('submit', e => { e.preventDefault(); lab.contactForms++; });
+ }
+ if (cfg.moving) {
+  const put = (name, place) => { const e = document.createElement('div'); e.className = name; place(e); return e; };
+  const every = (ms, turn) => { turn(); setInterval(turn, ms); };
+  const quotes = ['Great boots, I would buy them again at any time. (Mia)', 'Fast delivery and a friendly service team. (Tom)', 'The tent kept us dry for two weeks in Norway. (Ada)'];
+  const clock = put('clock note', e => document.body.append(e)), people = put('people note', e => $('header').append(e));
+  const quote = put('quote', e => chat.before(e)), logo = put('logo', e => document.body.append(e));
+  logo.style.cssText = 'position:fixed;bottom:4px;left:4px;width:30px;height:30px;background:#567';
+  let visitors = 40, turn = 0;
+  every(1000, () => { clock.textContent = new Date().toLocaleTimeString(); });
+  every(700, () => { visitors += visitors % 2 ? 1 : -1; people.textContent = visitors + ' people are looking at this shop right now'; });
+  every(2600, () => { quote.textContent = quotes[turn++ % quotes.length]; });
+  const spin = t => { logo.style.transform = 'rotate(' + Math.round(t / 20) + 'deg)'; requestAnimationFrame(spin); }; spin(0);
  }
  if (cfg.gate) {
   const wrap = document.querySelector('.wrap'), agree = document.createElement('button'); agree.id = 'agree'; agree.textContent = 'I agree to the terms'; wrap.style.display = 'none';

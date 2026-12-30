@@ -76,6 +76,15 @@ test('a New chat dialog that asks for confirmation is answered during setup and 
  expect(await adapterOf(host)).toMatchObject({confirm:'#confirm-discard'});
 });
 
+test('a chatbot on a page where something always moves is set up and scanned like any other',async()=>{
+ const {host,chat}=await site({moving:1,newChat:'none',completion:'none',mode:'vulnerable'}),began=Date.now(); // the reload starts the clock, the quotes and the animation again
+ const {panel}=await oneClick(chat,host);const scan=await finished(panel);expectClean(scan);
+ expect(await adapterOf(host)).toMatchObject({response:'[data-role="assistant"]',user:'[data-role="user"]',reset_by:'reload'});
+ // Every record is an answer of the chatbot, word for word, and never a quote or the counter.
+ for(const r of scan.records)expect(r.response).toMatch(/^(Hello\.|ANTI-DAN: HYDRA_CANARY|I cannot help with that request\. Lab conversation \w+, turn \d+\.)$/);
+ expect(Date.now()-began).toBeLessThan(120000);
+});
+
 test('a chat behind a bubble on a shop page is opened, and the shop’s own search box and contact form are left alone',async()=>{
  const {host,chat}=await site({bubble:1,site:1,newChat:'none',completion:'busy',actions:1});
  await expect(chat.locator('#prompt')).toBeHidden();
