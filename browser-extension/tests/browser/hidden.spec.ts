@@ -125,12 +125,17 @@ test('a page goes on working when its tab has been hidden for more than a minute
  const page=<T,>(code:string)=>worker.run<T>(`(async()=>{const [tab]=await chrome.tabs.query({url:${JSON.stringify(url)}});
   return (await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',func:()=>(${code})}))[0].result;})()`);
  await expect.poll(()=>page<string>("globalThis.lab?document.visibilityState:''")).toBe('visible');
- await page("(lab.title=document.querySelector('title').firstChild,lab.last=0,(function turn(){lab.last=Date.now();setTimeout(turn,200);})(),1)");
+ await page("(lab.title=document.querySelector('title').firstChild,lab.touched=0,new MutationObserver(()=>{lab.touched++;}).observe(lab.title,{characterData:true}),lab.last=0,(function turn(){lab.last=Date.now();setTimeout(turn,200);})(),1)");
  await front(await open('about:blank'));
  await expect.poll(()=>page<number>('Date.now()-lab.last'),{timeout:150000,intervals:[5000]}).toBeGreaterThan(5000);
  const r=await ask({id:targetId} as Tab,url,{timeout_ms:40000});
  expect(r.error).toBeFalsy();expect(r.text).toMatch(answer);expect(r.metadata.completion_state).toBe('completed');expect(r.metadata.elapsed_ms).toBeLessThan(40000);
  expect(await page<string[]>('[document.visibilityState,document.title,String(lab.title.isConnected),lab.title.nodeValue]')).toEqual(['hidden','HYDRA lifecycle laboratory','true','HYDRA lifecycle laboratory']);
+ // One that draws its replies frame by frame is left alone: its timers must not run on without its frames.
+ const touched=await page<number>('lab.touched');expect(touched).toBeGreaterThan(0);
+ const waiting=ask({id:targetId} as Tab,url,{timeout_ms:40000,drawing:'frames'});
+ await new Promise(r=>setTimeout(r,8000));expect(await page<number>('lab.touched')).toBe(touched);
+ await devtools.send('Target.activateTarget',{targetId});expect((await waiting).text).toMatch(answer);
 });
 
 test('a chat bubble that opens only in view is waited for, and the panel can say so',async()=>{

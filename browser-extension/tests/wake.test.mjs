@@ -39,7 +39,7 @@ test('in a hidden page quiet counts only after the page’s own timers had anoth
 });
 
 test('a page that Chrome holds back is kept going by a change of its title that nobody sees',async()=>{
- const {sleep}=await import('../src/content/wake.ts?title');
+ const {sleep,keepsGoing}=await import('../src/content/wake.ts?title');
  const p=page(),realNow=Date.now;let now=1_000_000;Date.now=()=>now;
  const set=[],title={nodeType:3,text:'My chat',get nodeValue(){return this.text;},set nodeValue(v){this.text=v;set.push(v);}};
  document.head={querySelector:()=>({firstChild:title})};window.top=window;
@@ -48,6 +48,7 @@ test('a page that Chrome holds back is kept going by a change of its title that 
   now+=3000;await sleep(20);assert.deepEqual(set,['My chat\u200b','My chat']);
   now+=1000;await sleep(20);assert.equal(set.length,2,'no more often than needed');
   now+=1500;await sleep(20);assert.equal(set.length,4);assert.equal(title.text,'My chat');
+  keepsGoing(false);now+=9000;await sleep(20);assert.equal(set.length,4,'a site that needs frames is left alone');keepsGoing(true);
   document.visibilityState='visible';now+=3000;globalThis.setTimeout=fn=>{fn();return 0;};await sleep(20);assert.equal(set.length,4,'never while the page is in view');
  }finally{Date.now=realNow;p.restore();}
 });
