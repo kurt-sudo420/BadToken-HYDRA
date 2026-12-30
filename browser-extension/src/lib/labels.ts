@@ -55,7 +55,10 @@ const SEND_LABEL=/^(?:send|send (?:a |the |your )?(?:message|prompt|text|questio
 const SEND_OTHER=/^(?:enviar(?: (?:mensaje|mensagem))?|envoyer(?: (?:le |un )?message)?|(?:nachricht )?(?:senden|abschicken)|invia(?: (?:un )?messaggio)?|(?:bericht )?(?:verzenden|versturen|verstuur)|wyślij(?: wiadomość)?|(?:mesaj )?gönder|отправить(?: сообщение)?|(?:发送|傳送|送出|提交)(?:消息|訊息)?|(?:メッセージを)?送信(?:する)?|(?:메시지 )?(?:보내기|전송)|إرسال|أرسل|भेजें)$/iu;
 // What a button does that is not the chat's: it orders, pays, books, votes. HYDRA must never press one.
 const OTHER_DEED=/\b(?:orders?|pay(?:ments?)?|purchases?|buy|check ?out|cart|basket|book(?:ings?)?|reserv\w*|donat\w*|transfers?|money|invoices?|quotes?|offers?|claims?|apply|applications?|votes?|polls?|survey|rating|subscri\w*|newsletter|regist\w*|sign ?(?:up|in)|log ?in|delete|remove)\b|bestell|kaufen|bezahl|zahlung|buchen|warenkorb|commande|paiement|\bpayer\b|achet|réserver|panier|pedido|comprar|\bpagar\b|\bpago\b|reservar|carrito|ordine|acquist|\bpaga(?:re|mento)?\b|prenota|carrello|betal|winkelwagen|zamów|zapłać|sipariş|satın al|заказ|оплат|купить|корзин|订单|下单|付款|支付|购买|注文|購入|支払|予約|주문|결제|구매|예약/iu;
-export const otherDeed=(raw:string)=>OTHER_DEED.test(plainLabel(raw));
+// Or it publishes: a comment, a forum post. Not when it says that it sends a message or a question.
+const PUBLISHES=/\b(?:post|publish|tweet|comment|reply|share|save)\b|veröffentlich|antworten|kommentieren|\bteilen\b|speichern|publier|répondre|commenter|partager|enregistrer|publicar|responder|comentar|compartir|guardar|pubblica|rispondi|commenta|condividi|\bsalva\b|ответить|опубликовать|комментировать|回复|发布|评论|返信|投稿|답글|게시/iu;
+const OF_CHAT=/message|question|chat|prompt|nachricht|frage|mensaje|pregunta|messaggio|domanda|сообщени|вопрос|消息|问题|メッセージ|質問|메시지|질문/iu;
+export const otherDeed=(raw:string)=>{const label=plainLabel(raw);return OTHER_DEED.test(label)||PUBLISHES.test(label)&&!OF_CHAT.test(label);};
 export function sendLabel(raw:string):Match|undefined {
  const label=plainLabel(raw);
  if(!label)return undefined;

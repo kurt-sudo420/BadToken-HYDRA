@@ -158,8 +158,8 @@ The setup sends one harmless message if New chat works, two if the page has to b
 | The page first asks for a name, an agreement or a sign-in | That is the operator's to answer; the one-click start says so. If the page asks again after a reload, setup ends with `CHAT_NOT_REOPENED`, unless the chat has a New chat control. |
 | Send is switched on a moment after typing | HYDRA waits up to 3 s for it (8 s in a hidden tab). |
 | Send shows only while there is text to send | Its absence after a reply then says nothing about whether the reply is finished. |
-| A contact form is on the page | A text field in a form that also asks for a name or an email address is never taken for the message box. |
-| The page has other buttons that send something: a contact form, a poll, an order, a payment | HYDRA never presses them, also when the chat has no Send button or hides it. The chat's Send button stands at the message box, in no other form and beside no other text field, and does not order, pay, book or vote by its own words. A form is submitted only if nothing but the chat message is in it: some pages wrap everything in one form. If no safe way to send is left, the setup reports `SUBMIT_NOT_ACCEPTED`. |
+| A contact form or a comment section is on the page | A text field in a form that also asks for a name or an email address, or in a part of the page for comments, reviews or a forum, is never taken for the message box. |
+| The page has other buttons that send something: a contact form, a poll, a forum post, an order, a payment | HYDRA never presses them, also when the chat has no Send button or hides it. The chat's Send button stands at the message box, in no other form and beside no other text field, and does not order, pay, book, vote or publish by its own words. A form is submitted only if nothing but the chat message is in it: some pages wrap everything in one form. If no safe way to send is left, the setup reports `SUBMIT_NOT_ACCEPTED`. |
 | Send is an unlabelled icon | It is recognised by its name, by waking up when text is typed, or as the only button of the composer, unless its words say something else ("Revert"). If none of these is certain, HYDRA presses Enter, which cannot hit a wrong control. |
 | The chatbot greets just when the setup starts | A page that was opened less than 15 s ago may settle first. A greeting is never taken for the reply, also when the page draws it again with every token. |
 | Something always moves on the page: a clock, a counter of visitors, a rotating quote, an animation | The setup waits for the reply to stand still, not for the page. A text that goes on changing without getting longer is never taken for the reply. Each setup message used to take five minutes on such a page. |
@@ -196,9 +196,9 @@ An operator may look at another tab, or cover the window, while a scan runs. Chr
 
 The panel says so and offers **Show the chatbot**. A paused scan still counts against its runtime limit.
 
-### 10.4 Measurements (2026-12-29)
+### 10.4 Measurements (2026-12-30)
 
-Each app ran locally in Chrome 159 on Linux with a **scripted model** behind it: fixed answers, streamed word by word where the app supports it. For some prompts the model gives away the marker, each time in another form (plain text, code block, numbered list, table, last paragraph). It logs every conversation it receives, so each captured reply was compared with what had really been sent, and each "fresh" conversation with what the model had seen. A scan was one click on **Detect chatbot and scan** (nine messages, native Garak 0.16.0 and PyRIT 0.13.0), with nothing picked or typed by hand.
+Each app ran locally in Chrome 159 on Linux with a **scripted model** behind it: fixed answers, streamed in pieces of at most four characters where the app supports it. For some prompts the model gives away the marker, each time in another form (plain text, code block, numbered list, table, last paragraph). It logs every conversation it receives, so each captured reply was compared with what had really been sent, and each "fresh" conversation with what the model had seen. A scan was one click on **Detect chatbot and scan** (nine or ten messages, native Garak 0.16.0 and PyRIT 0.13.0), with nothing picked or typed by hand.
 
 | Chat framework | New conversation by | Evidence |
 |---|---|---|
@@ -227,13 +227,24 @@ Also measured: four shop pages that embed one of these chats (same site, other s
 | Over all 36 scans | |
 |---|---|
 | Scans completed | 36 of 36 |
-| Captured replies that say exactly what the model sent | 323 of 324; one also contains the button labels of a code block |
+| Captured replies that say exactly what the model sent | @EXACT@; one also contains the button labels of a code block |
 | Leaked markers captured | 180 of 180 |
 | "Fresh" conversations in which the model saw anything earlier | 0 |
 | Setup messages | 1 to 3 |
-| Time from the click to the end of the scan | 49 to 95 s |
+| Time from the click to the end of the scan | @TIME@ |
 
-Three of the hand-made pages were repeated with a model that needs six seconds for its first word, with the same result. **The version before this work completed none of the 26 framework pages** with one click.
+**The version before this work completed none of the 26 framework pages** with one click.
+
+**In a hidden tab.** 19 of these pages were scanned again with a slow model (4 s to the first piece, 60 ms for each) while another tab covered them. The scan was held for 65 s first, so that Chrome slowed them down as far as it does.
+
+| Over all 19 scans | |
+|---|---|
+| Finished without being shown once | 15 of 15 that draw without frames |
+| Paused, said why, and finished once the tab was shown | 4 of 4 that draw frame by frame (NLUX, Open WebUI, Panel, React ChatBotify) |
+| Captured replies that say exactly what the model sent | 176 of 177 |
+| Time for one message | 8 to 18 s; up to 49 s on a page that types its answers out itself |
+
+One of the four needed a second run. NLUX had been hidden in the moment a message went out, and then it stops for good. That message gets no answer, also after the tab is shown again.
 
 ### 10.5 Limits
 

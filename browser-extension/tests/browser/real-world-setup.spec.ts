@@ -246,6 +246,21 @@ for(const [name,page] of Object.entries(SHOPS))test('a control of the page aroun
  expect(await chat.evaluate(()=>sessionStorage.hits??'')).toBe(''); // it survives the reload
 });
 
+test('a comment field is no chat, and what would publish the test message is never pressed',async()=>{
+ const COUNT='<script>document.querySelectorAll("form").forEach(f=>f.addEventListener("submit",e=>{e.preventDefault();sessionStorage.hits=(sessionStorage.hits||"")+f.querySelector("textarea").value+"; ";}));</script>';
+ // Under an article, where a signed-in reader sees nothing but one field. The chat is still closed.
+ const blog=await handmade('<article><h1>Our tents</h1><section id="comments"><form><textarea placeholder="Write a reply…"></textarea><button>Reply</button></form></section></article>'+COUNT);await blog.chat.bringToFront();
+ const {report}:any=await worker.evaluate(async host=>{const [t]=await chrome.tabs.query({url:host+'/*'});await chrome.scripting.executeScript({target:{tabId:t.id!},files:['adapter.js']});return chrome.tabs.sendMessage(t.id!,{type:'discover'},{frameId:0});},blog.host);
+ expect(report.roles.input.status).not.toBe('selected');
+ // In a forum that does not name its field: HYDRA may take it for a chat, but its button publishes.
+ for(const button of ['Reply','Post']){
+  const {chat}=await handmade('<h1>Which tent?</h1><form><textarea placeholder="Write something…"></textarea><button>'+button+'</button></form>'+COUNT);
+  const {learned}=await learnAndAsk(chat,'unused');
+  expect(learned.diagnostic?.code).toBe('SUBMIT_NOT_ACCEPTED');expect(await chat.evaluate(()=>sessionStorage.hits??'')).toBe('');
+  expect(await chat.locator('textarea').inputValue()).toBe('');await chat.close();
+ }
+});
+
 test('“Start over” or “Clear history” somewhere else on the page is not taken for New chat, in the chat’s window it is',async()=>{
  const page=(inside:string)=>'<main><h1>Build your tent</h1><button data-hit>Start over</button><button data-hit>Clear history</button><button data-hit>New topic</button></main><div style="position:fixed;right:10px;bottom:10px;width:360px"><header>Assistant '+inside+'</header>'+CHAT+'</div>'+CHAT_WORKS;
  for(const [inside,status] of [['','missing'],['<button id="again">Restart</button>','selected']] as const){

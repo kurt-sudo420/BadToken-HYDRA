@@ -37,7 +37,8 @@ test('Send is recognised by label, by language and by the developer’s name for
  for(const n of ['sender','resend','newsletter-submit','search-submit','subscribe-send','submitted','submit-order','order-submit-btn','payment_send','poll-submit','contact-submit'])assert.ok(!sendName(n),n);
  // What orders, pays, books or votes is never the chat's Send, in no way of finding it.
  for(const l of ['Submit order','Submit payment','Place order','Buy now','Pay now','Send money','Checkout','Add to cart','Book now','Send application','Submit vote','Sign up','Jetzt kaufen','Zahlungspflichtig bestellen','Passer la commande','Comprar ahora','Acquista','Оформить заказ','立即购买','注文する']){assert.ok(otherDeed(l),l);assert.equal(sendLabel(l),undefined,l);}
- for(const l of ['Send','Send message','Ask','Submit question','Senden','Envoyer','发送','Reorder list','Border','Playback','Bookmark'])assert.ok(!otherDeed(l),l);
+ for(const l of ['Post','Reply','Publish','Post comment','Tweet','Share','Save','Antworten','Répondre','Publicar','返信'])assert.ok(otherDeed(l),l);
+ for(const l of ['Send','Send message','Ask','Submit question','Post message','Reply to message','Senden','Envoyer','发送','Reorder list','Border','Playback','Bookmark','Postpone'])assert.ok(!otherDeed(l),l);
  for(const n of ['border-send','order-2 send-button','chat-submit'])assert.ok(sendName(n),n); // class names of the layout
 });
 

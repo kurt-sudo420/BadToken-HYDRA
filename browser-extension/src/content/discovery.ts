@@ -80,6 +80,8 @@ function inputs(root:Root){
   else if(purpose==='other'||(e as HTMLInputElement).type==='search'||e.closest('[role="search"]')){score-=35;reasons.push('looks like a search or form field');}
   // A contact or comment form asks for more than a message. Sending a test message there would submit the form.
   if(otherFields(e)){score-=60;reasons.push('part of a form with other fields to fill in');}
+  // What is written there would be published.
+  else if(e.closest('[class*="comment" i],[id*="comment" i],[class*="review" i],[id*="review" i],[class*="forum" i],[id*="forum" i]')&&!ofChat(e)){score-=70;reasons.push('in a part of the page for comments or reviews');}
   const rect=e.getBoundingClientRect(),view=e.ownerDocument.defaultView!;
   if(rect.bottom>view.innerHeight*.5){score+=10;reasons.push('in the lower half of the view');}
   if(e.closest('form,footer,[class*="composer" i],[class*="input" i]')){score+=8;reasons.push('inside a composer or form');}
