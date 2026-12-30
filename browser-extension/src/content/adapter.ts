@@ -457,6 +457,9 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  // Whether this site was seen drawing a reply while the page was hidden (see the request loop).
  let drawsHidden=false;
 
+ // A site that rebuilds its messages with every token leaves only the text to recognise one by. It can get shorter, too:
+ // "1." becomes a list without its number.
+ const sameStart=(one:string,two:string)=>{const a=squash(one),b=squash(two),n=Math.min(8,a.length,b.length);return a.slice(0,n)===b.slice(0,n);};
  const clip=(t:string)=>clipEnd(t,500),squeeze=(t:string)=>t.replace(/\s+/g,' ').trim();
  const shown=(e:Element|undefined,fallback:string)=>e?deepInnerText(e):fallback;
  // How long a submission may show no effect at all before HYDRA reports that the site ignored it.
@@ -675,7 +678,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     // A reply can read like a waiting text for a moment while it streams: "ANTI", then "ANTI-DAN:", which could be the
     // name of a speaker. It is still the reply, but not finished like that. (An empty bubble is no reply yet: a site may
     // take it away again and show a waiting text or the answer in another one.)
-    const partial=pick.state==='none'&&seenReply?waiting.find(m=>m.key===replyKey||squash(shown(now.elements.get(m.key),m.text)).startsWith(squash(previous))):undefined;
+    const partial=pick.state==='none'&&seenReply?waiting.find(m=>m.key===replyKey||sameStart(shown(now.elements.get(m.key),m.text),previous)):undefined;
     if(pick.state==='none'&&seenReply&&!partial)fail('GENERATION_INTERRUPTED','Response disappeared before completion',{selector:a.response});
     const reply=pick.candidate??partial,element=reply?now.elements.get(reply.key):undefined;
     if(element){
