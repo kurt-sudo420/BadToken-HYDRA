@@ -55,8 +55,12 @@ starts with the repository stabilization work.
 - HYDRA Live waits for a Send button that is switched on a moment after typing, instead of failing with `SEND_DISABLED`.
   Where Send shows only while there is text to send and nothing shows that the chatbot is busy, a reply no longer
   waits for its whole time limit and then counts as unfinished.
-- HYDRA Live setup no longer takes a greeting that arrives at the same moment for the reply, and no longer clicks the
-  only button beside the message box when its words say something else ("Revert").
+- HYDRA Live setup works on pages where something always moves. It waited for the whole page to stand still, so with a
+  clock, an animation or a rotating quote on the page every setup message took five minutes, and a counter of visitors
+  could be taken for the reply. It also no longer gives up 1.5 s after a sign that shows only while the message is sent.
+- HYDRA Live setup no longer takes a greeting that arrives at the same moment for the reply, understands a chatbot that
+  gives the same answer twice, and no longer clicks the only button beside the message box when its words say something
+  else ("Revert").
 - A scan that reached its time limit says so, with the time each message took, in **Activity**, **Results**, the Live
   Demo and the dashboard. It said "open Activity for the reason", and Activity showed none.
 - A scan that failed during its PyRIT part shows what went wrong on the website instead of "Unexpected error".

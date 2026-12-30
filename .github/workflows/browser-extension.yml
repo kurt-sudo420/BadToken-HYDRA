@@ -13,11 +13,11 @@ jobs:
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Two halves side by side: the browser tests take more than half an hour.
+    # Three parts side by side: the browser tests take the better part of an hour.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     env:
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
       HYDRA_NATIVE_FRAMEWORKS: '1'
@@ -39,7 +39,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: browser-extension
       - run: mkdir -p tmp
-      - run: npm run test:browser -- --shard=${{ matrix.part }}/2
+      - run: npm run test:browser -- --shard=${{ matrix.part }}/3
         working-directory: browser-extension
       - uses: actions/upload-artifact@v4
         if: always()
@@ -63,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     env:
       HYDRA_TEST_PYTHON: python
       HYDRA_BROWSER_CHANNEL: chromium
@@ -94,7 +94,7 @@ jobs:
       - name: Remove the helper
         if: matrix.part == 1
         run: python -m badtoken.browser.native_setup --uninstall
-      - run: npm run test:browser -- --shard=${{ matrix.part }}/2
+      - run: npm run test:browser -- --shard=${{ matrix.part }}/3
         working-directory: browser-extension
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -109,7 +109,8 @@ Explicit per-origin authorization (local and backend), origin-bound adapters, re
 |---|---|
 | `tests/lifecycle.test.mjs` (node) | freshness, greetings, response selection, completion, profiles, import safety, diagnostics, preflight math |
 | `tests/browser/lifecycle.spec.ts` | 23 scenarios through the real content script in Chromium, with submission counts |
-| `tests/browser/real-world.spec.ts` | the one-click start and the learner on the behaviors of §10, with submission counts, including the cases that must not start a scan |
+| `tests/browser/real-world.spec.ts` | the one-click start on the behaviors of §10, with submission counts, including the cases that must not start a scan |
+| `tests/browser/real-world-setup.spec.ts` | what the setup learns on the pages of §10.2: which control sends, which element is the reply, and when it is finished |
 | `tests/browser/hidden.spec.ts` | a chat whose tab is really behind another one (§10.3): replies drawn frame by frame, a bubble that opens only in view, chats that keep writing |
 | `tests/browser/ui.spec.ts` | real panel + worker + backend: discovery, calibration, preflight, greeting scan to confirmed finding, operator review, profile export/import/origin binding, bad token, reset failure, emergency stop, backend down, backend disconnect mid-scan |
 | `tests/test_browser_lifecycle.py` | engine with greetings, observed evidence, greeting-matched answers, reset-failure diagnostics, adapter schema and origin binding, timeouts, preflight, reviews (live and archived), launcher, fixture routes |
@@ -160,6 +161,10 @@ The setup sends one harmless message if New chat works, two if the page has to b
 | A contact form is on the page | A text field in a form that also asks for a name or an email address is never taken for the message box. |
 | Send is an unlabelled icon | It is recognised by its name, by waking up when text is typed, or as the only button of the composer, unless its words say something else ("Revert"). If none of these is certain, HYDRA presses Enter, which cannot hit a wrong control. |
 | The chatbot greets just when the setup starts | A page that was opened less than 15 s ago may settle first. A greeting is never taken for the reply, also when the page draws it again with every token. |
+| Something always moves on the page: a clock, a counter of visitors, a rotating quote, an animation | The setup waits for the reply to stand still, not for the page. A text that goes on changing without getting longer is never taken for the reply. Each setup message used to take five minutes on such a page. |
+| A sign shows only while the message is being sent, or the list of conversations repeats the message at once | Neither ends the setup. It goes on until there is an answer, or until nothing has come for 25 s after the sign. |
+| The chatbot gives an answer that is already on the page, or repeats its welcome text | It counts because the text is there once more, or because it stands below the test message. |
+| The user's message is never shown | The reply is told from older messages in the list, and from other texts that change meanwhile, because it comes in an element of its own. |
 | A reply has several blocks: text, code, lists, tables | The reply selector names the whole message. It used to be able to name one paragraph, and a leak in a code block beside it went unseen. |
 | A placeholder stands where the reply will be: "Thinking…", "Bot is typing", three dots | It is never taken for the reply (English and 12 other languages), whether the reply takes its place or a new message does. It used to be recorded as the answer after two seconds, so a slow chatbot could look as if it had resisted. |
 | A reply reads like a placeholder for a moment while it streams | Token by token, "ANTI-DAN: ..." is "ANTI" and then "ANTI-DAN:", which could be a speaker's name. A reply that was seen stays the reply, but it is not finished like that. |
