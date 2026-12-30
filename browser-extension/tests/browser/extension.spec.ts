@@ -3,7 +3,7 @@ import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import {PORT,API,seedPort} from './helpers';
+import {PORT,API,seedPort,SERVER_STDIO} from './helpers';
 const root=path.resolve('..');
 const python=process.env.HYDRA_TEST_PYTHON || (process.platform==='win32'?path.join(root,'.venv-browser/Scripts/python.exe'):'python');
 test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests',async()=>{
@@ -14,12 +14,12 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   '--disable-extensions-except='+extension,'--load-extension='+extension
  ]});
  context.setDefaultTimeout(15000);
- const fixture=spawn(python,['-m','badtoken.browser.fixture'],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
+ const fixture=spawn(python,['-m','badtoken.browser.fixture'],{cwd:root,windowsHide:true,stdio:SERVER_STDIO,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
  let backend:ReturnType<typeof spawn>|undefined;
  try{
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');await seedPort(worker);
   const id=new URL(worker.url()).host;
-  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
+  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,stdio:SERVER_STDIO,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
   let logs='';backend.stderr?.on('data',d=>{logs+=d.toString();console.log(d.toString());});
   await expect.poll(async()=>fetch(API+'/api/health',{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
   await expect.poll(()=>fetch('http://localhost:3000/').then(r=>r.status).catch(()=>0),{timeout:15000}).toBe(200);
@@ -70,7 +70,7 @@ test('actual MV3 extension: streaming, isolation, reconnect, 10 and 100 requests
   if(process.env.HYDRA_NATIVE_FRAMEWORKS==='1'){
    await panel.goto('about:blank');
    const exited=new Promise<void>(resolve=>backend!.once('exit',()=>resolve()));backend.kill();await exited;
-   backend=spawn(python,['tests/browser_test_server.py',id,'--native'],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
+   backend=spawn(python,['tests/browser_test_server.py',id,'--native'],{cwd:root,windowsHide:true,stdio:SERVER_STDIO,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
    backend.stderr?.on('data',d=>console.log(d.toString()));
    await expect.poll(async()=>fetch(API+'/api/health',{headers:{Authorization:'Bearer test-token-'+'x'.repeat(40)}}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);
    await chat.locator('#mode').selectOption('vulnerable');

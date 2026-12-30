@@ -14,6 +14,8 @@ export const API='http://127.0.0.1:'+PORT;
 export const token='test-token-'+'x'.repeat(40);
 export const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
 export const api=async(p:string,body?:unknown)=>{const r=await fetch(API+'/api'+p,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json();};
+// Nobody reads a test server's standard output. A pipe nobody reads fills up after about 64 KB and freezes the server.
+export const SERVER_STDIO=['ignore','ignore','pipe'] as ['ignore','ignore','pipe'];
 export const LAB_HTML=fs.readFile(path.join(root,'badtoken/browser/lab/chat-lab.html'),'utf8');
 
 export async function launch(prefix:string,hosts:string[]=['https://chat.hydra.test/*'],mutate?:(m:any)=>void){
@@ -37,7 +39,7 @@ export async function seedPort(worker:Worker){await worker.evaluate(port=>chrome
 export async function startBackend(id:string,args:string[]=[]):Promise<ChildProcess>{
  // A leftover server on this port would answer health checks for a different extension ID.
  if(await fetch(API+'/api/health').then(()=>true,()=>false))throw new Error('Port '+PORT+' is already in use; stop the old backend or set HYDRA_TEST_PORT');
- const backend=spawn(python,['tests/browser_test_server.py',id,...args],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
+ const backend=spawn(python,['tests/browser_test_server.py',id,...args],{cwd:root,windowsHide:true,stdio:SERVER_STDIO,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
  backend.stderr?.on('data',d=>{const s=d.toString();if(!/INFO:/.test(s))console.log(s);});
  await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);
  return backend;

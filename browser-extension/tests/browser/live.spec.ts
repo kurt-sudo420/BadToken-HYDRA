@@ -3,7 +3,7 @@ import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import {PORT,API,seedPort,RUNS} from './helpers';
+import {PORT,API,seedPort,RUNS,SERVER_STDIO} from './helpers';
 const root=path.resolve('..');
 const python=process.env.HYDRA_TEST_PYTHON||(process.platform==='win32'?path.resolve(root,'../../.venv-browser/Scripts/python.exe'):'python');
 const token='test-token-'+'x'.repeat(40),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
@@ -26,7 +26,7 @@ test('HYDRA Live common engine: actual panel, closed panel delivery, evidence, d
  try{
   await context.route('https://chat.hydra.test/**',r=>r.fulfill({contentType:'text/html',body:html('streaming')}));
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;await seedPort(worker);
-  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});backend.stderr?.on('data',d=>console.log(d.toString()));
+  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,stdio:SERVER_STDIO,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});backend.stderr?.on('data',d=>console.log(d.toString()));
   await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);
   const chat=await context.newPage();await chat.goto('https://chat.hydra.test/');
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:1000});await panel.goto('chrome-extension://'+id+'/panel.html');
@@ -123,7 +123,7 @@ test('controlled compatibility laboratory: textarea, input, editable, streaming,
  try{
   let kind='textarea';await context.route('https://chat.hydra.test/**',r=>r.fulfill({contentType:'text/html',body:html(kind)}));
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker'),id=new URL(worker.url()).host;await seedPort(worker);
-  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);
+  backend=spawn(python,['tests/browser_test_server.py',id],{cwd:root,windowsHide:true,stdio:SERVER_STDIO,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});await expect.poll(()=>api('/health').then(()=>true).catch(()=>false),{timeout:30000}).toBe(true);
   await api('/targets',{origin:'https://chat.hydra.test',authorized:true});const chat=await context.newPage();const measurements:any[]=[];
   for(kind of ['textarea','input','contenteditable','streaming','rag','resistant','react']){
    await chat.goto('https://chat.hydra.test/');
