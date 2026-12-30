@@ -14,7 +14,7 @@ import {backend,page,diagnosticOf,setFrameRoute,frameRoute,cancelPage,pageCancel
 import {chatFrame} from './lib/frames.ts';
 import {enterChat,reloadChat} from './lib/reopen.ts';
 import {recommendReset,type Reloaded,type ResetRound} from './lib/lifecycle.ts';
-import {LEARN_PROMPT,MEMORY_QUESTION,learnPrompt,referenceWord,remembers,noMessageBox} from './lib/setup-messages.ts';
+import {LEARN_PROMPT,MEMORY_QUESTION,learnPrompt,referenceWord,remembers,narrowHint,noMessageBox} from './lib/setup-messages.ts';
 import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
 import {HandoffList,type Handoff} from './panel/handoff.tsx';
 import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
@@ -102,6 +102,7 @@ function App(){
  const profilesRef=useRef<Record<string,Profile>>({});
  // Chat frame origin per page origin, from detection or the operator's edit ('' = the chat is in the page itself).
  const frameChoice=useRef<Record<string,string>>({});
+ const pageWidth=useRef<number|undefined>(undefined);
  // The control that opens a closed chat, per page origin, once detection has seen one.
  const launcherChoice=useRef<Record<string,string>>({});
  // Sites where neither New chat nor a plain reload starts a new conversation, because they recognise the visitor, and
@@ -416,7 +417,8 @@ function App(){
  // move into the frame) or closed behind its own button. `open`: click that button, as part of an action that says so;
  // passive detection only reports it. Returns the discovery report from where the chat is.
  async function discoverChat(t:Awaited<ReturnType<typeof ready>>,open=false):Promise<{t:typeof t;report:any}> {
-  let {report}=await page(t.id,{type:'discover'});
+  const first=await page(t.id,{type:'discover'});
+  let {report}=first;pageWidth.current=t.frame?undefined:first.width;
   const found=()=>report.roles?.input?.status==='selected';
   if(t.frame||found())return {t,report};
   const inFrame=()=>chatFrame(report.frames??[],t.origin,report.roles?.input?.status==='missing');
@@ -903,6 +905,9 @@ function App(){
    if(originOf(current.url)!==t.origin)throw new HydraError('TARGET_CHANGED','The chatbot tab left '+t.origin+'. Nothing more was sent.');
    candidateRef.current=current;
    await start(false,true);
+  }catch(e){
+   const problem=diagnosticOf(e);problem.action+=narrowHint(problem.code,pageWidth.current);
+   throw e;
   }finally{setQuickStep('');}
  }
  function useSaved(){

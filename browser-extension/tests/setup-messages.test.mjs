@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LEARN_PROMPT,MEMORY_QUESTION,learnPrompt,referenceWord,remembers,noMessageBox} from '../src/lib/setup-messages.ts';
+import {LEARN_PROMPT,MEMORY_QUESTION,learnPrompt,referenceWord,remembers,noMessageBox,narrowHint} from '../src/lib/setup-messages.ts';
 
 test('the learning message carries a reference word only when a reload has to be checked',()=>{
  assert.equal(learnPrompt(),LEARN_PROMPT);assert.equal(learnPrompt('maple-4821'),LEARN_PROMPT+' My reference word is maple-4821.');
@@ -31,4 +31,12 @@ test('a page without an open chat is explained as such, not as several matching 
  const two=noMessageBox({status:'ambiguous',explanation:'Two similar candidates: A (80%) and B (75%).',alternatives:[{label:'A',confidence:.8},{label:'B',confidence:.75}]});
  assert.equal(two.code,'INPUT_AMBIGUOUS');assert.match(two.cause,/Two similar candidates/);
  for(const m of [closed,shop,two])assert.match(m.cause,/Nothing was sent\.$/);
+});
+
+test('a narrow page is named where part of the chat was not found, and nowhere else',()=>{
+ assert.match(narrowHint('INPUT_NOT_FOUND',600),/only 600 pixels wide here.*make the window wider/);
+ for(const code of ['SEND_AMBIGUOUS','RESET_NOT_FOUND','RESET_RETAINED_HISTORY','RESET_NOT_ISOLATED','CHAT_NOT_REOPENED'])assert.ok(narrowHint(code,767),code);
+ // Wide enough, unknown, or a failure that no other width would change.
+ assert.equal(narrowHint('INPUT_NOT_FOUND',768),'');assert.equal(narrowHint('INPUT_NOT_FOUND'),'');
+ for(const code of ['BACKEND_UNAVAILABLE','COMPLETION_TIMEOUT','CANCELLED','DRAFT_PRESENT'])assert.equal(narrowHint(code,600),'',code);
 });

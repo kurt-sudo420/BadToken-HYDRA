@@ -963,7 +963,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   if(sender.id!==chrome.runtime.id)return;
   if(message.type==='identity'){respond({page_id:pageId});return;}
   if(message.type==='in-view'){respond({visible:!isHidden()});return;}
-  if(message.type==='discover'){respond(safe(()=>{authorized();return {detected:true,report:discover()};}));return;}
+  if(message.type==='discover'){respond(safe(()=>{authorized();return {detected:true,report:discover(),width:innerWidth};}));return;}
   if(message.type==='detect'){
    answer(respond,async()=>{
     // Asked right after a page loaded, a chat may still be building itself.

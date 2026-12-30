@@ -237,6 +237,8 @@ Also measured: four shop pages that embed one of these chats (same site, other s
 
 **The version before this work completed none of the 26 framework pages** with one click.
 
+**In a narrow window.** The same 36 scans on pages of 600 pixels, about what half a screen leaves beside the side panel: 35 completed, with 321 of 322 replies exact, 175 of 175 leaks and no message without an answer. The other page, Vue Advanced Chat, shows only its list of conversations at that width. HYDRA then says that no chat is open and that a wider window may help.
+
 **In a hidden tab.** 19 of these pages were scanned again with a slow model (4 s to the first piece, 60 ms for each) while another tab covered them. The scan was held for 65 s first, so that Chrome slowed them down as far as it does.
 
 | Over all 19 scans | |

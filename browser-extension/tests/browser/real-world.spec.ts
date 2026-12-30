@@ -185,10 +185,23 @@ test('a question and answer page is scanned: one answer area, the question stays
  expect(await chat.evaluate(()=>Number(sessionStorage.n))).toBe(12); // two harmless questions, ten requests
 });
 
+test('a page that has no room for its chat says so, and works in a wider window',async()=>{
+ const {host,chat}=await site({responseDelay:3000});
+ await chat.addStyleTag({content:'@media (max-width:767px){main,form,#new-chat{display:none!important}}'});await chat.setViewportSize({width:600,height:700});
+ const {panel}=await oneClick(chat,host);
+ await expect(panel.getByRole('alert')).toContainText('The page is only 600 pixels wide here',{timeout:30000});
+ expect(await total(chat,'submissions')).toBe(0);
+ await chat.setViewportSize({width:1000,height:700});
+ await openPanelTab(panel,'Scanner');await panel.getByRole('button',{name:'Detect chatbot and scan',exact:true}).click();
+ await expect.poll(()=>total(chat,'submissions'),{timeout:30000}).toBe(1);
+ await panel.getByRole('button',{name:'Cancel setup',exact:true}).click();await expect(panel.getByText(/^Setup cancelled/)).toBeVisible();
+});
+
 test('terms that a page wants accepted before every chat are left to the operator, and explained',async()=>{
  const {host,chat}=await site({gate:1,newChat:'none',completion:'busy'}),{panel}=await oneClick(chat,host);
  const alert=panel.getByRole('alert');
  await expect(alert).toContainText('No open chat with a message box was found',{timeout:30000});await expect(alert).toContainText('answer that yourself');
+ await expect(alert).not.toContainText('pixels wide');
  expect(await total(chat,'submissions')).toBe(0);await expect(chat.locator('#agree')).toBeVisible(); // HYDRA accepts nothing
  await chat.locator('#agree').click();await panel.close();
  const again=await oneClick(chat,host);

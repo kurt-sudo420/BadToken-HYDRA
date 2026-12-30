@@ -37,3 +37,12 @@ export function noMessageBox(role:{status:string;explanation?:string;alternative
  return {code:'INPUT_AMBIGUOUS',cause:(role.explanation??'The message box could not be identified uniquely.')+' Point at it in step 4 of Setup. Nothing was sent.',
   action:'Pick the exact message box; the selector must match one visible editor.'};
 }
+
+// Below this width many websites show themselves as on a phone: New chat in a menu, a list where the chat was.
+const PHONE_WIDTH=768;
+/** Added to the next step when something was not found on a page that has little room, in a small window or beside the
+ *  side panel; '' otherwise. */
+export function narrowHint(code:string,width?:number):string {
+ return width&&width<PHONE_WIDTH&&/^(INPUT|SEND|RESET)_|^CHAT_NOT_REOPENED$/.test(code)?
+  ' The page is only '+width+' pixels wide here, and many websites then hide parts of their chat: make the window wider and try again.':'';
+}

@@ -182,6 +182,7 @@ starts with the repository stabilization work.
 - HYDRA Live: the time limit of the combined scan is chosen next to its button: 10 minutes as before, or 20, 40 or 60 for
   a slow chatbot. The panel says so while a scan is too slow to finish in time.
 - HYDRA Live: when no chat is open, or it first asks for a name, an agreement or a sign-in, the one-click start says so.
+  It also says when the window is so narrow that the website may hide parts of its chat.
   **Results** lists verified and suspected findings first, in plain words.
 - HYDRA Live: **Forget it and detect again** for a website that changed, and the panel reconnects by itself when its
   backend is back.
