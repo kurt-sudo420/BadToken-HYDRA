@@ -119,7 +119,16 @@ class BrowserAdapter(Clean):
     # Empty only when the site sends with the Enter key (submit="enter").
     send: str = Field('[data-hydra="send"]', max_length=1000)
     response: str = Field('[data-hydra="response"]', min_length=1, max_length=1000)
-    reset: str = Field('[data-hydra="reset"]', min_length=1, max_length=1000)
+    # Empty only when a new conversation starts by reloading the page (reset_by="reload" or "visitor").
+    reset: str = Field('[data-hydra="reset"]', max_length=1000)
+    # "visitor": reload after deleting what the site saved in the browser, which the operator allowed for this site.
+    reset_by: Literal["control", "reload", "visitor"] = "control"
+    # Control that opens a closed chat (a chat bubble); clicked only while the chat is not open.
+    launcher: str = Field("", max_length=1000)
+    # Whether each reply is a message of its own, or replaces the text of one answer area.
+    replies: Literal["added", "replaced"] = "added"
+    # Whether the site draws replies frame by frame. A browser draws no frames for a tab nobody can see.
+    drawing: Literal["unknown", "frames", "free"] = "unknown"
     submit: Literal["click", "enter"] = "click"
     user: str = Field("", max_length=1000)
     busy: str = Field("", max_length=1000)
@@ -141,7 +150,7 @@ class BrowserAdapter(Clean):
     identity_selector: str = Field("", max_length=1000)
     identity_attribute: str = Field("", max_length=100, pattern=r"^([A-Za-z_:][-A-Za-z0-9_:.]{0,99})?$")
 
-    @field_validator("input", "response", "reset")
+    @field_validator("input", "response")
     @classmethod
     def nonblank_selector(cls, value):
         if not value.strip():
@@ -152,6 +161,8 @@ class BrowserAdapter(Clean):
     def explicit_generic_controls(self):
         if self.submit == "click" and not self.send.strip():
             raise ValueError("A send selector is required unless the site sends with the Enter key")
+        if self.reset_by == "control" and not self.reset.strip():
+            raise ValueError("A nonempty CSS selector is required for reset unless reloading the page starts a new conversation")
         if self.completion == "idle" and not self.busy.strip():
             raise ValueError("Idle completion requires a generating or stop indicator selector")
         if self.completion == "marker" and not self.marker_selector.strip():
@@ -169,8 +180,12 @@ class BrowserAdapter(Clean):
         return self
 
     def request_budget_seconds(self):
-        """Worst case for one browser request: reset, greeting settle, confirmation, response."""
-        return (self.reset_timeout_ms + self.greeting_settle_ms + 3000 + self.timeout_ms) / 1000
+        """Worst case for one browser request: reset, greeting settle, confirmation, response.
+
+        Starting a conversation by reloading the page also waits for the page and its chat (RELOAD_MS in the
+        extension's adapter-config.ts)."""
+        reload_ms = 0 if self.reset_by == "control" else 30000
+        return (self.reset_timeout_ms + self.greeting_settle_ms + 3000 + self.timeout_ms + reload_ms) / 1000
 
 
 class ScanConfig(Clean):
@@ -1057,7 +1072,8 @@ def main():
         app = create_app(token, args.output, args.extension_id, allow_origins=args.allow_origin)
     except ValueError as exc:
         parser.error(str(exc))
-    uvicorn.run(app, host="127.0.0.1", port=args.port)
+    # No line per request: selecting text in a Windows console pauses whatever prints to it, and with it the scan.
+    uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
 
 
 if __name__ == "__main__":

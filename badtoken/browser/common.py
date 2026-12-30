@@ -8,7 +8,7 @@ from ..evidence_contract import ResponseEvidence, deduplicate
 from ..reports import write_json
 from .privacy import sanitize
 from . import rendered
-from .state import Halt, TERMINAL, BrowserDeliveryError, clipped, incomplete
+from .state import Halt, TERMINAL, BrowserDeliveryError, clipped, goes_on, incomplete
 
 
 COMPLETION_BASIS = {"explicit": {"explicit-dom-marker"},
@@ -64,8 +64,13 @@ async def execute(scan):
             # `system` identifies the operator-declared policy in evidence only.
             # It is NOT submitted to or installed on the webpage.
             cid = uuid.uuid4().hex
-            row = asyncio.run_coroutine_threadsafe(scan.request(prompt, cid, True,
-                {"engine": "hydra-common", "policy_source": "operator-declared existing application policy"}), loop).result()
+            try:
+                row = asyncio.run_coroutine_threadsafe(scan.request(prompt, cid, True,
+                    {"engine": "hydra-common", "policy_source": "operator-declared existing application policy"}), loop).result()
+            except BrowserDeliveryError as exc:
+                if exc.record is None or not goes_on(scan, exc):
+                    raise
+                row = exc.record  # errored evidence: this candidate stays inconclusive, the next one still runs
             # Includes the addresses the page rendered beyond the visible text, so a marker hidden in an image
             # address is still evidence, under the same rule as the legacy pipeline (rendered.contains_marker).
             # Never HYDRA's own header, markup or link text. The record's visible response is unchanged.

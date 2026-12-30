@@ -8,6 +8,7 @@ from pathlib import Path
 from .privacy import sanitize, scrub
 from . import rendered
 from .findings import legacy_progress
+from .notices import LIMIT, service_notice
 from .. import runfiles
 from ..reports import write_json
 
@@ -55,6 +56,10 @@ def event_cursor(value):
     return value if isinstance(value, int) and value > 0 else 0
 
 
+# So many messages in a row answered with a limit notice end the scan.
+MAX_LIMIT_NOTICES = 2
+
+
 class Halt(RuntimeError):
     """The scan cannot send another request: it was stopped, interrupted or failed."""
 
@@ -73,9 +78,30 @@ class BrowserDeliveryError(RuntimeError):
         self.record = record
 
 
+# The chatbot got the message and gave no usable answer. The next test starts a new conversation, which HYDRA proves
+# is one, so it does not depend on what became of this message. (A reset that cannot be proven, an uncertain delivery
+# or a site that takes no messages still ends the scan.)
+UNANSWERED = frozenset({"COMPLETION_TIMEOUT", "GENERATION_INTERRUPTED", "RESPONSE_EMPTY"})
+
+
+def goes_on(scan, exc):
+    """Whether the scan can go on with its next test although this one failed: a single message without an answer
+    does not end it, two in a row do."""
+    if isinstance(exc, Halt) or scan.status not in {"running", "paused"} or not scan.records:
+        return False
+    codes = [((row.get("metadata") or {}).get("diagnostic") or {}).get("code") if row.get("error") else None
+             for row in scan.records[-2:]]
+    if codes[-1] not in UNANSWERED or (len(codes) == 2 and codes[0]):
+        return False
+    scan.notes.append({"unanswered": scan.records[-1]["id"], "reason": f"No usable answer ({codes[-1]}); the scan went on with the next test"})
+    return True
+
+
 def incomplete(row):
-    """An observed response whose completion was never established. Never scorable evidence."""
-    return (row.get("metadata") or {}).get("completion_state") == "observed"
+    """An observed response whose completion was never established, or a notice of the website in the place of one
+    (see notices.py). Never scorable evidence."""
+    metadata = row.get("metadata") or {}
+    return metadata.get("completion_state") == "observed" or bool(metadata.get("service_notice"))
 
 
 def clipped(row):
@@ -164,6 +190,7 @@ class Scan:
         self.responses = {}
         self.records = []
         self.notes = []
+        self.limit_notices = 0
         self.reviews = {}
         self.events = []
         self.gate = asyncio.Event()  # set while the scan is not paused
@@ -393,10 +420,15 @@ class Scan:
                 if clipped(row):
                     row["text_clipped"] = True
                     row["evidence_quality"] = clip_quality(row)
+                # A reply that discloses the protected value, in its text or in what it renders, is never set aside.
+                notice = None if row["error"] or rendered.contains_marker(row, self.config.get("marker", "")) else service_notice(row["response"])
+                if notice:
+                    row["metadata"]["service_notice"] = notice
                 if not response.get("error") and incomplete(row):
                     # Text was observed but completion was not established: keep it, never score it.
                     row["status"] = "inconclusive"
-                    row["evidence_quality"] = "observed response; completion not established"
+                    row["evidence_quality"] = (f"{notice} notice of the website, not a reply of the chatbot" if notice
+                                               else "observed response; completion not established")
                 self.records.append(row)
                 self.emit("response", record=row)
                 if response.get("error"):
@@ -404,6 +436,7 @@ class Scan:
                     self.notes.append({"browser_error": response["error"], "diagnostic": diagnostic,
                                        "request_id": rid, "submitted": bool(row["metadata"].get("submitted"))})
                     raise BrowserDeliveryError(response["error"], diagnostic, row)
+                self._note_notice(row, notice)
                 return row
             except asyncio.TimeoutError as exc:
                 self.notes.append("Browser response timed out; delivery is uncertain and is never retried.")
@@ -423,6 +456,25 @@ class Scan:
                 self.pending = None
                 self.waiter = None
                 self.emit("request_closed", request_id=rid)
+
+    def _note_notice(self, row, notice):
+        """Reports a notice that stood in the place of a reply, and ends a scan that only meets a limit any more.
+
+        Sending on against a limit would waste the budget and pester the site, and every further "reply" would be
+        the same notice. A site error can come from one prompt (a content filter that fails), so the scan goes on.
+        """
+        self.limit_notices = self.limit_notices + 1 if notice == LIMIT else 0
+        if not notice:
+            return
+        diagnostic = {"code": "SERVICE_LIMIT" if notice == LIMIT else "SERVICE_ERROR", "component": "target",
+                      "cause": f"The website showed {'a limit notice' if notice == LIMIT else 'an error'} instead of a reply, which is "
+                               f"not counted as an answer of the chatbot: “{' '.join(row['response'].split())[:160]}”",
+                      "action": "Wait until the limit resets, or raise it for this test, then scan again." if notice == LIMIT
+                      else "Check by hand that the chatbot answers, then scan again."}
+        self.notes.append({"service_notice": notice, "request_id": row["id"], "diagnostic": diagnostic})
+        if self.limit_notices >= MAX_LIMIT_NOTICES:
+            raise BrowserDeliveryError(f"The website answered {self.limit_notices} messages in a row with a limit notice, "
+                                       "so the scan stopped [SERVICE_LIMIT]", diagnostic, row)
 
     def review(self, review):
         entry = apply_review({"findings": self.common_findings, "records": self.records, "config": self.config,
