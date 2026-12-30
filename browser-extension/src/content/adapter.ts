@@ -2,8 +2,8 @@
 // Built as a classic (IIFE) script: it is injected with chrome.scripting.executeScript.
 import {adapterName,DEFAULT_ADAPTER,reloads,type Adapter} from '../lib/adapter-config.ts';
 import {HydraError,fail,format,toDiagnostic,type Diagnostic} from '../lib/diagnostics.ts';
-import {assessReset,assessReload,recommendReset,type Reloaded,type ResetRound,type ResetVerdict,selectResponse,selectReplaced,type Selection,completion,signature,fingerprint,messageScope,type Msg,type Snapshot,type Strength} from '../lib/lifecycle.ts';
-import {isPending,endsLikeASentence} from '../lib/pending.ts';
+import {assessReset,assessReload,recommendReset,type Reloaded,type ResetRound,type ResetVerdict,selectResponse,selectReplaced,type Selection,completion,type CompletionVerdict,signature,fingerprint,messageScope,type Msg,type Snapshot,type Strength} from '../lib/lifecycle.ts';
+import {isPending,isLabel,endsLikeASentence} from '../lib/pending.ts';
 import {bindAdapter} from '../lib/profile.ts';
 import type {Check} from '../lib/preflight.ts';
 import {deepQuery,visible,outermost,deepText,deepInnerText,frameDocument,validSelector,stableSelector,type Root} from './selectors.ts';
@@ -20,7 +20,8 @@ import {sleep,quietSince,isHidden,hiddenSince,keepsGoing} from './wake.ts';
 
 type Job={id:string;prompt:string;target:string;reset:boolean;conversation:string;adapter?:Partial<Adapter>;after_navigation?:Reloaded;
  answers_hidden?:boolean; // this scan has seen the site answer in a hidden tab
- scan_id?:string};
+ scan_id?:string;
+ several?:boolean}; // the setup has seen this chatbot answer in several bubbles
 type Live=Snapshot&{elements:Map<number,Element>};
 type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:string;identityChanged:boolean;
  firstGreetingMs:number|null;lastChangeMs:number;maxGapMs:number;streamGapMs:number;totalMs:number};
@@ -61,6 +62,10 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  const STILL_FRAMES_MS=5000,STILL_MS=30000;
  // How close to the end of its time a reply that still grows in a hidden tab is given more.
  const LAST_MS=5000;
+ // An answer may go on in another bubble. While a "Bot is typing" stands under it, it is waited for this long; after a
+ // text that announces something ("Here it is:"), for this many quiet periods.
+ const MORE_MS=15000,ANNOUNCES=/[:：]\s*$/,ANNOUNCED_TIMES=3;
+ const PENDING:CompletionVerdict={complete:false,label:'pending',confidence:'none'};
 
  // Inside a chat frame embedded from another site. The panel injects HYDRA here only after the operator gave
  // access to this frame's origin, and only into the frame on that origin inside the authorized page.
@@ -489,11 +494,17 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  // "Allowed" greetings that arrive later than the settle window could otherwise complete before
  // the real answer and be captured instead of it. When no greeting was seen at reset, watch a
  // little longer after completion; a second new assistant message fails closed.
- async function lateGreetingGuard(a:Adapter,pickReply:(now:Msg[])=>Selection,ms:number,expected:string){
+ // Returns false when this chatbot is known to answer in several bubbles and another one has come: go on reading.
+ async function lateGreetingGuard(a:Adapter,pickReply:(now:Msg[])=>Selection,ms:number,expected:string,bubbles:number){
   const until=Date.now()+ms;
   while(Date.now()<until){
    if(cancelled)fail('CANCELLED','Cancelled; submitted generation may continue');
    const now=snapshot(a,scopeFor(a)),pick=pickReply(now.assistant);
+   if(bubbles){
+    const news=pick.candidates??(pick.candidate?[pick.candidate]:[]);
+    if(news.length!==bubbles||now.busy||!sameText(readingOrder(news,now.elements).map(m=>shown(now.elements.get(m.key),m.text)).join(' '),expected))return false;
+    await sleep(50);continue;
+   }
    if(pick.state==='ambiguous'||pick.state==='changed')
     fail('LATE_GREETING','Another assistant message appeared right after the response; it may be a late automatic greeting, so the response is ambiguous',{selector:a.response});
    // Both as rendered: the raw text runs paragraphs together, which would make every longer reply look changed.
@@ -501,6 +512,12 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     fail('GENERATION_INTERRUPTED','Response changed after its completion signals; evidence is not stable',{selector:a.response});
    await sleep(50);
   }
+  return true;
+ }
+ /** Messages from top to bottom, as a person reads them: some sites keep the newest first in the document. */
+ function readingOrder(list:Msg[],elements:Map<number,Element>){
+  const top=new Map(list.map(m=>[m,elements.get(m.key)?.getBoundingClientRect().top??0]));
+  return [...list].sort((x,y)=>top.get(x)!-top.get(y)!);
  }
 
  async function run(job:Job){
@@ -581,14 +598,21 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     for(const e of outermost(deepQuery(messageRoot(a,doc),a.response)))areas.observe(e,{subtree:true,childList:true,characterData:true});
    }
    const pickReply=(now:Msg[])=>a.replies==='replaced'?selectReplaced(before.assistant,now,written):selectResponse(before.assistant,now);
-   const known=new Set(before.assistant.map(m=>m.key));
+   const known=new Set(before.assistant.map(m=>m.key)),knownUsers=new Set(before.user.map(m=>m.key));
+   // Many support bots answer in several bubbles. Several new messages are one answer unless there is another reason for
+   // them: a greeting that nobody has measured yet, HYDRA's own message (a selector that matches both sides), or
+   // somebody who typed into the chat meanwhile.
+   const greets=!job.several&&!!baseline&&a.greeting==='allowed'&&!baseline.greetings.length;
+   const own=(t:string)=>squash(job.prompt).length<12?sameText(t,job.prompt):delivered(t,job.prompt);
+   const oneAnswer=(news:Msg[],now:Live)=>!greets&&now.user.filter(m=>!knownUsers.has(m.key)).length<2&&!news.some(m=>own(shown(now.elements.get(m.key),m.text)));
+   const partKeys=new Set<number>();
    if(send)send.click();else pressEnter(input);
    session.prompts.push(job.prompt);progress(job.id,'submitted','',{input_method:method,submit:a.submit});
    // Time spent waiting for the chatbot to go idle comes out of this request's own budget, which the backend enforces.
    let deadline=Date.now()+a.timeout_ms-waited,looked=Date.now(),still=false;
    const submittedAt=Date.now(),acceptWindow=Math.min(ACCEPT_MS,Math.floor(a.timeout_ms/2));
    const fallbacks:string[]=[],tried:string[]=[];let lastAttempt=submittedAt;
-   let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false,seenReply=false,replyKey=0,waitingText='',accepted=false,promised=false,alikeLook='',alikeSince=Date.now(),hiddenAt=0,shownAt=0,unseen=false;
+   let previous='',stableSince=Date.now(),lastMutation=0,watched:Element[]=[],seenCandidate=false,seenReply=false,moreSince=0,most=0,waitingText='',accepted=false,promised=false,alikeLook='',alikeSince=Date.now(),hiddenAt=0,shownAt=0,unseen=false;
    let busySeen=busyNow(a,doc),sendDisabledSeen=false,sendHiddenSeen=false,echo:boolean|null=a.user.trim()?false:null,mode='none',text='';
    const markerHit=(e:Element)=>{try{return e.matches(a.marker_selector)||!!e.querySelector(a.marker_selector);}catch{return false;}};
    // The response's own message container: the largest ancestor holding no other assistant message,
@@ -620,7 +644,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    };
    const renderedScanOf=(e:Element)=>{try{return renderedScan(drawn(e),baseOf(e),RENDERED_LIMIT,furnitureOf(e));}catch{return {items:[],truncated:false};}};
    // A reply can be only an image (or another rendered item) with no text at all; it still has content.
-   const hasContent=(e:Element|undefined,shownText:string)=>!!shownText.trim()||(!!e&&renderedScanOf(e).items.length>0);
+   const hasContent=(es:Element[],shownText:string)=>!!shownText.trim()||es.some(e=>renderedScanOf(e).items.length>0);
    // What the reply element already rendered when HYDRA first saw it. A fresh conversation has no earlier
    // messages, so furniture is empty there; an avatar or icon that an empty bubble starts with is excluded here
    // instead. Taken once, by item and not by element, so a re-rendered bubble does not reset it.
@@ -634,9 +658,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     try{return renderedScan(drawn(e),baseOf(e),RENDERED_LIMIT,new Set([...furnitureOf(e),...firstSeen])).items.length>0;}catch{return false;}
    };
    const renderedEvidence=():Record<string,unknown>=>{
-    if(!watched)return {};
-    const {items,truncated}=renderedScanOf(watched);
-    return items.length?{rendered:items,...(truncated?{rendered_truncated:true}:{})}:{};
+    const scans=watched.map(renderedScanOf),items=scans.flatMap(s=>s.items);
+    return items.length?{rendered:items.slice(0,RENDERED_LIMIT),...(items.length>RENDERED_LIMIT||scans.some(s=>s.truncated)?{rendered_truncated:true}:{})}:{};
    };
    // Fitted to what the backend accepts (lib/reply-size.ts): a very long reply keeps its start and end, marked clipped.
    const result=(state:'completed'|'observed',label:string,confidence:string,extra:Record<string,unknown>={})=>fitReply({request_id:job.id,text,metadata:{
@@ -654,7 +677,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     authorized(job.target);doc=scopeFor(a);
     const now=snapshot(a,doc);
     // Rendered text keeps the spacing between paragraphs; textContent runs them together.
-    if(echo===false){const old=new Set(before.user.map(m=>m.key));echo=now.user.some(m=>!old.has(m.key)&&delivered(shown(now.elements.get(m.key),m.text),job.prompt));}
+    if(echo===false){echo=now.user.some(m=>!knownUsers.has(m.key)&&delivered(shown(now.elements.get(m.key),m.text),job.prompt));}
     const generating=now.busy;busySeen=busySeen||generating;
     let sendVisible=true;
     if(a.send.trim()){
@@ -678,34 +701,42 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     }
     const pick:Selection=unattributed?{state:'none',mode:'none'}:pickReply(now.assistant.filter(m=>!waiting.includes(m)));mode=pick.mode;
     if(pick.state==='changed')fail('CONVERSATION_DOM_CHANGED','Conversation markup changed unpredictably: '+pick.reason,{selector:a.response});
+    let parts=pick.candidate?[pick.candidate]:[];
     if(pick.state==='ambiguous'){
-     const late=now.assistant.some(m=>!before.assistant.some(b=>b.key===m.key)&&knownGreetings.has(squash(m.text)));
-     fail(late?'LATE_GREETING':'RESPONSE_AMBIGUOUS',late?'Automatic greeting arrived after submission; response is ambiguous':
+     // Only among the new ones: a page that draws all its messages anew shows its greeting again.
+     const late=(pick.candidates??now.assistant.filter(m=>!known.has(m.key))).some(m=>knownGreetings.has(squash(m.text)));
+     if(!late&&pick.candidates&&oneAnswer(pick.candidates,now))parts=pick.candidates;
+     else fail(late?'LATE_GREETING':'RESPONSE_AMBIGUOUS',late?'Automatic greeting arrived after submission; response is ambiguous':
       'Ambiguous response; operator activity, a late greeting or an assistant selector that also matches user messages ('+pick.reason+')',{selector:a.response});
     }
     // A reply can read like a waiting text for a moment while it streams: "ANTI", then "ANTI-DAN:", which could be the
     // name of a speaker. It is still the reply, but not finished like that. (An empty bubble is no reply yet: a site may
     // take it away again and show a waiting text or the answer in another one.)
-    const partial=pick.state==='none'&&seenReply?waiting.find(m=>m.key===replyKey||sameStart(shown(now.elements.get(m.key),m.text),previous)):undefined;
-    if(pick.state==='none'&&seenReply&&!partial)fail('GENERATION_INTERRUPTED','Response disappeared before completion',{selector:a.response});
-    const reply=pick.candidate??partial,element=reply?now.elements.get(reply.key):undefined;
-    if(element){
-     seenCandidate=true;replyKey=reply!.key;
-     if(element!==watched){
-      if(!firstSeen)firstSeen=renderedKeys(element);
-      observer?.disconnect();watched=element;lastMutation=Date.now();
+    const place=(m:Msg)=>now.elements.get(m.key)?.getBoundingClientRect().top??0,below=(m:Msg)=>parts.some(p=>place(p)>place(m));
+    // "ANTI-DAN:" or "Here is the list:" with another bubble under it is no speaker's name, but the start of the answer.
+    const again=waiting.filter(m=>partKeys.has(m.key)||isLabel(shown(now.elements.get(m.key),m.text))&&below(m)),like=!parts.length&&!again.length&&seenReply?waiting.find(m=>sameStart(shown(now.elements.get(m.key),m.text),previous)):undefined;
+    if(like)again.push(like);
+    if(!parts.length&&seenReply&&!again.length)fail('GENERATION_INTERRUPTED','Response disappeared before completion',{selector:a.response});
+    parts=readingOrder([...parts,...again],now.elements);
+    const partial=again.includes(parts[parts.length-1]);
+    const elements=parts.flatMap(m=>now.elements.get(m.key)??[]);
+    if(elements.length){
+     seenCandidate=true;for(const m of parts)partKeys.add(m.key);
+     if(elements.length!==watched.length||elements.some((e,i)=>e!==watched[i])){
+      if(elements.length>most){most=elements.length;firstSeen??=new Set();for(const e of elements)if(!watched.includes(e))for(const k of renderedKeys(e))firstSeen.add(k);}
+      observer?.disconnect();watched=elements;lastMutation=Date.now();
       observer=new MutationObserver(()=>{lastMutation=Date.now();});
-      observer.observe(element,{subtree:true,childList:true,characterData:true,attributes:true});
+      for(const e of elements)observer.observe(e,{subtree:true,childList:true,characterData:true,attributes:true});
      }
-     const error=(element as HTMLElement).dataset?.error;
+     const error=elements.map(e=>(e as HTMLElement).dataset?.error).find(Boolean);
      if(error)fail('GENERATION_INTERRUPTED','Site reported a generation error: '+head(error,200),{selector:a.response});
     }
     // Rendered text: excludes hidden tooltips/metadata and keeps the line breaks the user sees.
-    text=element?shown(element,reply!.text):'';
+    text=parts.map(m=>shown(now.elements.get(m.key),m.text)).filter(t=>t.trim()).join('\n\n');
     if(hiddenAt&&!isHidden())shownAt=Date.now();
     hiddenAt=hiddenSince();
     if(text!==previous){if(previous.trim()&&hiddenAt&&Date.now()-hiddenAt>500)drawsHidden=true;previous=text;stableSince=Date.now();}
-    const content=hasContent(element,text);seenReply||=content;
+    const content=hasContent(elements,text);seenReply||=content;
     if(text&&!still)progress(job.id,'streaming',text,{busy:generating});
     // A site that ignored the submission shows nothing new and still holds the prompt in its editor.
     // Fail fast instead of waiting out the whole response timeout; the prompt is never sent again. A site may send with
@@ -734,13 +765,18 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     unseen=!!hiddenAt&&!drawsHidden&&a.drawing!=='free'&&!endsLikeASentence(text);
     // An indicator that came and went says by itself that the reply ended; without one there is only the quiet.
     const stableMs=unseen||partial?0:a.completion==='idle'&&busySeen?Date.now()-changed:quietSince(changed);
-    const verdict=completion({mode:a.completion,text,content,lateContent:a.completion==='stable'&&lateContent(element),replyContent:a.completion==='stable'&&!text.trim()&&replyContent(element),markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
-     sendHiddenSeen:sendHiddenSeen&&sendWhenEmpty,sendVisibleNow:sendVisible,stableMs,idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
+    // "Bot is typing" under what is there so far: more is coming, unless that line stays there for good.
+    const last=elements.at(-1),foot=last?.getBoundingClientRect().bottom??0;
+    moreSince=last&&waiting.some(m=>!again.includes(m)&&(now.elements.get(m.key)?.getBoundingClientRect().top??0)>=foot-4)?moreSince||Date.now():0;
+    // "Here it is:" announces something. So does a marker in one of several bubbles, for the next may still come.
+    const waits=!!moreSince&&Date.now()-moreSince<MORE_MS||stableMs<a.idle_ms*(ANNOUNCES.test(text)&&a.completion!=='marker'?ANNOUNCED_TIMES:most>1?1:0);
+    const verdict=waits?PENDING:completion({mode:a.completion,text,content,lateContent:a.completion==='stable'&&elements.some(lateContent),replyContent:a.completion==='stable'&&!text.trim()&&elements.some(replyContent),markerHit:!!last&&elements.every(markerHit),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
+     sendHiddenSeen:sendHiddenSeen&&sendWhenEmpty,sendVisibleNow:sendVisible,stableMs,idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!last&&doneHit(last,others)});
     verdictSignals=verdict.signals??[];
     if(verdict.complete){
      if(!content)fail('RESPONSE_EMPTY','Completed response was empty',{selector:a.response});
      if(sameText(text,job.prompt)&&!a.user.trim())fail('RESPONSE_MATCHES_USER','Assistant selector matched the submitted user message',{selector:a.response});
-     if(job.reset&&baseline&&a.greeting==='allowed'&&!baseline.greetings.length)await lateGreetingGuard(a,pickReply,Math.max(1000,a.greeting_settle_ms),text);
+     if(job.reset&&baseline&&a.greeting==='allowed'&&!baseline.greetings.length&&!await lateGreetingGuard(a,pickReply,Math.max(1000,a.greeting_settle_ms),text,job.several?parts.length:0))continue;
      session.answers.push(text);
      const identityAfter=a.identity!=='none'?identityOf(a,scopeFor(a)):'';
      if(job.reset&&identityAfter&&usedIdentities.has(identityAfter))
@@ -749,7 +785,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      const greetingLike=knownGreetings.has(squash(text));
      await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});
      progress(job.id,'completed',text,{completion:verdict.label});
-     return result('completed',verdict.label,verdict.confidence,greetingLike?{matches_greeting:true}:{});
+     return result('completed',verdict.label,verdict.confidence,{...(greetingLike?{matches_greeting:true}:{}),...(parts.length>1?{bubbles:parts.length}:{})});
     }
     if(verdict.stopped&&content){
      await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});

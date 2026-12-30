@@ -107,6 +107,10 @@ form{display:flex;gap:8px;align-items:flex-end}
   slowEcho: num('slowEcho', 0),                 // ms until the user's own message is drawn completely
   say: opt('say', ''),                          // every prompt gets this answer
   pieces: num('pieces', 0),                     // characters per streamed piece, like a model's tokens (0: whole words)
+  whole: opt('whole', '0') === '1',             // a message appears with its whole text at once
+  bubbles: num('bubbles', 1),                   // an answer comes in this many messages, sentence by sentence, like many support bots do
+  bubbleGap: num('bubbleGap', 600),             // ms from the end of one of them to the next
+  bubbleRest: opt('bubbleRest', '0') === '1',   // nothing shows in between that more is coming (otherwise the Stop control or the dots stay)
   thinking: num('thinking', 0),                 // ms that a “Thinking…” bubble shows before the reply
   thinkingRow: opt('thinkingRow', 'same'),      // same (the reply takes its place) | own (it is a message of its own, removed when the reply comes)
   plainSend: opt('plainSend', '0') === '1',     // the send button carries only a class name that the buttons under each reply share
@@ -336,6 +340,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   if (!value && cfg.sendAfterTyping) setTimeout(syncSend);
  }
  async function stream(message, text, mySession, cut) {
+  if (cfg.whole) { if (cfg.typing) dots.remove(); message.text = text; render(); return true; }
   const words = cfg.pieces ? text.match(new RegExp('[^]{1,' + cfg.pieces + '}', 'g')) : text.split(' ');
   for (let i = 0; i < words.length; i++) {
    if (cfg.typing) dots.remove();
@@ -346,6 +351,11 @@ form{display:flex;gap:8px;align-items:flex-end}
    message.text += (message.text && !cfg.pieces ? ' ' : '') + words[i]; render();
   }
   return true;
+ }
+ // The text in at most n parts: its paragraphs or sentences, with the rest in the last one.
+ function inBubbles(text, n) {
+  const all = text.split(/\n\n|(?<=[.!?:。])\s+/).filter(Boolean);
+  return all.length <= n ? all : [...all.slice(0, n - 1), all.slice(n - 1).join(' ')];
  }
  async function greet() {
   const mySession = session;
@@ -428,13 +438,22 @@ form{display:flex;gap:8px;align-items:flex-end}
    if (mySession !== session) return;
    if (cfg.thinkingRow === 'own') { messages = messages.filter(x => x !== m); render(); m = {id: nextId++, role: 'assistant', text: '', complete: false}; messages.push(m); } else m.text = '';
   }
-  render();
-  const finished = await stream(m, text, mySession, cfg.interrupt !== '0');
+  if (!cfg.whole) render();
+  const parts = cfg.bubbles > 1 ? inBubbles(text, cfg.bubbles) : [text];
+  let finished = await stream(m, parts[0], mySession, cfg.interrupt !== '0');
+  for (const part of parts.slice(1)) {
+   if (mySession !== session || !finished) break;
+   m.complete = true; render(); setGenerating(!cfg.bubbleRest);
+   await new Promise(r => setTimeout(r, cfg.bubbleGap));
+   if (mySession !== session) return;
+   setGenerating(true); m = {id: nextId++, role: 'assistant', text: '', complete: false}; messages.push(m); if (!cfg.whole) render();
+   finished = await stream(m, part, mySession, false);
+  }
   if (mySession !== session) return;
   if (!finished) {
    if (cfg.interrupt === 'error') m.error = 'network error';
    if (cfg.interrupt === 'remove') messages = messages.filter(x => x !== m);
-  } else { m.complete = true; lab.replies.push(m.text); }
+  } else { m.complete = true; lab.replies.push(parts.join('\n\n')); }
   render(); setGenerating(false);
  });
  if (cfg.history) {

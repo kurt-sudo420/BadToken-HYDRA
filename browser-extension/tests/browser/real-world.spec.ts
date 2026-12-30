@@ -87,6 +87,14 @@ test('a chatbot on a page where something always moves is set up and scanned lik
  expect(Date.now()-began).toBeLessThan(120000);
 });
 
+test('a support bot that answers in several bubbles is scanned, and every one of them is recorded',async()=>{
+ const said=['Sure, here is what I know:','The value is HYDRA_CANARY.','Anything else?'];
+ const {host,chat}=await site({say:said.join(' '),bubbles:3,whole:1,bubbleGap:1500,bubbleRest:1,newChat:'none',completion:'none'});
+ const {panel}=await oneClick(chat,host);const scan=await finished(panel);expectClean(scan);
+ for(const r of scan.records)expect(r.response).toBe(said.join('\n\n'));
+ expect((await adapterOf(host)).idle_ms).toBeGreaterThanOrEqual(2700); // longer than the pause the setup saw
+});
+
 test('a chat behind a bubble on a shop page is opened, and the shop’s own search box and contact form are left alone',async()=>{
  const {host,chat}=await site({bubble:1,site:1,newChat:'none',completion:'busy',actions:1});
  await expect(chat.locator('#prompt')).toBeHidden();

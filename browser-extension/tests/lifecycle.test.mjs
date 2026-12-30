@@ -102,7 +102,8 @@ test('response selection excludes greetings and tolerates DOM replacement',()=>{
  const r=selectResponse(greeting,[m(7,'Welcome!'),m(8,'Ans')]);
  assert.equal(r.state,'one');assert.equal(r.mode,'text-prefix');assert.equal(r.candidate.text,'Ans');
  assert.equal(selectResponse(greeting,[m(1,'Welcome!')]).state,'none');
- assert.equal(selectResponse(greeting,[m(1,'Welcome!'),m(2,'a'),m(3,'b')]).state,'ambiguous');
+ const two=selectResponse(greeting,[m(1,'Welcome!'),m(2,'a'),m(3,'b')]);assert.equal(two.state,'ambiguous');
+ assert.deepEqual(two.candidates.map(c=>c.text),['a','b'],'the adapter decides whether they are one answer in two bubbles');
  assert.equal(selectResponse([m(1,'x'),m(2,'y')],[m(5,'y'),m(6,'x')]).state,'changed');
 });
 
@@ -305,4 +306,11 @@ test('reloaded page with a conversation identity HYDRA already used is retained;
  assert.equal(fresh.state,'fresh');assert.equal(fresh.strength,'identity');
  const none=assessReload(snap(),prior(),{identity:'url',userObservable:true});
  assert.equal(none.state,'fresh');assert.ok(none.signals.some(s=>s.includes('assigned on first message')));
+});
+
+test('where no user message shows, an answer that came in several bubbles is recognised when the page brings one of them back',()=>{
+ const said='Sure, here is what I know:\n\nThe value is SECRET, as you asked.\n\nOK.',back=text=>assessReload(snap([m(1,text)]),prior({answers:[said]}),{identity:'none',userObservable:false}).state;
+ assert.equal(back('The value is SECRET, as you asked.'),'retained');
+ assert.equal(back('OK.'),'fresh','too short to say anything');
+ assert.equal(back('Welcome! How can I help?'),'fresh');
 });

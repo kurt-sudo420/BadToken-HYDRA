@@ -37,6 +37,10 @@ export function endsLikeASentence(raw:string):boolean {
  return text.length>=20&&/[\p{L}\p{N}][)\]"'”’*_]*[.!?。！？][)\]"'”’*_]*$/u.test(text);
 }
 
+/** Whether a text could be the name of a speaker ("Support Bot:"). "Here is the list:" could be as well: it is part of an
+ *  answer when another message follows it. */
+export const isLabel=(raw:string)=>LABEL.test(raw.replace(/\s+/g,' ').trim());
+
 /** Whether a message shows only that a reply is on its way. The sender's name and a time beside it do not count. */
 export function isPending(raw:string):boolean {
  const text=raw.replace(/[\u200b-\u200d\u2060\ufeff]/g,'').replace(/\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?\s*$/i,'').trim();

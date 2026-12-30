@@ -67,6 +67,9 @@ HYDRA Live is now 0.7.0. Its entries below that name no version belong to that o
 - HYDRA Live setup no longer takes a greeting that arrives at the same moment for the reply, understands a chatbot that
   gives the same answer twice, and no longer clicks the only button beside the message box when its words say something
   else ("Revert").
+- HYDRA Live scans chatbots that answer in several bubbles, as many support bots do. The setup found no reply element
+  there, and a scan stopped with `RESPONSE_AMBIGUOUS`. All bubbles are now one answer, and the setup measures how long
+  the chatbot pauses between them.
 - **HYDRA Live setup no longer presses buttons of the page around the chat.** Where a chat has no Send button, or shows it
   only while there is text in the box, HYDRA could take the only other button for it: "Send message" of a contact form,
   "Submit" of a poll, or "Submit order" and "Submit payment" on a shop's page. Earlier versions took any button that

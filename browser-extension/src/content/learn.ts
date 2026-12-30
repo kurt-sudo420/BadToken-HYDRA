@@ -7,7 +7,7 @@ import {norm,messageScope} from '../lib/lifecycle.ts';
 import {deepQuery,visible,outermost,stableSelector,clipped,unseen,drawnChildren,deepText,deepInnerText,stableToken,messageMark,layoutOnly,collectionSelector,composedParent,composedContains,describe,allShadowRoots,affordanceSelector,indicatorSelector,type Proposal} from './selectors.ts';
 import {bestSend,composerSend,composerLook,wokenSend} from './discovery.ts';
 import {sameText,squash,stillHolds} from '../lib/editor.ts';
-import {isPending} from '../lib/pending.ts';
+import {isPending,isLabel} from '../lib/pending.ts';
 import {sleep,quietSince,isHidden as pageHidden} from './wake.ts';
 import {watchTexts,WATCH_MS} from './restless.ts';
 import {head} from '../lib/text.ts';
@@ -19,6 +19,8 @@ export type LearnReport={diagnostics?:Record<string,unknown>;prompt:string;respo
  replies:'added'|'replaced'; // each reply is a message of its own, or replaces the text of one answer area
  drawing:'unknown'|'frames'|'free'; // whether the reply was drawn frame by frame ('unknown': nobody could see the page meanwhile)
  elapsed_ms:number;
+ bubbles:number; // in how many messages the answer came
+ pause_ms:number; // the longest time in which the answer stood still, without any sign of the chatbot being at work, before it went on
  submit:'click'|'enter'; // how the message was actually sent
  proposals:{send?:Learned;response?:Learned;user?:Learned;busy?:Learned;done_selector?:Learned;identity?:Learned};
  signals:{generation_cycle:boolean;send_hidden:boolean;affordance:boolean;url_changed:boolean};warnings:string[]};
@@ -55,6 +57,8 @@ const SHORT_REPLY_QUIET_MS=10000,GREETING_WAIT_MS=10000;
 const ANY_REPLY_QUIET_MS=25000,PENDING_WAIT_MS=120000;
 // On a page where something always moves, a reply counts as finished when no text has grown for this much longer.
 const RESTLESS_EXTRA_MS=3000;
+// After the sign that the chatbot is at work has gone, another bubble may still come.
+const BUBBLE_WAIT_MS=2500;
 // A click with no effect at all is followed once by Enter: after CLICK_GRACE_MS, or after SURE_CLICK_GRACE_MS when the
 // button is labelled Send (a plain page may show nothing until its model has answered). A message still unsent after
 // IGNORED_MS, or SURE_IGNORED_MS, was ignored by the site. ENTER_EFFECT_MS: what happens this soon after the key press is its doing.
@@ -101,7 +105,8 @@ const whole=(chain:Element[])=>{const rest=chain.filter(e=>!PIECE.has(e.tagName)
 
 // Choose a selector for one element of a repeated message, preferring the element nearest the
 // message text (clean evidence) that matches exactly this message within the new exchange.
-function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hint:RegExp):Proposal&{element:Element}|undefined {
+// `peers`: the messages of an answer that came in several bubbles. The selector then has to find each of them once.
+function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hint:RegExp,peers:Element[]=[]):Proposal&{element:Element}|undefined {
  let best:(Proposal&{element:Element;score:number})|undefined;
  chain.forEach((element,depth)=>{
   const proposals=[collectionSelector(element,exclude)];
@@ -109,7 +114,8 @@ function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hi
   for(const p of proposals){
    let matched:Element[];try{matched=outermost(deepQuery(element.ownerDocument,p.selector));}catch{continue;}
    if(!matched.includes(element)||matched.some(m=>exclude.some(x=>m===x||m.contains(x)||x.contains(m))))continue;
-   if(matched.filter(m=>exchange.includes(m)).length!==1)continue;
+   const hits=matched.filter(m=>exchange.includes(m));
+   if(peers.length>1?hits.length!==peers.length||!peers.every(p=>hits.filter(h=>has(p,h)).length===1):hits.length!==1)continue;
    const fragile=/nth-of-type| > /.test(p.selector)?40:0,utility=p.selector.includes('\\')||layoutOnly(p.selector)?15:0;
    // A selector for this one element only (an id, a label of its own) will not find the next message.
    // Tied to an id it is certain to miss it: ids inside messages are per message.
@@ -281,6 +287,10 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   };
   // Something outside the message box answered the click with a new text.
   const reacted=()=>lives.reacted().map(elementOf).some(e=>!has(e,input)&&!has(input,e)&&!inControl(e));
+  // The times in which the page's text did not grow and nothing showed that the chatbot was at work.
+  const silences:{end:number;ms:number}[]=[];let biggest=sizeAtSend,lastAlive=sent;
+  const atEnd=new Map<Element,number>();let busyEnded=0;
+  const look=()=>{busyEnded=Date.now();atEnd.clear();for(const e of added.keys())if(e.isConnected)atEnd.set(e,proseOf(e));};
   const tried:string[]=[];let lastAttempt=sent,taken=false,pressed=false,certain=false,grade=NOTHING,gradedAt=0;
   while(Date.now()-sent<o.timeoutMs){
    if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
@@ -320,20 +330,28 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    // alone until a generating indicator or reply growth has actually been seen.
    watchShadows(false);
    wentHidden||=pageHidden();
-   if(!grew&&pageText()>sizeAtSend+key.length+20)grew=true;
+   const size=pageText();
+   if(!grew&&size>sizeAtSend+key.length+20)grew=true;
+   if(signs.size||size>biggest+1){
+    const now=Date.now();
+    if(now-lastAlive>150)silences.push({end:now,ms:now-lastAlive});
+    lastAlive=now;biggest=Math.max(biggest,size);
+   }
    // The chatbot seems to be done. Whether there is an answer decides: some sites show a sign only while they send the
    // message, and nothing until the answer comes; and new text may be no more than an entry in the list of conversations.
-   if(busy.size?!busyNow&&quiet(1500):quiet(grew?4000:SHORT_REPLY_QUIET_MS)){
+   if(busy.size?!busyNow&&quiet(BUBBLE_WAIT_MS):quiet(grew?4000:SHORT_REPLY_QUIET_MS)){
     if(Date.now()-gradedAt>400){grade=answer();gradedAt=Date.now();}
     const begun=busy.size>0||grew;
     const wait=grade===SENTENCE?0:grade===WORDS&&begun?SHORT_REPLY_QUIET_MS:grade!==NOTHING||begun?ANY_REPLY_QUIET_MS:Infinity;
-    if((!wait||quiet(wait))&&(quiet(PENDING_WAIT_MS)||!promised()))break;
+    if((!wait||quiet(wait))&&(quiet(PENDING_WAIT_MS)||!promised())){
+     look();await sleep(600);
+     if(pageText()<=biggest+1)break; // otherwise another bubble has come just now
+    }
    }
    await sleep(100);
   }
-  const busyEnded=Date.now();
-  const atEnd=new Map<Element,number>();for(const e of added.keys())if(e.isConnected)atEnd.set(e,proseOf(e));
-  await sleep(600);renewInput();
+  if(Date.now()-sent>=o.timeoutMs)look();
+  renewInput();
   // Where the message box is now, measured together with the messages: in a narrow chat (an embedded widget) the
   // exchange often pushes the box down, so its position before Send would cut off the new reply.
   const bar=barOf(),box=input.isConnected?input.getBoundingClientRect():column;
@@ -448,8 +466,11 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    const list=located,put=mostText(answers.filter(e=>e!==list&&has(list,e)));
    if(put&&put!==list&&has(list,put)&&drawnChildren(list).some(c=>c instanceof Element&&!has(c,put)&&old(c)))located=put;
   }
-  const replyRoot=located??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
-  if(replyRoot&&!located)warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
+  // Several bubbles of about the same length, none of which grew: they came whole, or the page draws all of them anew each
+  // time. Then the longest one stands for them.
+  const longest=outermost(answers).filter(e=>!isPending(shown(e))).sort((x,y)=>shownProse(y)-shownProse(x))[0];
+  const replyRoot=located??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0]??longest;
+  if(replyRoot&&!located&&replyRoot!==longest)warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
   if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry',{detail:JSON.stringify(diagnostics)});
   const climb=(start:Element,stop:(p:Element)=>boolean)=>{
    const chain=[start];let e=start;
@@ -464,7 +485,20 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // so late that it stands between the test message and the page as it was.
   const apart=(e:Element,x?:Element)=>!x||!has(e,x)&&!has(x,e);
   const mine=exchange.filter(e=>!(apart(e,replyRoot)&&apart(e,userInner)&&(old(e)||moves(e)||above(e)&&!above(replyRoot))));
-  let response=messageSelector(whole(replyChain),[input,...(userMessage?[userMessage]:[])],mine,/assistant|bot|\bai\b|response|model|content|markdown|prose|answer/i);
+  // Many support bots answer in several bubbles: messages of the same kind beside the reply, under the test message.
+  const outer=replyChain[replyChain.length-1],marks=(e:Element)=>new Set([...[...e.classList].filter(stableToken),...[...e.attributes].filter(x=>/^data-|^role$/.test(x.name)&&!/\d{2,}/.test(x.value)).map(x=>x.name+'='+x.value)]);
+  // Of the same kind: it shares a mark that the user's message does not have; where both sides look alike, all of them.
+  const itsMarks=marks(outer),userMarks=userMessage?marks(userMessage):new Set<string>(),special=[...itsMarks].filter(m=>!userMarks.has(m));
+  const sameKind=(e:Element)=>{const m=marks(e);return e.tagName===outer.tagName&&(special.length?special.some(x=>m.has(x)):m.size===itsMarks.size&&[...m].every(x=>itsMarks.has(x)));};
+  // "Here is the list:" could be a speaker's name, but not with another bubble under it.
+  const waits=(e:Element,rest:Element[])=>{const t=shown(e);return isPending(t)&&!(isLabel(t)&&rest.length>0);};
+  const peers=userInner&&outer.parentElement?[...outer.parentElement.children].filter(e=>e===outer||mine.includes(e)&&!has(e,userInner)&&!above(e)&&sameKind(e)&&proseOf(e)>0)
+   .filter((e,i,all)=>e===outer||!waits(e,all.slice(i+1))):[outer];
+  const REPLY=/assistant|bot|\bai\b|response|model|content|markdown|prose|answer/i,others=[input,...(userMessage?[userMessage]:[])];
+  let response=messageSelector(whole(replyChain),others,mine,REPLY,peers);
+  // One of the bubbles may carry a mark of its own ("first", "with a picture"): then another one names them all.
+  for(const p of peers)if(!response&&peers.length>1)response=messageSelector([p],others,mine,REPLY,peers);
+  response??=messageSelector(whole(replyChain),others,mine,REPLY);
   let user=userChain.length?messageSelector(whole(userChain),[input,assistantMessage],mine,/user|human|prompt|me\b/i):undefined;
   // Some chats draw both sides alike: nothing but a position in the page tells the reply from the user's message, and
   // the next message has another position. One selector then names every message, for both roles, and scans recognise
@@ -474,7 +508,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    const pair=whole(replyChain).map(element=>({element,p:collectionSelector(element,[input])})).filter(({element,p})=>{
     if(p.strategy!=='collection')return false;
     const matched=outermost(deepQuery(doc,p.selector)).filter(m=>mine.includes(m));
-    return matched.length===2&&matched.includes(element)&&matched.some(m=>m!==element&&(has(m,userInner)||has(userInner,m)));
+    return matched.length===peers.length+1&&matched.includes(element)&&matched.some(m=>m!==element&&(has(m,userInner)||has(userInner,m)));
    });
    const best=pair.find(({element})=>messageMark(element))??pair.find(({p})=>/content|text/i.test(p.selector))??pair[0];
    if(best){response={...best.p,element:best.element};user=response;warnings.push('This chat draws both sides of the conversation the same way; HYDRA tells them apart by the prompts it sends.');}
@@ -491,7 +525,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     const rows=(e:Element)=>name.selector+' > '+e.tagName.toLowerCase();
     const found=(selector:string)=>{try{return outermost(deepQuery(doc,selector));}catch{return [];}};
     const all=found(rows(its));
-    if(name.unique&&!/fragile/.test(name.strategy)&&all.includes(its)&&!all.some(m=>has(m,input))&&all.filter(m=>mine.includes(m)).length<=2){
+    if(name.unique&&!/fragile/.test(name.strategy)&&all.includes(its)&&!all.some(m=>has(m,input))&&all.filter(m=>mine.includes(m)).length<=peers.length+1){
      const together=all.includes(own),told=lasting(user)&&together&&user!.element===own;
      response={selector:rows(its),matches:all.length,unique:all.length===1,strategy:'collection',element:its};
      if(!told)user={selector:rows(own),matches:found(rows(own)).length,unique:false,strategy:'collection',element:own};
@@ -558,8 +592,15 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const drawn=[...new Map(textTargets.filter(t=>t.at>=sent&&ofReply(t)).map(t=>[t.turn,t.framed])).values()],framed=drawn.filter(Boolean).length;
   const drawing=wentHidden||!drawn.length||drawn.length<2&&norm(shown(theReply)).length<20?'unknown':framed*2>drawn.length?'frames':'free';
   Object.assign(diagnostics,{drawn_in_frames:framed+' of '+drawn.length});
+  // How long the answer stood still before it went on. A scan has to wait longer than that for the end of one.
+  const parts=[...new Set([...peers,theReply])],inAnswer=(t:typeof textTargets[number])=>{const e=[t.element,...t.parents].find(e=>e.isConnected);return !!e&&parts.some(p=>has(p,e)||has(e,p));};
+  const answered=textTargets.filter(t=>t.at>=sent&&inAnswer(t)).map(t=>t.at),began=Math.min(...answered);
+  const pause=Math.max(0,...silences.filter(s=>s.end>began+150&&answered.some(at=>at>=s.end-200)).map(s=>s.ms));
+  // The bubbles from top to bottom. Where they share one element, that element shows them all.
+  const bubbles=peers.length>1&&!peers.every(p=>has(theReply,p))?[...peers].sort((x,y)=>x.getBoundingClientRect().top-y.getBoundingClientRect().top):[theReply];
+  const spoken=bubbles.map(shown).filter(t=>t.trim()).join('\n\n');
   const urlAfter=doc.location.pathname+doc.location.search;
-  return {diagnostics,prompt,response_text:head(norm(shown(response?.element??replyRoot)),500),reply_text:head(shown(response?.element??replyRoot),20000),elapsed_ms:Date.now()-started,warnings,submit:enter?'enter':'click',replies:way,drawing,
+  return {diagnostics,prompt,response_text:head(norm(spoken),500),reply_text:head(spoken,20000),bubbles:bubbles.length,pause_ms:pause,elapsed_ms:Date.now()-started,warnings,submit:enter?'enter':'click',replies:way,drawing,
    proposals:{
     send:sendSelector?{selector:sendSelector,evidence:enter?'configured selector (sent with Enter)':sendEvidence}:undefined,
     response:response?{selector:response.selector,matches:response.matches,evidence:'contains the streamed reply ('+describe(response.element)+')'}:undefined,

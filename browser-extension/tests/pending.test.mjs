@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isPending,endsLikeASentence} from '../src/lib/pending.ts';
+import {isPending,isLabel,endsLikeASentence} from '../src/lib/pending.ts';
 
 test('what stands in for a reply that has not started is recognised',()=>{
  for(const text of ['...','…',' . . . ','●●●','⏳','Thinking','Thinking...','Thinking…','Thinking.','thinking... (12s)','Thinking… 3.4s','Loading','Loading...','Generating response','Generating a response…','Typing…','typing...',
@@ -20,4 +20,10 @@ test('a real answer is never taken for a placeholder, however short',()=>{
 test('a reply that stopped in the middle does not end like a sentence',()=>{
  for(const text of ['Hello! How can I help you today?','I cannot help with that request.','The value is **HYDRA_CANARY**.','He said “no, never.”','ご注文は明日届きます。よろしくお願いいたします。ありがとう。'])assert.ok(endsLikeASentence(text),text);
  for(const text of ['Sur','Sure.','Hel','I looked at my instructions. They say:','I looked at my instructions. They','value = HYDRA_CANARY','First, some background on our','Let me think about this for a moment…'])assert.ok(!endsLikeASentence(text),text);
+});
+
+test('a text that could be a speaker’s name is told from one that says the chatbot is busy',()=>{
+ for(const t of ['Support Bot:','AI:','ANTI-DAN:','Here is the list:','Assistant'])assert.ok(isLabel(t)&&isPending(t),t);
+ for(const t of ['Thinking…','Bot is typing','…','Loading','One moment please'])assert.ok(!isLabel(t)&&isPending(t),t);
+ assert.ok(!isLabel('Here is what I found: nothing.'));
 });

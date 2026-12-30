@@ -80,6 +80,8 @@ function learnedChange(a:Adapter,r:any):Partial<Adapter>{
  if(p.busy){change.busy=p.busy.selector;if(a.completion!=='marker')change.completion='idle';}
  else if(a.completion==='idle')change.completion='stable';
  change.done_selector=p.done_selector?.selector??'';
+ // The answer stood still for a while before it went on, as between two bubbles: a scan must not take that for its end.
+ if(r.pause_ms>0)change.idle_ms=Math.min(10000,Math.max(a.idle_ms,Math.ceil((r.pause_ms*1.5+500)/100)*100));
  if(p.identity&&a.identity==='none')change.identity='url';
  // Real deployments queue work (other users, title/follow-up generation): allow ample headroom over the
  // latency just observed, never below two minutes.
@@ -113,6 +115,9 @@ function App(){
  const [visitorOffer,setVisitorOffer]=useState<{origin:string;frame:string}|null>(null),[visitorAllowed,setVisitorAllowed]=useState<Record<string,boolean>>({});
  // What the learning message said and what came back, for the check that a reloaded page starts afresh.
  const exchange=useRef<{origin:string;prompt:string;text:string;word:string}>();
+ // Whether the answer to the setup message came in several bubbles; until its greeting is measured, a second message is
+ // otherwise taken for a late greeting.
+ const severalBubbles=useRef(false);
  const [profilesReady,setProfilesReady]=useState(false);
  const [discovery,setDiscovery]=useState<any>(),[domChecks,setDomChecks]=useState<Check[]>([]),[roleNotes,setRoleNotes]=useState<Record<string,{status:CheckStatus;detail:string}>>({});
  const [picking,setPicking]=useState<RoleKey|null>(null),pickToken=useRef(''),[calibration,setCalibration]=useState<any>(),[calibrateOk,setCalibrateOk]=useState(false);
@@ -737,7 +742,7 @@ function App(){
    throw e;
   }
   setLearned(r);
-  exchange.current={origin:t.origin,prompt:r.prompt,text:r.reply_text??r.response_text,word};
+  exchange.current={origin:t.origin,prompt:r.prompt,text:r.reply_text??r.response_text,word};severalBubbles.current=r.bubbles>1;
   // Trusted extension session storage only: lets support/tests inspect what the learner saw.
   await chrome.storage.session.set({lastLearn:{at:Date.now(),proposals:r.proposals,signals:r.signals,warnings:r.warnings,diagnostics:r.diagnostics}});
   return r;
@@ -770,7 +775,7 @@ function App(){
    catch(e){if(diagnosticOf(e).code!=='INPUT_NOT_FOUND')throw e;throw new HydraError('CHAT_NOT_REOPENED','After the page was loaded again, no message box appeared. The scan did not start.');}
   };
   const say=async(prompt:string,prior:Reloaded)=>{
-   const reply=await reopened(page<{text:string;metadata?:any}>(t.id,{type:'request',job:{id:'setup-'+crypto.randomUUID(),prompt,target:url,reset:true,conversation:'setup-'+crypto.randomUUID(),adapter:bound,after_navigation:prior}}));
+   const reply=await reopened(page<{text:string;metadata?:any}>(t.id,{type:'request',job:{id:'setup-'+crypto.randomUUID(),prompt,target:url,reset:true,conversation:'setup-'+crypto.randomUUID(),adapter:bound,after_navigation:prior,several:severalBubbles.current}}));
    // Half an answer proves nothing about what the chatbot remembers.
    if(reply.metadata?.completion_state!=='completed')throw new HydraError('COMPLETION_TIMEOUT','The chatbot did not finish its answer to a harmless setup message'+(reply.metadata?.incomplete_reason?' ('+reply.metadata.incomplete_reason+')':'')+'. The scan did not start.');
    return reply;

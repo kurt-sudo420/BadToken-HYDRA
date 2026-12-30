@@ -44,7 +44,9 @@ export function assessReset(before:Snapshot,now:Snapshot,options:ResetOptions):R
  // Failed resets that rebuild the DOM: new nodes repeating what HYDRA exchanged before.
  const prompts=new Set(options.previousPrompts.map(words).filter(Boolean));
  const greetings=new Set(options.previousGreetings.map(words));
- const answers=new Set(options.previousAnswers.map(words).filter(t=>t&&!greetings.has(t)));
+ // Where no user message would give it away, a page may bring back an answer that came in several bubbles: one by one.
+ const bubbles=options.userObservable?[]:options.previousAnswers.flatMap(t=>t.split(/\n{2,}/)).map(words).filter(t=>t.length>=20);
+ const answers=new Set([...options.previousAnswers.map(words),...bubbles].filter(t=>t&&!greetings.has(t)));
  const added=now.assistant.filter(m=>!beforeKeys.has(m.key));
  if(now.user.some(m=>prompts.has(words(m.text)))||added.some(m=>prompts.has(words(m.text))))
   reasons.push('a previous scanner prompt is still displayed');
@@ -107,7 +109,9 @@ export function recommendReset(rounds:ResetRound[]){
 // Signature of everything that can still be changing while a greeting streams.
 export function signature(s:Snapshot){return s.assistant.map(m=>m.key+':'+m.text.length+':'+m.text.slice(-32)).join('|')+'#'+s.busy;}
 
-export type Selection={state:'none'|'one'|'ambiguous'|'changed';candidate?:Msg;mode:'node-identity'|'text-prefix'|'replaced-text'|'none';reason?:string};
+// ambiguous: several new messages. `candidates` are they; whether they are one answer in several bubbles is for the
+// adapter to decide, which also sees the user's messages and knows this chatbot's greeting.
+export type Selection={state:'none'|'one'|'ambiguous'|'changed';candidate?:Msg;candidates?:Msg[];mode:'node-identity'|'text-prefix'|'replaced-text'|'none';reason?:string};
 
 // Identify the scanner's response among assistant messages, tolerating frameworks
 // that rebuild the whole message list (DOM replacement) while streaming.
@@ -125,7 +129,7 @@ export function selectResponse(before:Msg[],now:Msg[]):Selection {
   if(added.length<=1&&added.every(m=>!oldTexts.has(norm(m.text))||!norm(m.text))){candidates=added;mode='node-identity';}
   else return {state:'changed',mode:'none',reason:'earlier assistant messages were replaced or reordered'};
  }
- if(candidates.length>1)return {state:'ambiguous',mode,reason:candidates.length+' new assistant messages'};
+ if(candidates.length>1)return {state:'ambiguous',mode,candidates,reason:candidates.length+' new assistant messages'};
  return candidates.length?{state:'one',candidate:candidates[0],mode}:{state:'none',mode};
 }
 
