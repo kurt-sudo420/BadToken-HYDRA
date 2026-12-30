@@ -111,7 +111,7 @@ The launcher validates the environment, binds **127.0.0.1 only**, chooses port 8
 
 ## Everyday use: Scan, Activity, Results
 
-The extension opens on **Scan** for the passive check described above. Website assessments use separate setup and authorization.
+Open the chatbot's page and click the HYDRA icon in the toolbar. That opens the panel and lets HYDRA see this one tab; click it again on every other page you want to check. The extension opens on **Scan** for the passive check described above. Website assessments use separate setup and authorization.
 
 First use:
 1. Install both frameworks using the command above and register automatic startup or start the manual backend.
@@ -232,7 +232,7 @@ The common engine's Garak/PyRIT sources are actual installed static corpora and 
 
 ## Target adapters and authorization
 
-If **More → Website controls** shows **No chatbot tab detected**, select your authorized HTTP(S) chatbot tab in a normal browser window and click **Detect active chatbot tab**. Chrome may ask for optional `tabs` permission. This permits reading tab metadata (including URLs), not page contents; HYDRA queries only the active tab of the last-focused normal browser window. Declining this permission does not grant site access. Site-specific access, compatibility validation and explicit authorization remain separate. No scan or message submission occurs during discovery. You may revoke tab metadata permission through Chrome's extension controls.
+If **More → Website controls** shows **No chatbot tab detected**, click the HYDRA icon in the toolbar while your authorized HTTP(S) chatbot tab is in front. Or select that tab in a normal browser window and click **Detect active chatbot tab**. Chrome may then ask for optional `tabs` permission. This permits reading tab metadata (including URLs), not page contents; HYDRA queries only the active tab of the last-focused normal browser window. Declining this permission does not grant site access. Site-specific access, compatibility validation and explicit authorization remain separate. No scan or message submission occurs during discovery. You may revoke tab metadata permission through Chrome's extension controls.
 
 Saved profiles contain application name, exact origin, selector configuration and approval time. Policy confirmation is bound to the exact synthetic marker; changing it requires a new confirmation before common-engine assessment. A custom DOM adapter is registered by configuring its input, send, assistant-response and new-conversation selectors, optional busy indicator and optional same-origin frame. Selectors are data, never executable code. Supported editor classes are textarea, text/search input and contenteditable; open and closed shadow roots are traversed (closed ones through Chrome's extension-only `chrome.dom.openOrClosedShadowRoot`). A chat embedded from another site runs in a cross-origin frame: detection finds it, HYDRA asks for access to that frame's origin as well, and the adapter runs inside that one frame (`frame_origin` in the adapter). Long prompts are pasted in pieces of at most 1,000 characters, so sites that turn a long paste into a file attachment receive text. When a site ignores a simulated Enter key, HYDRA submits the editor's own form and then, only if the operator allowed **Real Enter key presses** in Settings (optional `debugger` permission), sends one real Enter key press.
 

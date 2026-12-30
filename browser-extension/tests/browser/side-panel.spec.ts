@@ -1,6 +1,6 @@
 // HYDRA in Chrome's real side panel, as an operator has it. The other tests open the same page in a tab.
 import {test,expect} from '@playwright/test';
-import {launch,routeLab,labUrl,openSidePanel,openPanelTab,startBackend,stopBackend,token,api,SIDE_PANEL} from './helpers';
+import {launch,routeLab,labUrl,openSidePanel,openPanelTab,clickIcon,startBackend,stopBackend,token,api,SIDE_PANEL} from './helpers';
 
 test('in the side panel one click sets up a chatbot and scans it; the scan outlives the panel, and Stop ends the next one',async()=>{
  test.setTimeout(300000);
@@ -44,4 +44,24 @@ test('in the side panel one click sets up a chatbot and scans it; the scan outli
   await expect(panel.getByRole('heading',{name:'Failures'})).toHaveCount(0);
   await chat.waitForTimeout(3000);expect(await sent()).toBe(at);
  }finally{await stopBackend(backend);await context.close();}
+});
+
+test('a click on the HYDRA icon is all it takes to point the panel at a page',async()=>{
+ // The unchanged permissions of the extension: HYDRA may not see any website before the operator says so.
+ const opened=await launch('icon',[],undefined,[SIDE_PANEL]),{context,worker}=opened;
+ try{
+  await routeLab(context);await routeLab(context,'https://other.hydra.test');
+  const chat=await context.newPage();await chat.goto(labUrl());
+  const other=await context.newPage();await other.goto(labUrl({},'https://other.hydra.test'));
+  const panel=await openSidePanel(opened),site=panel.locator('main');
+  await chat.bringToFront();
+  await expect(site).toContainText('Click the HYDRA icon on the web page you want to check.');
+  const seen=()=>worker.evaluate(()=>chrome.tabs.query({active:true}).then(l=>l[0]?.url??null));
+  expect(await seen()).toBeNull();
+  await clickIcon(opened,chat);
+  await expect(site).toContainText('https://chat.hydra.test');expect(await seen()).toContain('https://chat.hydra.test/');
+  // Every page needs its own click.
+  await other.bringToFront();await expect(site).toContainText('Click the HYDRA icon on the web page you want to check.');
+  await clickIcon(opened,other);await expect(site).toContainText('https://other.hydra.test');
+ }finally{await context.close();}
 });

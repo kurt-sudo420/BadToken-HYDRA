@@ -38,14 +38,24 @@ export async function launch(prefix:string,hosts:string[]=['https://chat.hydra.t
 // browser needs the argument SIDE_PANEL for that. Everywhere else the tests open the panel in a tab, where the worker
 // ignores what it says: only a page outside the tabs may control a scan.
 export const SIDE_PANEL='--remote-debugging-port=0';
+const second=async(temp:string)=>chromium.connectOverCDP('http://127.0.0.1:'+(await fs.readFile(path.join(temp,'profile/DevToolsActivePort'),'utf8')).split('\n')[0]);
+/** A click on the extension's icon in the toolbar while `page` is the current tab. Chrome cannot open the panel for a
+ *  click without a person, so only what the click permits is real here. Needs SIDE_PANEL as well. */
+export async function clickIcon({id,temp}:{id:string;temp:string},page:Page){
+ await page.bringToFront();
+ const browser=await second(temp),session=await browser.newBrowserCDPSession();
+ const {targetInfos}=await session.send('Target.getTargets',{filter:[{type:'tab'}]});
+ const target=targetInfos.find(t=>t.url===page.url());if(!target)throw new Error('No tab shows '+page.url());
+ await session.send('Extensions.triggerAction' as any,{id,targetId:target.targetId} as any);
+ await browser.close();
+}
 export async function openSidePanel({context,id,temp}:{context:BrowserContext;id:string;temp:string}):Promise<Page>{
  // Chrome opens it only after a click.
  const opener=await context.newPage();await opener.goto('chrome-extension://'+id+'/live.html');
  const windowId=await opener.evaluate(()=>chrome.windows.getCurrent().then(w=>w.id!));
  await opener.evaluate(windowId=>document.addEventListener('click',()=>{void chrome.sidePanel.open({windowId});},{once:true}),windowId);
  await opener.mouse.click(200,200);
- const port=(await fs.readFile(path.join(temp,'profile/DevToolsActivePort'),'utf8')).split('\n')[0];
- const browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
+ const browser=await second(temp);
  let panel:Page|undefined;
  await expect.poll(()=>{panel=browser.contexts().flatMap(c=>c.pages()).find(p=>p.url().endsWith('/panel.html'));return !!panel;},{timeout:20000}).toBe(true);
  await opener.close();

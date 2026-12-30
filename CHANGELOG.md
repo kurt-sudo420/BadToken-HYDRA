@@ -55,6 +55,10 @@ starts with the repository stabilization work.
 - HYDRA Live waits for a Send button that is switched on a moment after typing, instead of failing with `SEND_DISABLED`.
   Where Send shows only while there is text to send and nothing shows that the chatbot is busy, a reply no longer
   waits for its whole time limit and then counts as unfinished.
+- **HYDRA Live knows the page after a click on its icon.** It said "Click the HYDRA icon on the web page you want to
+  check", also after that click, and a second click closed the panel. Only **Detect active chatbot tab** led on, and it
+  asks for access to the list of tabs. The icon now opens the panel and points HYDRA at that page; to close the panel, use
+  its own ×.
 - HYDRA Live setup works on pages where something always moves. It waited for the whole page to stand still, so with a
   clock, an animation or a rotating quote on the page every setup message took five minutes, and a counter of visitors
   could be taken for the reply. It also no longer gives up 1.5 s after a sign that shows only while the message is sent.

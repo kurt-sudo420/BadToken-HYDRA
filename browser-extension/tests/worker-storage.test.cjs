@@ -17,6 +17,7 @@ function harness({refuse}){
   fetch:async()=>({ok:true,json:async()=>({id:'s1',status:'interrupted',records:[]})}),
   chrome:{storage:{session:{get:async()=>({...store}),set:async v=>{if(refuse(v))throw new Error('Session storage quota bytes exceeded');writes.push(v);Object.assign(store,v);},remove:async()=>{}},
    local:{get:async()=>({})},onChanged:event()},
+   action:{onClicked:event()},sidePanel:{setPanelBehavior:async()=>{},open:async()=>{}},
    runtime:{id:'x',onInstalled:event(),onMessage:event(),getManifest:()=>({version:'1'})},
    tabs:{get:async()=>({url:'https://chat.test/'}),sendMessage:async()=>({}),onRemoved:event(),onUpdated:event()}}});
  vm.runInContext(source,context);
@@ -69,6 +70,7 @@ for(const status of [413,422]){
      return body.error?{ok:true,json:async()=>({ack:body.request_id})}:{ok:false,status,json:async()=>({})};}
     return {ok:true,json:async()=>({id:'s1',status:'interrupted'})};},
    chrome:{storage:{session:{get:async()=>({}),set:async()=>{},remove:async()=>{}},local:{get:async()=>({})},onChanged:event()},
+    action:{onClicked:event()},sidePanel:{setPanelBehavior:async()=>{},open:async()=>{}},
     runtime:{id:'x',onInstalled:event(),onMessage:event(),getManifest:()=>({version:'1'})},
     tabs:{get:async()=>({url:'https://chat.test/'}),sendMessage:async(_t,m)=>m.type==='request'?{request_id:'q1',text:'x'.repeat(300000),metadata:{conversation:'c1',completion:'explicit-dom-marker'}}:{},
      onRemoved:event(),onUpdated:event()}}});
@@ -98,6 +100,7 @@ function refusalHarness(answer){
    if(String(url).endsWith('/responses')){const body=JSON.parse(init.body);posts.push(body);return answer(body,posts.length);}
    return {ok:true,json:async()=>({id:'s1',status:'interrupted'})};},
   chrome:{storage:{session:{get:async()=>({}),set:async()=>{},remove:async()=>{}},local:{get:async()=>({})},onChanged:event()},
+   action:{onClicked:event()},sidePanel:{setPanelBehavior:async()=>{},open:async()=>{}},
    runtime:{id:'x',onInstalled:event(),onMessage:event(),getManifest:()=>({version:'1'})},
    tabs:{get:async()=>({url:'https://chat.test/'}),sendMessage:async(_t,m)=>m.type==='request'?{request_id:'q1',text:'x'.repeat(300000),metadata:{conversation:'c1'}}:{},
     onRemoved:event(),onUpdated:event()}}});

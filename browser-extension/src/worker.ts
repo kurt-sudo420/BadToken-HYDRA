@@ -317,8 +317,12 @@ async function attach(){
  await keepLoaded(current,true);
  if(binding?.id!==current.id){void keepLoaded(current,false);return;}await chrome.storage.session.set({binding});open();
 }
+// A click on the HYDRA icon says "this page": it opens the panel, and Chrome lets HYDRA see that tab (activeTab). Chrome
+// does so only for a click that reaches the extension, not where the click opens the panel by itself. Said at every
+// start, because Chrome remembers what an earlier version asked for.
+void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:false});
+chrome.action.onClicked.addListener(tab=>{void chrome.sidePanel.open({windowId:tab.windowId});});
 chrome.runtime.onInstalled.addListener(()=>{
- void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true});
  void chrome.storage.session.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
 });
 chrome.storage.onChanged.addListener((changes,area)=>{

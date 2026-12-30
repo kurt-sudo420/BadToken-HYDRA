@@ -10,7 +10,7 @@ const source=ts.transpileModule(fs.readFileSync(process.env.HYDRA_WORKER_SOURCE|
 const event=()=>({addListener(){}});
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
-function worker({session={},fetch,WebSocket,tabStatus,sendMessage}){
+function worker({session={},fetch,WebSocket,tabStatus,sendMessage,icon=[],sidePanel={setPanelBehavior:async()=>{},open:async()=>{}}}){
  const store={...session},sent=[],listeners=[];
  const context=vm.createContext({exports:{},URL,AbortSignal,setTimeout,clearTimeout,console,WebSocket,
   require:name=>storedLib(name)??({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://127.0.0.1:8766',storedPort:async()=>8766,validPort:x=>x,
@@ -19,6 +19,7 @@ function worker({session={},fetch,WebSocket,tabStatus,sendMessage}){
   chrome:{storage:{session:{get:async k=>{if(k===null)return {...store};const o={};for(const x of [].concat(k))if(x in store)o[x]=store[x];return o;},
     set:async v=>{Object.assign(store,v);},remove:async k=>{for(const x of [].concat(k))delete store[x];}},
     local:{get:async()=>({}),set:async()=>{},remove:async()=>{}},onChanged:event()},
+   action:{onClicked:{addListener(fn){icon.push(fn);}}},sidePanel,
    runtime:{id:'hydra-ext',onInstalled:event(),onMessage:{addListener(fn){listeners.push(fn);}},getManifest:()=>({version:'1'}),getURL:p=>'chrome-extension://hydra-ext/'+p},
    scripting:{executeScript:async()=>{sent.push('inject');}},
    tabs:{get:async()=>({url:'https://chat.test/',status:tabStatus()}),sendMessage:async(_t,m)=>{sent.push(m.type);return sendMessage(m);},
@@ -219,6 +220,17 @@ test('requests and cancels name their scan, so that the page can refuse a messag
  await vm.runInContext("handle({id:'scan1',status:'running',pending:{id:'r1'}},[])",w.context);
  await w.panel({type:'transport-stop',action:'stop',reason:'x'});
  assert.deepEqual(seen,[['request','scan1'],['cancel','scan1']]);
+});
+
+test('a click on the icon reaches the extension, which opens the panel in that window',()=>{
+ // Chrome gives access to the tab (activeTab) only for a click that the extension handles, and lets it open the panel
+ // only while it handles one: nothing may be awaited before.
+ const calls=[],icon=[];
+ worker({tabStatus:()=>'complete',sendMessage:()=>({}),fetch:async()=>({ok:true,json:async()=>({})}),icon,
+  sidePanel:{setPanelBehavior:async v=>{calls.push(v.openPanelOnActionClick);},open:async v=>{calls.push(v.windowId);}}});
+ assert.deepEqual(calls,[false],'the click does not open the panel by itself');
+ icon[0]({id:7,windowId:3});
+ assert.deepEqual(calls,[false,3]);
 });
 
 test('any other transport stop stays an interruption',async()=>{

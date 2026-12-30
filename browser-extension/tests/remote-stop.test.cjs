@@ -14,6 +14,7 @@ function harness(){
   URL,AbortSignal,setTimeout,clearTimeout,console,Date,
   fetch:async(url,init)=>{headers.push(init?.headers);return {ok:true,json:async()=>({})};},
   chrome:{storage:{session:{get:async k=>k===null?{...session}:{},set:async v=>Object.assign(session,v),remove:async k=>{removed.push(...[].concat(k));}},local:{get:async()=>({})},onChanged:event()},
+   action:{onClicked:event()},sidePanel:{setPanelBehavior:async()=>{},open:async()=>{}},
    runtime:{onInstalled:event(),onMessage:event(),getManifest:()=>({version:'0.5.0'})},
    tabs:{get:async()=>({url:'https://chat.test/'}),sendMessage:(_id,m)=>{messages.push(m.type);if(m.type==='request')return new Promise(r=>{reply=r;});return Promise.resolve({});},onRemoved:event(),onUpdated:event()}}});
  vm.runInContext(source,context);

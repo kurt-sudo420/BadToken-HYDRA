@@ -47,7 +47,7 @@ backend starts by itself when the side panel opens and you can skip `--extension
    the pairing token to the clipboard and prints these steps. With automatic startup registered,
    run `scripts\windows\hydra-demo.cmd` with no ID: it starts only the demo chatbot.
 2. Open `http://127.0.0.1:3000/demo` in a normal browser tab.
-3. Click the HYDRA Live toolbar icon. The side panel opens on **Scan**. If it shows
+3. Click the HYDRA Live toolbar icon while the demo page is in front. The side panel opens on **Scan**. If it shows
    **Connect backend**, choose the port the launcher printed, paste the token (Ctrl+V) and
    connect. Wait until both framework badges read ready (the first start can take a minute).
 4. Tick **I own this chatbot or have permission to test it.** and

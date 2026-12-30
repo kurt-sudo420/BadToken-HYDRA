@@ -34,7 +34,7 @@ Install backend/frameworks and build:
 
 The build uses Vite's supported WebAssembly Rollup implementation because this Windows machine blocked the native Rollup DLL.
 
-Open chrome://extensions or edge://extensions, enable Developer mode, choose **Load unpacked**, and select browser-extension/dist. Copy the displayed 32-letter extension ID. Click the toolbar icon to open the side panel.
+Open chrome://extensions or edge://extensions, enable Developer mode, choose **Load unpacked**, and select browser-extension/dist. Copy the displayed 32-letter extension ID. Click the toolbar icon to open the side panel; clicked on a chatbot's page, it also points HYDRA at that page.
 
 ## Start the local backend
 

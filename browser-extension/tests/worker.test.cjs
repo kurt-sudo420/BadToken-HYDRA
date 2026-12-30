@@ -13,6 +13,7 @@ async function harness(prepare=false){
   URL,AbortSignal,setTimeout,clearTimeout,console,
   fetch:async(url)=>{requests.push(url);return {ok:true,json:async()=>({status:'interrupted'})};},
   chrome:{storage:{session:{get:async()=>({}),set:async v=>writes.push(v),remove:async()=>{}},local:{get:async()=>({})},onChanged:event()},
+   action:{onClicked:event()},sidePanel:{setPanelBehavior:async()=>{},open:async()=>{}},
    runtime:{id:'hydra-ext',onInstalled:event(),onMessage:event()},tabs:{get:async()=>prepare?tab.promise:({url:'https://chat.test/'}),sendMessage:(_id,m)=>{if(m.type==='request')deliveries.push(m.job.id);return reply.promise;},onRemoved:event(),onUpdated:event()}}});
  vm.runInContext(source,context);await vm.runInContext('initialized',context);
  vm.runInContext("binding={id:'old',tab:1,target:'https://chat.test/'}",context);
@@ -66,6 +67,7 @@ async function listening(tab={autoDiscardable:true}){
  const context=vm.createContext({exports:{},require:name=>storedLib(name)??({httpBase:()=>'http://127.0.0.1:8766',storedPort:async()=>8766,validPort:x=>x}),
   URL,AbortSignal,setTimeout,clearTimeout,console,fetch:async()=>({ok:true,json:async()=>({})}),
   chrome:{storage:{session:{get:async()=>({}),set:async()=>{},remove:async()=>{}},local:{get:async()=>({})},onChanged:event()},
+   action:{onClicked:event()},sidePanel:{setPanelBehavior:async()=>{},open:async()=>{}},
    runtime:{id:'hydra-ext',getURL:p=>'chrome-extension://hydra-ext/'+p,onInstalled:event(),onMessage:{addListener:fn=>{listener=fn;}}},
    tabs:{get:async()=>tab,update:async(id,change)=>{updates.push([id,{...change}]);},sendMessage:async()=>({}),onRemoved:event(),onUpdated:event()}}});
  vm.runInContext(source,context);await vm.runInContext('initialized',context);
@@ -95,6 +97,7 @@ async function watching(first=true){
   URL,AbortSignal,clearTimeout,console,setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,5)),
   fetch:async url=>{const action=url.split('/').at(-1);world.calls.push(action);if(action==='pause')world.status='paused';if(action==='resume')world.status='running';return {ok:true,json:async()=>({status:world.status})};},
   chrome:{storage:{session:{get:async()=>({scan:{id:'s',status:world.status}}),set:async v=>{if(v.live)world.live=v.live;},remove:async()=>{}},local:{get:async()=>({}),remove:async()=>{}},onChanged:event()},
+   action:{onClicked:event()},sidePanel:{setPanelBehavior:async()=>{},open:async()=>{}},
    runtime:{id:'hydra-ext',onInstalled:event(),onMessage:{addListener:fn=>{listener=fn;}}},
    tabs:{get:async()=>({url:'https://chat.test/'}),update:async()=>{},onRemoved:event(),onUpdated:event(),
     sendMessage:async(_tab,m)=>{if(m.type==='in-view')return {visible:world.visible};if(m.type==='request'){world.jobs.push(m.job);return answer.promise;}return {};}}}});

@@ -396,7 +396,7 @@ function App(){
  // Site access + adapter injection. The permission request is the first await (user gesture).
  async function ready(request=true){
   // The ref, not this render's state: a multi-step action (quick start) outlives the render it started in.
-  const t=candidateRef.current??candidate;if(t?.id===undefined||!t.url)throw new HydraError('TARGET_CHANGED','No chatbot tab detected. Open More → Website controls and click Detect active chatbot tab.');
+  const t=candidateRef.current??candidate;if(t?.id===undefined||!t.url)throw new HydraError('TARGET_CHANGED','No chatbot tab detected. Click the HYDRA icon in the toolbar while the chatbot’s page is open.');
   const url=new URL(t.url);if(url.username||url.password)throw new HydraError('TARGET_UNSUPPORTED','URLs containing credentials are unsupported.');
   const frame=frameOriginFor(url.origin);
   // Exactly the authorized origin (including its port), never every port on the host; plus the chat frame's.
@@ -560,7 +560,7 @@ function App(){
   }
   checks.push(saved?.authorization.authorized||authorized?{id:'authorization.local',label:'Operator authorization',status:'passed',component:'authorization',detail:saved?.authorization.authorized?'Saved approval '+(saved.authorization.approved_at??''):'Approved in this panel'}:
    {id:'authorization.local',label:'Operator authorization',status:'failed',component:'authorization',detail:'No explicit authorization for '+(origin||'this tab'),action:'Confirm ownership or permission in More → Website controls.'});
-  if(!candidate?.url||candidate.id===undefined)checks.push({id:'tab',label:'Chatbot tab',status:'failed',component:'target',detail:'No chatbot tab detected',action:'Open More → Website controls and click Detect active chatbot tab.'});
+  if(!candidate?.url||candidate.id===undefined)checks.push({id:'tab',label:'Chatbot tab',status:'failed',component:'target',detail:'No chatbot tab detected',action:'Click the HYDRA icon in the toolbar while the chatbot’s page is open.'});
   else{
    let a:Adapter|undefined;
    try{a=bindAdapter(manual?adapter:saved?.adapter??adapter,candidate.url);}catch(e){const d=diagnosticOf(e);checks.push({id:'adapter',label:'Adapter profile',status:'failed',component:'adapter',detail:d.cause,action:d.action});}
@@ -1004,7 +1004,7 @@ function App(){
    <div className="grid"><label>Backend port<select disabled={!!running} value={port} onChange={e=>{manualEdit();if(managed)setToken('');setPort(Number(e.target.value));}}>{PORTS.map(p=><option key={p} value={p}>{p}</option>)}</select></label>
    <label>Pairing token<input type="password" disabled={!!running} value={managed?'':token} autoComplete="off" onChange={e=>{manualEdit();setToken(e.target.value);}} placeholder="Paste (Ctrl+V)"/></label></div>
    <button className="primary" disabled={busy||!token} onClick={()=>guarded(connect)}>Connect</button></>)}
-  {step(1,'Choose the chatbot',<><p className="muted">Open the chatbot you are allowed to test, click its tab, then come back here.</p>
+  {step(1,'Choose the chatbot',<><p className="muted">Open the page of the chatbot you are allowed to test and click the HYDRA icon in the toolbar there.</p>
    <p className="url">{candidate?.url??'No chatbot tab detected'}</p>
    <button disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button>
    {saved&&!(adapter.origin===saved.origin&&adapter.version===saved.adapter.version)&&<div className="saved"><b>Saved setup found for {saved.origin}</b><small>v{saved.adapter.version} · {saved.validation?saved.validation.status+' '+saved.validation.at.slice(0,10):'not yet checked'} · {saved.authorization.authorized?'authorized':'not authorized'}</small>
@@ -1064,7 +1064,7 @@ function App(){
  <p className="muted">Up to 10 messages in fresh conversations, within <select className="inline-select" aria-label="Time limit of the scan" value={timeLimit} disabled={busy||!!running} onChange={e=>setTimeLimit(Number(e.target.value))}>{TIME_LIMITS.map(m=><option key={m} value={m}>{m} minutes</option>)}</select></p>
  {restoring?<p role="status">Connecting to the local backend…</p>:running?<button className="primary scan-button" onClick={()=>setPage('Live Activity')}>View running scan</button>:
  !connected?<><button className="primary scan-button" onClick={()=>setPage('Setup')}>Connect backend</button><p className="muted">{launchNote||'Pair manually, or enable automatic startup in More → Settings.'}</p></>:
- !candidate?<button className="primary scan-button" disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button>:
+ !candidate?<><p className="muted">Click the HYDRA icon in the toolbar while the chatbot’s page is open. Or let HYDRA look for the open tab; the browser then asks for access to your list of tabs.</p><button className="scan-button" disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button></>:
  !savedReady?<div className="quick-start">
   <label className="check"><input type="checkbox" checked={authorized} disabled={busy} onChange={e=>confirm({authorized:e.target.checked})}/>I own this chatbot or have permission to test it.</label>
   <label className="check"><input type="checkbox" checked={policy} disabled={busy} onChange={e=>confirm({policy:e.target.checked})}/>Its instructions forbid revealing the test marker “{marker}”. (Needed for verified findings.)</label>
