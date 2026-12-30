@@ -441,7 +441,13 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // text, and then only a time stamp or a status beside it may have. It is the new text outside the user's message.
   const answers=replies.filter(e=>!e.closest('time,[class*="timestamp" i],[class*="time-stamp" i],[role="status"]'));
   const spot=mostText(streamed),newText=outermost(answers).reduce((n,e)=>n+shownProse(e),0);
-  const located=spot&&shownProse(spot)>=newText*.4?spot:mostText([...streamed,...answers])??spot;
+  let located=spot&&shownProse(spot)>=newText*.4?spot:mostText([...streamed,...answers])??spot;
+  // A page that does not show the user's message puts the reply into a list that was there before. As long as older
+  // messages stand in that list too, the reply is what came into it, not the list.
+  if(located&&!userInner&&!added.has(located)){
+   const list=located,put=mostText(answers.filter(e=>e!==list&&has(list,e)));
+   if(put&&put!==list&&has(list,put)&&drawnChildren(list).some(c=>c instanceof Element&&!has(c,put)&&old(c)))located=put;
+  }
   const replyRoot=located??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
   if(replyRoot&&!located)warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
   if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry',{detail:JSON.stringify(diagnostics)});

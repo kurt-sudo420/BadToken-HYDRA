@@ -345,6 +345,15 @@ for(const [say,params] of [[SHOP,{completion:'busy'}],['Hello.',{completion:'non
   }
  });
 
+test('where the user’s message is never shown, the reply is told from the older messages in the list',async()=>{
+ for(const params of [{},{rerender:1}]){
+  const {chat}=await site({users:0,say:SHOP,completion:'busy',greeting:'immediate',...params});
+  const {learned,reply}=await learnAndAsk(chat,'Hello there');
+  expect(learned.error).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');
+  expect(reply!.error).toBeUndefined();expect(reply!.text).toBe(SHOP);await chat.close();
+ }
+});
+
 test('a Send button that hides while the message box is empty does not hold up a reply',async()=>{
  const {chat}=await site({sendAfterTyping:1,completion:'none',reply:'blocks'});
  const {reply}=await learnAndAsk(chat,'Hello there');
