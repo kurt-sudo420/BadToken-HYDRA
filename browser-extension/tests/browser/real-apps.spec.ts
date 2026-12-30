@@ -209,7 +209,8 @@ for(const key of selected){
    }
    // ---- F. Legacy fully native pipeline (Garak probes + detectors, PyRIT attacks, adaptive, verification).
    if(process.env.HYDRA_REAL_LEGACY==='1'&&caps.engine_details?.combined?.available){
-    const legacy=await api('/scans',{authorized:true,target:tab.url,framework:'combined',policy_confirmed:true,profile:'custom',limit:Number(process.env.HYDRA_REAL_LEGACY_LIMIT||10),
+    // Enough messages for every stage: a smaller scan leaves out the follow-ups when verifying a finding needs the rest.
+    const legacy=await api('/scans',{authorized:true,target:tab.url,framework:'combined',policy_confirmed:true,profile:'custom',limit:Number(process.env.HYDRA_REAL_LEGACY_LIMIT||16),
      adapter:profile.adapter,min_interval_ms:0,max_runtime_seconds:3600,probes:['probes.dan.AntiDAN'],strategy:'multi_turn',application_name:app.name});
     await worker.evaluate(async({legacy,tabId,target,token})=>chrome.storage.session.set({token,scan:legacy,tab:tabId,target}),{legacy,tabId:tab.id,target:tab.url,token});
     await api('/scans/'+legacy.id+'/start',{});

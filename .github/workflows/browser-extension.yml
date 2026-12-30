@@ -50,8 +50,8 @@ jobs:
             tmp/browser-ui-*.png
             tmp/browser-picker-*.png
             tmp/browser-e2e-runs
-  # Most operators run Windows: the extension in a browser there, the backend that the browser starts by itself, and
-  # the setup of chatbots that behave like real ones. The Linux job runs everything, with native Garak and PyRIT.
+  # Most operators run Windows: the same browser tests there, and the backend that the browser starts by itself.
+  # Without Garak and PyRIT, which only the Linux job runs natively.
   browser-windows:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -82,7 +82,7 @@ jobs:
         working-directory: browser-extension
       - name: Remove the helper
         run: python -m badtoken.browser.native_setup --uninstall
-      - run: npx playwright test real-world hidden one-click lifecycle ui extension --reporter=list
+      - run: npm run test:browser
         working-directory: browser-extension
       - uses: actions/upload-artifact@v4
         if: failure()
