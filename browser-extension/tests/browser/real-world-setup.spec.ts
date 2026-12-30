@@ -163,6 +163,16 @@ test('what moves on the page is not taken for a reaction to a click that the sit
  expect(reply!.error).toBeUndefined();expect(reply!.text).toBe(SHOP);expect(await total(chat,'submissions')).toBe(2);
 });
 
+test('whether a site draws its replies in frames is known after every setup, also beside an older animation and in a busy page',async()=>{
+ // A reply that stands still in a hidden tab counts as finished only on a site that draws without frames.
+ for(const [params,drawing] of [[{draw:'frame'},'frames'],[{},'free'],[{pieces:200},'free']] as const){ // the last one: the reply comes in one piece
+  const {chat}=await site({say:SHOP,completion:'busy',responseDelay:300,moving:1,...params});
+  await chat.evaluate(()=>{const work=()=>{for(const until=performance.now()+20;performance.now()<until;);setTimeout(work,15);};work();}); // the page is hard at work
+  const {learned}=await learnAndAsk(chat,'Hello there');expect(learned.error).toBeUndefined();
+  expect(learned.drawing,JSON.stringify([params,learned.diagnostics.drawn_in_frames])).toBe(drawing);await chat.close();
+ }
+});
+
 test('a sign that is gone long before the answer comes does not end the setup',async()=>{
  const {chat}=await site({say:SHOP,completion:'none',typing:1,rerender:1,slowEcho:400,responseDelay:5000}); // drawing the message anew removes the dots
  const {learned,reply}=await learnAndAsk(chat,'Hello there');

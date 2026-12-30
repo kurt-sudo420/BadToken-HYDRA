@@ -134,24 +134,20 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  }
  const stopBefore=new Set([...stopCandidates(doc).filter(visible),...typingIndicators(doc,input)]);
  const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now();
- const textTargets:{element:Element;at:number;turn:number;parents:Element[]}[]=[];
+ const textTargets:{element:Element;at:number;turn:number;framed:boolean;parents:Element[]}[]=[];let turn=0;
  // Which changes a page makes while it draws a frame. Chrome draws none for a hidden page, so a site that writes its
- // replies in them stops there. HYDRA's own frame callback runs before those that the page asked for later: what changes
- // between it and the next task was done in the frame. A change shortly before it stays open (it may come from an older
- // callback of the page), unless a message posted with it arrived first: then it belongs to an earlier task.
- const turns:('frame'|'free'|'open')[]=[];let inFrame=false,frame=0;
- const next=new MessageChannel();next.port1.onmessage=({data})=>{if(data<0)inFrame=false;else if(!settled.has(data))turns[data]='free';};
- const settled=new Set<number>(),pending=new Set<number>();
- const onFrame=()=>{
-  for(const i of pending)if(turns[i]==='open')settled.add(i);
-  pending.clear();inFrame=true;next.port2.postMessage(-1);frame=requestAnimationFrame(onFrame);
- };
- frame=requestAnimationFrame(onFrame);
+ // replies in them stops there. At the start of each frame the browser reports the animations that have ended, then it
+ // runs the frame callbacks in the order in which they were asked for. So an empty animation that ends at once marks the
+ // start, before any callback of the page, and a callback asked for at that moment runs after all of them.
+ let inFrame=false,watchFrames=true;
+ const onFrame=()=>{if(!watchFrames)return;inFrame=true;doc.defaultView!.requestAnimationFrame(()=>{inFrame=false;});nextFrame();};
+ const nextFrame=()=>{doc.documentElement.animate([],{duration:1}).onfinish=onFrame;};
+ nextFrame();
  const record=(e:Element)=>{if(!added.has(e))added.set(e,{at:Date.now(),text:proseOf(e)});};
  const lives=watchTexts<Node>(),watching=Date.now();
  const observer=new MutationObserver(records=>{
   lastMutation=Date.now();const moved=new Set<Node>();
-  const turn=turns.push(inFrame?'frame':'open')-1;if(!inFrame){pending.add(turn);next.port2.postMessage(turn);}
+  turn++;
   for(const r of records){
    if(r.type!=='attributes'){const where=r.target.nodeType===3?r.target.parentNode:r.target;if(where)moved.add(where);}
    for(const n of r.addedNodes)if(n instanceof Element){record(n);n.querySelectorAll('*').forEach(record);}
@@ -164,7 +160,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    if(target){
     // Some sites write into an element that they remove at the end.
     const parents:Element[]=[];for(let p=composedParent(target);p&&parents.length<4;p=composedParent(p))parents.push(p);
-    textTargets.push({element:target,at:Date.now(),turn,parents});
+    textTargets.push({element:target,at:Date.now(),turn,framed:inFrame,parents});
    }
   }
   for(const node of moved)lives.note(node,node.textContent??'');
@@ -559,9 +555,9 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // A scan in a hidden tab has to know whether a reply that stands still is finished.
   const theReply=response?.element??replyRoot;
   const ofReply=(t:typeof textTargets[number])=>{const e=[t.element,...t.parents].find(e=>e.isConnected);return !!e&&(has(theReply,e)||has(e,theReply));};
-  const drawn=[...new Set(textTargets.filter(t=>t.at>=sent&&ofReply(t)).map(t=>t.turn))];
-  const measured=drawn.length,framed=drawn.filter(t=>turns[t]==='frame').length,free=drawn.filter(t=>turns[t]==='free').length;
-  const drawing=wentHidden||measured<2&&norm(shown(theReply)).length<20?'unknown':framed*2>measured?'frames':free*4>=measured?'free':measured>=4&&!free?'frames':'unknown';
+  const drawn=[...new Map(textTargets.filter(t=>t.at>=sent&&ofReply(t)).map(t=>[t.turn,t.framed])).values()],framed=drawn.filter(Boolean).length;
+  const drawing=wentHidden||!drawn.length||drawn.length<2&&norm(shown(theReply)).length<20?'unknown':framed*2>drawn.length?'frames':'free';
+  Object.assign(diagnostics,{drawn_in_frames:framed+' of '+drawn.length});
   const urlAfter=doc.location.pathname+doc.location.search;
   return {diagnostics,prompt,response_text:head(norm(shown(response?.element??replyRoot)),500),reply_text:head(shown(response?.element??replyRoot),20000),elapsed_ms:Date.now()-started,warnings,submit:enter?'enter':'click',replies:way,drawing,
    proposals:{
@@ -571,5 +567,5 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     busy:busyProposal,done_selector:done,
     identity:urlAfter!==urlBefore?{selector:'url',evidence:'URL changed to a conversation address after sending'}:undefined},
    signals:{generation_cycle:!!busyProposal,send_hidden:sendHidden,affordance:!!done,url_changed:urlAfter!==urlBefore}};
- }finally{observer.disconnect();cancelAnimationFrame(frame);next.port1.close();}
+ }finally{observer.disconnect();watchFrames=false;}
 }
