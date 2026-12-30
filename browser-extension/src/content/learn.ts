@@ -8,7 +8,7 @@ import {deepQuery,visible,outermost,stableSelector,clipped,unseen,drawnChildren,
 import {bestSend,composerSend,composerLook,wokenSend} from './discovery.ts';
 import {sameText,stillHolds} from '../lib/editor.ts';
 import {isPending} from '../lib/pending.ts';
-import {sleep,pageClock,isHidden as pageHidden} from './wake.ts';
+import {sleep,quietSince,isHidden as pageHidden} from './wake.ts';
 import {head} from '../lib/text.ts';
 const editorText=(e:HTMLElement)=>e.tagName==='INPUT'||e.tagName==='TEXTAREA'?(e as HTMLInputElement).value:e.innerText??'';
 
@@ -188,7 +188,6 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  const textBefore=norm([shown(doc.body),...[...watched].map(r=>r.textContent??'')].join(' '));
  const pageText=()=>(doc.body.textContent??'').length+[...watched].reduce((n,r)=>n+(r.host.isConnected?(r.textContent??'').length:0),0);
  const lookBefore=composerLook(input);
- let clock:ReturnType<typeof pageClock>|undefined;
  try{
   const typed=await o.setInput(input,prompt);
   if(typed==='')fail('EDITOR_REJECTED','The editor did not accept the test message; nothing was sent',{selector:undefined});
@@ -267,7 +266,6 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    return said.some(isPending)&&said.every(t=>isPending(t)||t.trim().length<3);
   };
   const tried:string[]=[];let lastAttempt=sent,taken=false,pressed=false;
-  clock=pageClock(); // of the page's timers, with which it may send
   while(Date.now()-sent<o.timeoutMs){
    if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
    // A site that ignored the click or the simulated Enter still holds the test message and shows nothing new. After
@@ -279,7 +277,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     // Enter came after a click that seemed to do nothing. A page that answers much later was only slow to show it.
     if(taken&&pressed&&clicked&&Date.now()-lastAttempt>ENTER_EFFECT_MS){enter=false;sendSelector=clicked;}
    }
-   if(!taken&&clock.quietSince(lastAttempt)>(enter?1200:sure?SURE_CLICK_GRACE_MS:CLICK_GRACE_MS)){
+   if(!taken&&quietSince(lastAttempt)>(enter?1200:sure?SURE_CLICK_GRACE_MS:CLICK_GRACE_MS)){
     if(!enter&&o.pressEnter&&sameText(editorText(input),prompt)&&untouched()){enter=true;sendSelector='';o.pressEnter(input);pressed=true;lastAttempt=Date.now();}
     else if(enter&&sameText(editorText(input),prompt)&&o.enterFallback&&await o.enterFallback(input,tried))lastAttempt=Date.now();
     else if(Date.now()-sent>(sure?SURE_IGNORED_MS:IGNORED_MS))fail('SUBMIT_NOT_ACCEPTED','The site did not take the test message: '+Math.round((Date.now()-sent)/1000)+' s after '+(enter?'pressing Enter':'clicking Send')+' it is still in the message box and nothing else changed',{selector:sendSelector||undefined});
@@ -526,5 +524,5 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     busy:busyProposal,done_selector:done,
     identity:urlAfter!==urlBefore?{selector:'url',evidence:'URL changed to a conversation address after sending'}:undefined},
    signals:{generation_cycle:!!busyProposal,send_hidden:sendHidden,affordance:!!done,url_changed:urlAfter!==urlBefore}};
- }finally{observer.disconnect();cancelAnimationFrame(frame);next.port1.close();clock?.stop();}
+ }finally{observer.disconnect();cancelAnimationFrame(frame);next.port1.close();}
 }

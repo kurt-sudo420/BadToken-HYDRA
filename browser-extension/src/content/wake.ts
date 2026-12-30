@@ -17,15 +17,18 @@ export const hiddenSince=()=>isHidden()?since||(since=Date.now()):0;
 const LATE_MS=2500,NUDGE_MS=2000;
 let leaveAlone=false;
 export const keepsGoing=(on:boolean)=>{leaveAlone=!on;};
-let turning=false,turnAt=0,waitedAt=0,nudgedAt=0;
-// A repeating timer like the page's own: that it is late says that Chrome holds them back.
+// A repeating timer like the page's own: when it runs, theirs do, and that it is late says that Chrome holds them back.
+// Chrome gives every new series of timers a few quick turns before that, so the first ones say nothing about the page's.
+const YOUNG=6;
+let turning=false,turnAt=0,age=0,turns:number[]=[],waitedAt=0,nudgedAt=0;
 function turn(){
- turnAt=Date.now();turning=isHidden()&&turnAt-waitedAt<5000;
+ turnAt=Date.now();if(++age>YOUNG)turns=[...turns.slice(-5),turnAt];
+ turning=isHidden()&&turnAt-waitedAt<5000;
  if(turning)setTimeout(turn,200);
 }
 function keepGoing(){
  const now=Date.now();waitedAt=now;
- if(!turning){turning=true;turnAt=now;setTimeout(turn,200);}
+ if(!turning){turning=true;turnAt=now;age=0;turns=[];setTimeout(turn,200);}
  held||=now-turnAt>LATE_MS;
  if(!held||leaveAlone||now-nudgedAt<NUDGE_MS||window!==window.top)return;
  const title=document.head?.querySelector('title')?.firstChild,text=title?.nodeType===3?title.nodeValue:'';
@@ -42,15 +45,10 @@ export function sleep(ms:number):Promise<void> {
  });
 }
 
-/** The page's own scripts stay slowed down, and a site that types a reply out with timers stands still between two of
- *  them. Quiet time in a hidden page counts as the end of a reply only after the page's timers had another turn (all that
- *  are due run together, hence the margins). */
-export function pageClock(){
- let beats:number[]=[],timer=0;
- const beat=()=>{beats=[...beats.slice(-5),Date.now()];timer=window.setTimeout(beat,100);};
- timer=window.setTimeout(beat,100);
- return {
-  quietSince:(at:number)=>{const now=Date.now();return isHidden()&&!beats.some(b=>b>at+150&&b<now-150)?0:now-at;},
-  stop:()=>clearTimeout(timer),
- };
+/** How long nothing has changed since `at`. The scripts of a hidden page stay slowed down, and a site that types a reply
+ *  out with timers stands still between two of them. So there the time counts only once the page's timers had another
+ *  turn (all that are due run together, hence the margins). To be asked while waiting with sleep(). */
+export function quietSince(at:number):number {
+ const now=Date.now();
+ return isHidden()&&!turns.some(t=>t>at+150&&t<now-150)?0:now-at;
 }

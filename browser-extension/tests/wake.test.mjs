@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// A page nobody can see, whose own timers Chrome does not run at all.
+// A page nobody can see, whose own timers Chrome does not run by itself; runTimers() gives them a turn.
 function page({state='hidden',timersRun=false,worker=async()=>true}={}){
  const real=setTimeout,sent=[],due=[];
  globalThis.document={visibilityState:state};
- globalThis.window={setTimeout:(fn)=>{due.push(fn);return due.length;}};
+ globalThis.window={};
  globalThis.chrome={runtime:{sendMessage:message=>{sent.push(message);return worker(message);}}};
- globalThis.setTimeout=(fn,ms)=>timersRun?real(fn,ms):0;
+ globalThis.setTimeout=(fn,ms)=>timersRun?real(fn,ms):due.push(fn);
  return {sent,runTimers:()=>{for(const fn of due.splice(0))fn();},restore:()=>{globalThis.setTimeout=real;delete globalThis.document;delete globalThis.window;delete globalThis.chrome;}};
 }
-const {sleep,pageClock}=await import('../src/content/wake.ts');
+const {sleep}=await import('../src/content/wake.ts');
 
 test('in a hidden page the worker ends a wait that the page itself never would',async()=>{
  const p=page();
@@ -26,15 +26,21 @@ test('a page in view waits by itself, and so does a hidden one whose worker does
  }
 });
 
-test('in a hidden page quiet counts only after the page’s own timers had another turn',()=>{
+test('in a hidden page quiet counts only after timers as old as the page’s own had another turn',async()=>{
+ const {sleep,quietSince}=await import('../src/content/wake.ts?quiet');
  const p=page(),realNow=Date.now;let now=1_000_000;Date.now=()=>now;
+ const turn=async()=>{now+=1000;p.runTimers();await sleep(20);};
  try{
-  const clock=pageClock();
-  now+=5000;const changed=now;p.runTimers();       // the timers that drew the last piece of the reply
-  now+=30000;assert.equal(clock.quietSince(changed),0,'nothing ran since');
-  p.runTimers();assert.equal(clock.quietSince(changed),0,'the page may still be drawing in this same turn');
-  now+=200;assert.equal(clock.quietSince(changed),30200);
-  document.visibilityState='visible';assert.equal(clock.quietSince(now-10),10,'in view the plain time counts');
+  await sleep(20);
+  let changed=now;                                 // the last piece of a reply that the page types out
+  for(let i=0;i<6;i++)await turn();
+  now+=500;assert.equal(quietSince(changed),0,'Chrome lets a new series of timers run on while it holds back the page’s');
+  await turn();changed=now;                        // they had a turn, and the page typed the next piece in it
+  for(let i=0;i<10;i++){now+=3000;await sleep(20);}
+  assert.equal(quietSince(changed),0,'nothing ran since');
+  await turn();assert.equal(quietSince(changed),0,'the page may still be drawing in this same turn');
+  now+=200;assert.equal(quietSince(changed),31200);
+  document.visibilityState='visible';assert.equal(quietSince(now-10),10,'in view the plain time counts');
  }finally{Date.now=realNow;p.restore();}
 });
 

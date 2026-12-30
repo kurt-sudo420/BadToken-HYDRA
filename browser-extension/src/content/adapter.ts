@@ -16,7 +16,7 @@ import {renderedContent,renderedScan,renderedKey,furniture,replyLike,RENDERED_LI
 import {fitReply} from '../lib/reply-size.ts';
 import {head,clipEnd} from '../lib/text.ts';
 import {learnPrompt} from '../lib/setup-messages.ts';
-import {sleep,pageClock,isHidden,hiddenSince,keepsGoing} from './wake.ts';
+import {sleep,quietSince,isHidden,hiddenSince,keepsGoing} from './wake.ts';
 
 type Job={id:string;prompt:string;target:string;reset:boolean;conversation:string;adapter?:Partial<Adapter>;after_navigation?:Reloaded;
  answers_hidden?:boolean}; // this scan has seen the site answer in a hidden tab
@@ -283,8 +283,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   }
   let lastSignature='',lastChange=Date.now(),firstGreeting:number|null=null,freshAt=0,maxGap=0,streamGap=0;const timeLeft=patience(a.reset_timeout_ms);
   let verdict=assessReset(before,before,options);
-  const clock=pageClock();
-  try{while(true){
+  while(true){
    if(cancelled)fail('CANCELLED','Cancelled during reset; no prompt was sent');
    authorized(target);doc=scopeFor(a);
    const now=snapshot(a,doc);
@@ -299,7 +298,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     }
     if(verdict.greetings.length&&firstGreeting===null)firstGreeting=t;
     // Not between two words of a greeting that a page in a hidden tab types out.
-    const quiet=(verdict.greetings.length?clock.quietSince(lastChange):t-lastChange)>=a.greeting_settle_ms&&!now.busy;
+    const quiet=(verdict.greetings.length?quietSince(lastChange):t-lastChange)>=a.greeting_settle_ms&&!now.busy;
     const greetingReady=a.greeting!=='expected'||verdict.greetings.length>0;
     if(quiet&&greetingReady){
      if(a.greeting==='none'&&verdict.greetings.length)
@@ -316,7 +315,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     fail('GREETING_UNSTABLE','Introductory message did not settle within '+a.reset_timeout_ms+' ms; no prompt was sent');
    }
    await sleep(50);
-  }}finally{clock.stop();}
+  }
  }
 
  // Types the prompt the way the editor expects and returns the method it accepted ('' if none did).
@@ -502,7 +501,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
   // Lock before the first await so two simultaneous requests cannot both submit.
   active=true;cancelled=false;
   const started=Date.now(),ledgerKey='hydra-request-'+job.id;
-  let phase='validation',observer:MutationObserver|undefined,areas:MutationObserver|undefined,clock:ReturnType<typeof pageClock>|undefined,written=false,baseline:Baseline|undefined;
+  let phase='validation',observer:MutationObserver|undefined,areas:MutationObserver|undefined,written=false,baseline:Baseline|undefined;
   try{
    authorized(job.target);
    if(job.after_navigation)sentBefore=job.after_navigation.prompts;
@@ -572,7 +571,6 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    }
    const pickReply=(now:Msg[])=>a.replies==='replaced'?selectReplaced(before.assistant,now,written):selectResponse(before.assistant,now);
    const known=new Set(before.assistant.map(m=>m.key));
-   clock=pageClock();
    if(send)send.click();else pressEnter(input);
    session.prompts.push(job.prompt);progress(job.id,'submitted','',{input_method:method,submit:a.submit});
    // Time spent waiting for the chatbot to go idle comes out of this request's own budget, which the backend enforces.
@@ -706,11 +704,11 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      // A question and answer page may keep the question in its box, so that says nothing there.
      let held=false;try{held=a.replies!=='replaced'&&!!editor&&stillHolds(editorValue(editor),job.prompt);}catch{held=false;}
      accepted=echo===true||busySeen||sendDisabledSeen||sendHiddenSeen||seenCandidate||promised||!held;
-     if(!accepted&&a.submit==='enter'&&editor&&clock.quietSince(lastAttempt)>ENTER_GRACE_MS){
+     if(!accepted&&a.submit==='enter'&&editor&&quietSince(lastAttempt)>ENTER_GRACE_MS){
       const step=await enterFallback(editor,tried);
       if(step){fallbacks.push(step);lastAttempt=Date.now();progress(job.id,'submitted','',{input_method:method,submit:a.submit});await sleep(100);continue;}
      }
-     if(!accepted&&clock.quietSince(submittedAt)>acceptWindow&&clock.quietSince(lastAttempt)>ENTER_GRACE_MS){
+     if(!accepted&&quietSince(submittedAt)>acceptWindow&&quietSince(lastAttempt)>ENTER_GRACE_MS){
       try{if(editor){await typeIntoClear(editor);}}catch{/* best effort: the diagnostic says what to check */}
       const how=a.submit!=='enter'?'clicking Send':'pressing Enter'+(fallbacks.length?' and then '+fallbacks.map(f=>f==='form'?'submitting its form':'a real Enter key press').join(' and '):'');
       const hint=a.submit==='enter'&&trustedKeyProblem==='NO_PERMISSION'?' This site may ignore simulated key presses: turn on “Real Enter key presses” in More → Settings, or pick its send button in More → Website controls.':'';
@@ -724,7 +722,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     // known to draw without frames. Otherwise the reply waits until the page is in view again.
     unseen=!!hiddenAt&&!drawsHidden&&a.drawing!=='free'&&!endsLikeASentence(text);
     // An indicator that came and went says by itself that the reply ended; without one there is only the quiet.
-    const stableMs=unseen||partial?0:a.completion==='idle'&&busySeen?Date.now()-changed:clock.quietSince(changed);
+    const stableMs=unseen||partial?0:a.completion==='idle'&&busySeen?Date.now()-changed:quietSince(changed);
     const verdict=completion({mode:a.completion,text,content,lateContent:a.completion==='stable'&&lateContent(element),replyContent:a.completion==='stable'&&!text.trim()&&replyContent(element),markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
      sendHiddenSeen:sendHiddenSeen&&sendWhenEmpty,sendVisibleNow:sendVisible,stableMs,idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
     verdictSignals=verdict.signals??[];
@@ -767,7 +765,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    progress(job.id,'failed','',{code:diagnostic.code});
    return {request_id:job.id,text:'',error:format(diagnostic),metadata:{diagnostic,phase,submitted:phase==='submitted',elapsed_ms:Date.now()-started,
     ...(baseline?{lifecycle:{reset:true,freshness:baseline.strength,greeting_count:baseline.greetings.length,navigated:!!job.after_navigation}}:{})}};
-  }finally{active=false;observer?.disconnect();areas?.disconnect();clock?.stop();}
+  }finally{active=false;observer?.disconnect();areas?.disconnect();}
  }
 
  // Read-only compatibility checks. Never clicks, focuses or types.
