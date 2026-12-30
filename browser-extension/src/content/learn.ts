@@ -56,6 +56,9 @@ const ANY_REPLY_QUIET_MS=25000,PENDING_WAIT_MS=120000;
 // button is labelled Send (a plain page may show nothing until its model has answered). A message still unsent after
 // IGNORED_MS, or SURE_IGNORED_MS, was ignored by the site. ENTER_EFFECT_MS: what happens this soon after the key press is its doing.
 const CLICK_GRACE_MS=4000,SURE_CLICK_GRACE_MS=10000,IGNORED_MS=12000,SURE_IGNORED_MS=30000,ENTER_EFFECT_MS=1500;
+// A page that was just opened may be about to greet: the test message goes out after FIRST_LOOK_MS at the earliest, and
+// once no text has changed for CALM_MS. A page older than SETTLED_MS is taken as it is.
+const FIRST_LOOK_MS=3000,CALM_MS=1500,SETTLED_MS=15000;
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
 
 // Stop/generating indicators: labelled "Stop…", named stop-button/stop-btn (class, id or test id),
@@ -122,7 +125,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   await sleep(100);
  }
  const stopBefore=new Set([...stopCandidates(doc).filter(visible),...typingIndicators(doc,input)]);
- const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now();
+ const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now(),lastText=Date.now();
  const textTargets:{element:Element;at:number;turn:number;parents:Element[]}[]=[];
  // Which changes a page makes while it draws a frame. Chrome draws none for a hidden page, so a site that writes its
  // replies in them stops there. HYDRA's own frame callback runs before those that the page asked for later: what changes
@@ -156,6 +159,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    const target=r.type==='characterData'?(inControl(r.target.parentElement)||r.oldValue===r.target.textContent?null:r.target.parentElement):
     r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)&&!unchanged(r)?elementOf(r.target):null;
    if(target){
+    lastText=Date.now();
     // Some sites write into an element that they remove at the end.
     const parents:Element[]=[];for(let p=composedParent(target);p&&parents.length<4;p=composedParent(p))parents.push(p);
     textTargets.push({element:target,at:Date.now(),turn,parents});
@@ -172,6 +176,14 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   if(late)r.querySelectorAll('*').forEach(record); // it came with its content: no mutation will report that
  }};
  watchShadows(true,false);
+ const age=()=>performance.now();
+ if(age()<SETTLED_MS){
+  while(age()<SETTLED_MS&&(age()<FIRST_LOOK_MS||Date.now()-lastText<CALM_MS)){
+   if(o.cancelled())fail('CANCELLED','Cancelled before the test message was sent');
+   await sleep(100);watchShadows(true,false);
+  }
+  added.clear();textTargets.length=0; // what came until now is not part of the exchange
+ }
  // Visible text only: page scripts often carry message texts of their own.
  const textBefore=norm([shown(doc.body),...[...watched].map(r=>r.textContent??'')].join(' '));
  const pageText=()=>(doc.body.textContent??'').length+[...watched].reduce((n,r)=>n+(r.host.isConnected?(r.textContent??'').length:0),0);
@@ -327,9 +339,11 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // User message: deepest element showing the prompt, then up to its message wrapper.
   const userInner=exchange.filter(e=>text(e).includes(key)&&text(e).length<=key.length+80&&norm(showsPrompt(e)).replace(/\s/g,'').includes(key.replace(/\s/g,'')))
    .filter((e,_,all)=>!all.some(o=>o!==e&&has(e,o)))[0];
+  // A message that said the same before, drawn again by the page.
+  const old=(e:Element)=>text(e).length>=12&&textBefore.includes(text(e));
   // Assistant reply: the deepest element containing all streamed growth, outside the user message.
   const growth=(e:Element)=>(atEnd.get(e)??0)-(added.get(e)?.text??0);
-  const replies=exchange.filter(e=>!text(e).includes(key)&&(!userInner||(!has(e,userInner)&&!has(userInner,e)))&&text(e).length>0);
+  const replies=exchange.filter(e=>!text(e).includes(key)&&!old(e)&&(!userInner||(!has(e,userInner)&&!has(userInner,e)))&&text(e).length>0);
   const most=Math.max(0,...replies.map(growth));
   // Frameworks may re-create the content element while streaming, so pick the deepest element whose
   // rendered text at the end of generation holds (nearly) all of the reply, rather than raw growth.
@@ -341,7 +355,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    !has(bar,t.element)&&!editors.some(x=>x.contains(t.element)||has(t.element,x))&&!stopCandidates(doc).some(b=>b.contains(t.element))&&
    (!userInner||!has(userInner,t.element))&&
    // Echoes of the prompt (the user's message, chat titles, history entries) are never the reply.
-   !text(t.element).includes(key.slice(0,24))&&
+   !text(t.element).includes(key.slice(0,24))&&!old(t.element)&&
    // Navigation chrome (sidebars, tabs, headers) updates titles while generating; replies never stream there.
    !t.element.closest('nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]'));
   // Reply tokens arrive in the first burst after Send; apps often add follow-up suggestions or titles
@@ -403,8 +417,14 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const assistantMessage=replyChain[replyChain.length-1];
   const userChain=userInner?climb(userInner,p=>has(p,input)||has(p,replyRoot)):[];
   const userMessage=userChain[userChain.length-1];
-  let response=messageSelector(whole(replyChain),[input,...(userMessage?[userMessage]:[])],exchange,/assistant|bot|\bai\b|response|model|content|markdown|prose|answer/i);
-  let user=userChain.length?messageSelector(whole(userChain),[input,assistantMessage],exchange,/user|human|prompt|me\b/i):undefined;
+  // The two messages of this exchange, without a greeting: one that the page draws again with every token, or that came
+  // so late that it stands between the test message and the page as it was.
+  const follows=(a:Element,b:Element)=>!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+  const apart=(e:Element,x?:Element)=>!x||!has(e,x)&&!has(x,e);
+  const mine=exchange.filter(e=>!(apart(e,replyRoot)&&apart(e,userInner)&&(old(e)||
+   !!userInner&&follows(e,userInner)&&follows(userInner,replyRoot))));
+  let response=messageSelector(whole(replyChain),[input,...(userMessage?[userMessage]:[])],mine,/assistant|bot|\bai\b|response|model|content|markdown|prose|answer/i);
+  let user=userChain.length?messageSelector(whole(userChain),[input,assistantMessage],mine,/user|human|prompt|me\b/i):undefined;
   // Some chats draw both sides alike: nothing but a position in the page tells the reply from the user's message, and
   // the next message has another position. One selector then names every message, for both roles, and scans recognise
   // the user's by the prompts they sent.
@@ -412,7 +432,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   if(userInner&&!lasting(response)){
    const pair=whole(replyChain).map(element=>({element,p:collectionSelector(element,[input])})).filter(({element,p})=>{
     if(p.strategy!=='collection')return false;
-    const matched=outermost(deepQuery(doc,p.selector)).filter(m=>exchange.includes(m));
+    const matched=outermost(deepQuery(doc,p.selector)).filter(m=>mine.includes(m));
     return matched.length===2&&matched.includes(element)&&matched.some(m=>m!==element&&(has(m,userInner)||has(userInner,m)));
    });
    const best=pair.find(({element})=>messageMark(element))??pair.find(({p})=>/content|text/i.test(p.selector))??pair[0];
@@ -424,17 +444,17 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    let holder=composedParent(replyRoot);
    while(holder&&!has(holder,userInner))holder=composedParent(holder);
    const child=(e:Element)=>{let c=e;while(c.parentElement&&c.parentElement!==holder)c=c.parentElement;return c.parentElement===holder?c:undefined;};
-   const mine=child(userInner),its=child(replyRoot);
-   if(holder&&mine&&its&&mine!==its&&!added.has(holder)){
+   const own=child(userInner),its=child(replyRoot);
+   if(holder&&own&&its&&own!==its&&!added.has(holder)){
     const name=holder===doc.body?{selector:'body',unique:true,strategy:'tag'}:stableSelector(holder);
     const rows=(e:Element)=>name.selector+' > '+e.tagName.toLowerCase();
     const found=(selector:string)=>{try{return outermost(deepQuery(doc,selector));}catch{return [];}};
     const all=found(rows(its));
-    if(name.unique&&!/fragile/.test(name.strategy)&&all.includes(its)&&!all.some(m=>has(m,input))&&all.filter(m=>exchange.includes(m)).length<=2){
-     const together=all.includes(mine),apart=lasting(user)&&together&&user!.element===mine;
+    if(name.unique&&!/fragile/.test(name.strategy)&&all.includes(its)&&!all.some(m=>has(m,input))&&all.filter(m=>mine.includes(m)).length<=2){
+     const together=all.includes(own),told=lasting(user)&&together&&user!.element===own;
      response={selector:rows(its),matches:all.length,unique:all.length===1,strategy:'collection',element:its};
-     if(!apart)user={selector:rows(mine),matches:found(rows(mine)).length,unique:false,strategy:'collection',element:mine};
-     if(together&&!apart)warnings.push('This chat draws both sides of the conversation the same way; HYDRA tells them apart by the prompts it sends.');
+     if(!told)user={selector:rows(own),matches:found(rows(own)).length,unique:false,strategy:'collection',element:own};
+     if(together&&!told)warnings.push('This chat draws both sides of the conversation the same way; HYDRA tells them apart by the prompts it sends.');
     }
    }
   }

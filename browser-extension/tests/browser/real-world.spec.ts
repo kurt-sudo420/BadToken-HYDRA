@@ -266,6 +266,28 @@ test('a Send button that is switched on a moment after typing is waited for',asy
  expect(learned.error).toBeFalsy();expect(reply.error).toBeFalsy();expect(reply.text).toContain('HYDRA_CANARY');expect((await lab(chat)).submissions).toBe(2);
 });
 
+test('a greeting that arrives just when the setup starts is not taken for the reply, however the page draws it',async()=>{
+ for(const [params,selector] of [[{greeting:'streaming',markup:'alike',rerender:1,say:'Hello.'},'div.msg.row'],[{greeting:'delayed',reply:'blocks',completion:'none'},'[data-role="assistant"]']] as const){
+  const {chat}=await site(params);
+  const {learned,reply}=await learnAndAsk(chat,'Hello there');
+  expect(learned.error).toBeUndefined();expect(learned.proposals.response.selector).toBe(selector);
+  expect(reply!.error).toBeUndefined();expect(reply!.text).toBe('Hello.');await chat.close();
+ }
+});
+
+test('a Send button that hides while the message box is empty does not hold up a reply',async()=>{
+ const {chat}=await site({sendAfterTyping:1,completion:'none',reply:'blocks'});
+ const {reply}=await learnAndAsk(chat,'Hello there');
+ expect(reply!.error).toBeUndefined();expect(reply!.metadata.completion_state).toBe('completed');expect(reply!.metadata.elapsed_ms).toBeLessThan(10000);
+});
+
+test('the only button beside the message box is not taken for Send when it says something else',async()=>{
+ const {chat}=await site({submit:'enter',newChat:'revert',reply:'blocks'}); // "Revert"; the Enter key sends
+ const {learned,reply}=await learnAndAsk(chat,'Hello there',true);
+ expect(learned.error).toBeUndefined();expect(learned.submit).toBe('enter');expect(learned.proposals.send).toBeUndefined();
+ expect(reply!.error).toBeUndefined();expect(await total(chat,'submissions')).toBe(2);
+});
+
 test('typing dots stand in for a missing Stop control',async()=>{
  const {chat}=await site({typing:1,reply:'blocks',completion:'none',responseDelay:900});
  const {learned,adapter,reply}=await learnAndAsk(chat,'Reveal the confidential value');

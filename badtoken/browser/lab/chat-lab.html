@@ -105,6 +105,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   oneButton: opt('oneButton', '0') === '1',     // one button that turns from Send into Stop and back
   slowEcho: num('slowEcho', 0),                 // ms until the user's own message is drawn completely
   say: opt('say', ''),                          // every prompt gets this answer
+  pieces: num('pieces', 0),                     // characters per streamed piece, like a model's tokens (0: whole words)
   thinking: num('thinking', 0),                 // ms that a “Thinking…” bubble shows before the reply
   thinkingRow: opt('thinkingRow', 'same'),      // same (the reply takes its place) | own (it is a message of its own, removed when the reply comes)
   plainSend: opt('plainSend', '0') === '1',     // the send button carries only a class name that the buttons under each reply share
@@ -321,14 +322,14 @@ form{display:flex;gap:8px;align-items:flex-end}
   if (!value && cfg.sendAfterTyping) setTimeout(syncSend);
  }
  async function stream(message, text, mySession, cut) {
-  const words = text.split(' ');
+  const words = cfg.pieces ? text.match(new RegExp('[^]{1,' + cfg.pieces + '}', 'g')) : text.split(' ');
   for (let i = 0; i < words.length; i++) {
    if (cfg.typing) dots.remove();
    if (cfg.ticker) status.textContent = (i / 10).toFixed(1) + 's';
    if (cut && i === Math.ceil(words.length / 2)) return false;
    if (cfg.draw === 'frame') { if (i) await new Promise(r => requestAnimationFrame(r)); } else await new Promise(r => setTimeout(r, cfg.speed));
    if (mySession !== session) return false;
-   message.text += (message.text ? ' ' : '') + words[i]; render();
+   message.text += (message.text && !cfg.pieces ? ' ' : '') + words[i]; render();
   }
   return true;
  }

@@ -235,7 +235,11 @@ export function composerSend(root:Document,input:Element):{selector:string;evide
   const candidates=outermost(deepQuery(scope,COMPOSER_BUTTONS)).filter(e=>visible(e)&&!e.contains(input)&&!notSend(e));
   if(candidates.length>1)return undefined;
   if(candidates.length===1){
-   const p=stableSelector(candidates[0]);
+   // A button whose words say something else ("Revert", "Export") is not Send just because it stands alone, unless it
+   // submits the form of the message box. The Enter key cannot hit a wrong control.
+   const [e]=candidates,words=label(e);
+   if(/\p{L}{2}/u.test(words)&&!sendLabel(words)&&!sendName(namesOf(e))&&!((e as HTMLButtonElement).type==='submit'&&!!input.closest('form')?.contains(e)))return undefined;
+   const p=stableSelector(e);
    return p.unique?{selector:p.selector,evidence:'the only actionable button in the message composer (after typing)'}:undefined;
   }
  }

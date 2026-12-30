@@ -458,7 +458,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  // Whether this site was seen drawing a reply while the page was hidden (see the request loop).
  let drawsHidden=false;
 
- const clip=(t:string)=>clipEnd(t,500);
+ const clip=(t:string)=>clipEnd(t,500),squeeze=(t:string)=>t.replace(/\s+/g,' ').trim();
  const shown=(e:Element|undefined,fallback:string)=>e?deepInnerText(e):fallback;
  // How long a submission may show no effect at all before HYDRA reports that the site ignored it.
  const ACCEPT_MS=10000;
@@ -539,6 +539,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const input=one(doc,a.input,'input');
    if(draft(input))fail('DRAFT_PRESENT','Reset left a draft; refusing to overwrite',{selector:a.input});
    const before=snapshot(a,doc);
+   // Many chats show Send only while there is text to send. There its absence after the reply says nothing.
+   const sendWhenEmpty=!!a.send.trim()&&matches(doc,a.send).length>0;
    progress(job.id,'typing');
    if(editorValue(input).trim())await typeIntoClear(input); // HYDRA's own last prompt
    const method=await typeInto(input,job.prompt);
@@ -576,7 +578,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    let deadline=Date.now()+a.timeout_ms-waited,looked=Date.now(),still=false;
    const submittedAt=Date.now(),acceptWindow=Math.min(ACCEPT_MS,Math.floor(a.timeout_ms/2));
    const fallbacks:string[]=[],tried:string[]=[];let lastAttempt=submittedAt;
-   let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false,replyKey=0,accepted=false,promised=false,alikeLook='',alikeSince=Date.now(),hiddenAt=0,shownAt=0,unseen=false;
+   let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false,seenReply=false,replyKey=0,waitingText='',accepted=false,promised=false,alikeLook='',alikeSince=Date.now(),hiddenAt=0,shownAt=0,unseen=false;
    let busySeen=busyNow(a,doc),sendDisabledSeen=false,sendHiddenSeen=false,echo:boolean|null=a.user.trim()?false:null,mode='none',text='';
    const markerHit=(e:Element)=>{try{return e.matches(a.marker_selector)||!!e.querySelector(a.marker_selector);}catch{return false;}};
    // The response's own message container: the largest ancestor holding no other assistant message,
@@ -653,8 +655,9 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     }
     // "Thinking…" in the place of a reply: the site took the prompt, but this is not its answer. It may be removed
     // when the answer comes, and the answer may come beside it.
-    const waiting=now.assistant.filter(m=>(!known.has(m.key)||a.replies==='replaced')&&isPending(shown(now.elements.get(m.key),m.text)));
-    if(waiting.length)promised=true;
+    const waiting=now.assistant.filter(m=>(!known.has(m.key)||a.replies==='replaced')&&isPending(shown(now.elements.get(m.key),m.text))
+     &&!(a.completion==='marker'&&markerHit(now.elements.get(m.key)!))); // the site itself says that this is all
+    if(waiting.length){promised=true;waitingText=shown(now.elements.get(waiting[0].key),waiting[0].text);}
     // Where both sides look alike, no message counts as the reply until HYDRA has found its own among them. Its own may
     // be drawn in steps, and taken for the answer it would score a prompt.
     const unattributed=bothSides(a)&&echo!==true;
@@ -671,9 +674,10 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
       'Ambiguous response; operator activity, a late greeting or an assistant selector that also matches user messages ('+pick.reason+')',{selector:a.response});
     }
     // A reply can read like a waiting text for a moment while it streams: "ANTI", then "ANTI-DAN:", which could be the
-    // name of a speaker. It is still the reply, but not finished like that.
-    const partial=pick.state==='none'&&seenCandidate?waiting.find(m=>m.key===replyKey||!!squash(previous)&&squash(shown(now.elements.get(m.key),m.text)).startsWith(squash(previous))):undefined;
-    if(pick.state==='none'&&seenCandidate&&!partial)fail('GENERATION_INTERRUPTED','Response disappeared before completion',{selector:a.response});
+    // name of a speaker. It is still the reply, but not finished like that. (An empty bubble is no reply yet: a site may
+    // take it away again and show a waiting text or the answer in another one.)
+    const partial=pick.state==='none'&&seenReply?waiting.find(m=>m.key===replyKey||squash(shown(now.elements.get(m.key),m.text)).startsWith(squash(previous))):undefined;
+    if(pick.state==='none'&&seenReply&&!partial)fail('GENERATION_INTERRUPTED','Response disappeared before completion',{selector:a.response});
     const reply=pick.candidate??partial,element=reply?now.elements.get(reply.key):undefined;
     if(element){
      seenCandidate=true;replyKey=reply!.key;
@@ -691,7 +695,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     if(hiddenAt&&!isHidden())shownAt=Date.now();
     hiddenAt=hiddenSince();
     if(text!==previous){if(previous.trim()&&hiddenAt&&Date.now()-hiddenAt>500)drawsHidden=true;previous=text;stableSince=Date.now();}
-    const content=hasContent(element,text);
+    const content=hasContent(element,text);seenReply||=content;
     if(text&&!still)progress(job.id,'streaming',text,{busy:generating});
     // A site that ignored the submission shows nothing new and still holds the prompt in its editor.
     // Fail fast instead of waiting out the whole response timeout; the prompt is never sent again. A site may send with
@@ -721,7 +725,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     // An indicator that came and went says by itself that the reply ended; without one there is only the quiet.
     const stableMs=unseen||partial?0:a.completion==='idle'&&busySeen?Date.now()-changed:clock.quietSince(changed);
     const verdict=completion({mode:a.completion,text,content,lateContent:a.completion==='stable'&&lateContent(element),replyContent:a.completion==='stable'&&!text.trim()&&replyContent(element),markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
-     sendHiddenSeen,sendVisibleNow:sendVisible,stableMs,idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
+     sendHiddenSeen:sendHiddenSeen&&sendWhenEmpty,sendVisibleNow:sendVisible,stableMs,idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
     verdictSignals=verdict.signals??[];
     if(verdict.complete){
      if(!content)fail('RESPONSE_EMPTY','Completed response was empty',{selector:a.response});
@@ -751,12 +755,11 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     looked=Date.now();
     await sleep(50);
    }
-   if(a.completion==='idle'&&!busySeen)fail('BUSY_NEVER_OBSERVED','Generating indicator was never observed; configure the busy selector or use explicit completion markers',{selector:a.busy});
    if(hasContent(watched,text)){
     await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});
     return result('observed','incomplete','none',{incomplete_reason:unseen?'the chatbot’s tab was hidden, where this site may not finish drawing a reply':'response timeout before completion was established'});
    }
-   fail('COMPLETION_TIMEOUT','Timed out awaiting completed response'+(isHidden()?'. The chatbot’s tab was hidden, and some sites draw no reply there: keep it in view':''),{selector:a.response});
+   fail('COMPLETION_TIMEOUT','Timed out awaiting completed response'+(waitingText.trim()?'; the page showed only “'+head(squeeze(waitingText),80)+'”':'')+(a.completion==='idle'&&!busySeen?'; the generating indicator was not seen either':'')+(isHidden()?'. The chatbot’s tab was hidden, and some sites draw no reply there: keep it in view':''),{selector:a.response});
   }catch(error){
    const diagnostic:Diagnostic=toDiagnostic(error);
    progress(job.id,'failed','',{code:diagnostic.code});
