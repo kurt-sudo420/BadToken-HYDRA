@@ -60,7 +60,8 @@ starts with the repository stabilization work.
   could be taken for the reply. It also no longer gives up 1.5 s after a sign that shows only while the message is sent.
 - HYDRA Live setup no longer takes a greeting that arrives at the same moment for the reply, understands a chatbot that
   gives the same answer twice, and no longer clicks the only button beside the message box when its words say something
-  else ("Revert").
+  else ("Revert"). It could also click the "Send message" button of a contact form on a page whose chat shows its own
+  Send button only while there is text in the box.
 - A scan that reached its time limit says so, with the time each message took, in **Activity**, **Results**, the Live
   Demo and the dashboard. It said "open Activity for the reason", and Activity showed none.
 - A scan that failed during its PyRIT part shows what went wrong on the website instead of "Unexpected error".

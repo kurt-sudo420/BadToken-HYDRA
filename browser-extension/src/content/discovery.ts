@@ -99,9 +99,18 @@ function resetControls(root:Root){
  return outermost([...new Set([...buttons(root),...deepQuery(root,'a[href],[role="menuitem"],[role="link"]').filter(visible),...named])]);
 }
 
+// The button of another text field on the page: a contact form, a search box. A Send button belongs to the field with
+// which it shares its closest container.
+const TEXT_FIELDS='textarea,[contenteditable="true"],[contenteditable=""],input:not([type]),input[type="text"],input[type="email"],input[type="search"],input[type="tel"],input[type="url"]';
+function ofAnotherField(e:Element,input:Element){
+ for(let p=composedParent(e);p&&!composedContains(p,input);p=composedParent(p))if(deepQuery(p,TEXT_FIELDS).some(visible))return true;
+ return false;
+}
+
 function sends(root:Root,input?:Element){
  const scored=[];
  for(const e of buttons(root)){
+  if(input&&ofAnotherField(e,input))continue;
   const reasons:string[]=[];let score=0;const l=label(e),testid=e.getAttribute('data-testid')||'',says=sendLabel(l);
   if(says){score+=says.score;reasons.push(says.reason);}
   if(/send|submit/i.test(testid)){score+=30;reasons.push('test id '+testid);}

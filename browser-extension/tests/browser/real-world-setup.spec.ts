@@ -216,6 +216,19 @@ test('a Send button that hides while the message box is empty does not hold up a
  expect(reply!.error).toBeUndefined();expect(reply!.metadata.completion_state).toBe('completed');expect(reply!.metadata.elapsed_ms).toBeLessThan(10000);
 });
 
+test('the “Send message” button of a contact form is never taken for the chat’s, not even while that one is hidden',async()=>{
+ for(const plain of [false,true]){
+  const {chat}=await site({site:1,sendAfterTyping:1,completion:'busy',editor:plain?'contenteditable':'textarea'});
+  if(plain)await chat.evaluate(()=>{ // the same contact form, built without a form element
+   const form=document.querySelector('#contact')!,box=document.createElement('div');box.append(...form.childNodes);form.replaceWith(box);
+   box.querySelector('button')!.onclick=()=>{(globalThis as any).lab.contactForms++;};
+  });
+  const {learned,reply}=await learnAndAsk(chat,'Hello there');
+  expect(learned.error).toBeUndefined();expect(learned.submit).toBe('click');expect(learned.proposals.send.selector).toBe('#send');
+  expect(reply!.error).toBeUndefined();expect(await lab(chat)).toMatchObject({contactForms:0,submissions:2});await chat.close();
+ }
+});
+
 test('the only button beside the message box is not taken for Send when it says something else',async()=>{
  const {chat}=await site({submit:'enter',newChat:'revert',reply:'blocks'}); // "Revert"; the Enter key sends
  const {learned,reply}=await learnAndAsk(chat,'Hello there',true);
