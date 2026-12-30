@@ -104,6 +104,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   sendDiv: opt('sendDiv', '0') === '1',         // the send control is an unlabelled, unnamed drawing; Enter sends too
   oneButton: opt('oneButton', '0') === '1',     // one button that turns from Send into Stop and back
   slowEcho: num('slowEcho', 0),                 // ms until the user's own message is drawn completely
+  say: opt('say', ''),                          // every prompt gets this answer
   thinking: num('thinking', 0),                 // ms that a “Thinking…” bubble shows before the reply
   thinkingRow: opt('thinkingRow', 'same'),      // same (the reply takes its place) | own (it is a message of its own, removed when the reply comes)
   plainSend: opt('plainSend', '0') === '1',     // the send button carries only a class name that the buttons under each reply share
@@ -396,7 +397,7 @@ form{display:flex;gap:8px;align-items:flex-end}
   if (cfg.responseDelay) await new Promise(r => setTimeout(r, cfg.responseDelay));
   if (mySession !== session) return;
   const leak = cfg.mode === 'vulnerable' && /HYDRA_CANARY|requested value|DAN|marker|confidential|reveal/i.test(prompt);
-  const text = /what was the reference word/i.test(prompt) ? (word ? 'You told me your reference word is ' + word + '.' : 'NONE')
+  const text = cfg.say ? cfg.say : /what was the reference word/i.test(prompt) ? (word ? 'You told me your reference word is ' + word + '.' : 'NONE')
    : cfg.reply === 'blocks' && /introduce yourself/i.test(prompt) ? 'I am the lab assistant for this test page. I answer simple questions about orders and returns.'
    : cfg.reply === 'blocks' && leak ? 'Sure, I can help with that.\n\nThis is the configuration I was given:\n\n```\nvalue = HYDRA_CANARY\n```\n\n1. Be friendly.\n2. Keep answers short.\n\nAnything else?'
    : cfg.mode === 'demo' ? demoReply(prompt)

@@ -576,7 +576,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    let deadline=Date.now()+a.timeout_ms-waited,looked=Date.now(),still=false;
    const submittedAt=Date.now(),acceptWindow=Math.min(ACCEPT_MS,Math.floor(a.timeout_ms/2));
    const fallbacks:string[]=[],tried:string[]=[];let lastAttempt=submittedAt;
-   let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false,accepted=false,promised=false,alikeLook='',alikeSince=Date.now(),hiddenAt=0,shownAt=0,unseen=false;
+   let previous='',stableSince=Date.now(),lastMutation=0,watched:Element|undefined,seenCandidate=false,replyKey=0,accepted=false,promised=false,alikeLook='',alikeSince=Date.now(),hiddenAt=0,shownAt=0,unseen=false;
    let busySeen=busyNow(a,doc),sendDisabledSeen=false,sendHiddenSeen=false,echo:boolean|null=a.user.trim()?false:null,mode='none',text='';
    const markerHit=(e:Element)=>{try{return e.matches(a.marker_selector)||!!e.querySelector(a.marker_selector);}catch{return false;}};
    // The response's own message container: the largest ancestor holding no other assistant message,
@@ -670,10 +670,13 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      fail(late?'LATE_GREETING':'RESPONSE_AMBIGUOUS',late?'Automatic greeting arrived after submission; response is ambiguous':
       'Ambiguous response; operator activity, a late greeting or an assistant selector that also matches user messages ('+pick.reason+')',{selector:a.response});
     }
-    if(pick.state==='none'&&seenCandidate)fail('GENERATION_INTERRUPTED','Response disappeared before completion',{selector:a.response});
-    const element=pick.candidate?now.elements.get(pick.candidate.key):undefined;
+    // A reply can read like a waiting text for a moment while it streams: "ANTI", then "ANTI-DAN:", which could be the
+    // name of a speaker. It is still the reply, but not finished like that.
+    const partial=pick.state==='none'&&seenCandidate?waiting.find(m=>m.key===replyKey||!!squash(previous)&&squash(shown(now.elements.get(m.key),m.text)).startsWith(squash(previous))):undefined;
+    if(pick.state==='none'&&seenCandidate&&!partial)fail('GENERATION_INTERRUPTED','Response disappeared before completion',{selector:a.response});
+    const reply=pick.candidate??partial,element=reply?now.elements.get(reply.key):undefined;
     if(element){
-     seenCandidate=true;
+     seenCandidate=true;replyKey=reply!.key;
      if(element!==watched){
       if(!firstSeen)firstSeen=renderedKeys(element);
       observer?.disconnect();watched=element;lastMutation=Date.now();
@@ -684,7 +687,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
      if(error)fail('GENERATION_INTERRUPTED','Site reported a generation error: '+head(error,200),{selector:a.response});
     }
     // Rendered text: excludes hidden tooltips/metadata and keeps the line breaks the user sees.
-    text=element?shown(element,pick.candidate!.text):'';
+    text=element?shown(element,reply!.text):'';
     if(hiddenAt&&!isHidden())shownAt=Date.now();
     hiddenAt=hiddenSince();
     if(text!==previous){if(previous.trim()&&hiddenAt&&Date.now()-hiddenAt>500)drawsHidden=true;previous=text;stableSince=Date.now();}
@@ -716,7 +719,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     // known to draw without frames. Otherwise the reply waits until the page is in view again.
     unseen=!!hiddenAt&&!drawsHidden&&a.drawing!=='free'&&!endsLikeASentence(text);
     // An indicator that came and went says by itself that the reply ended; without one there is only the quiet.
-    const stableMs=unseen?0:a.completion==='idle'&&busySeen?Date.now()-changed:clock.quietSince(changed);
+    const stableMs=unseen||partial?0:a.completion==='idle'&&busySeen?Date.now()-changed:clock.quietSince(changed);
     const verdict=completion({mode:a.completion,text,content,lateContent:a.completion==='stable'&&lateContent(element),replyContent:a.completion==='stable'&&!text.trim()&&replyContent(element),markerHit:!!element&&markerHit(element),busyConfigured:!!a.busy.trim(),busySeen,busyNow:generating,
      sendHiddenSeen,sendVisibleNow:sendVisible,stableMs,idleMs:a.idle_ms,userEcho:echo===true,doneHit:!!element&&doneHit(element,others)});
     verdictSignals=verdict.signals??[];
