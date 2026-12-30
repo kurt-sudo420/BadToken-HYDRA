@@ -50,6 +50,45 @@ jobs:
             tmp/browser-ui-*.png
             tmp/browser-picker-*.png
             tmp/browser-e2e-runs
+  # Most operators run Windows: the extension in a browser there, the backend that the browser starts by itself, and
+  # the setup of chatbots that behave like real ones. The Linux job runs everything, with native Garak and PyRIT.
+  browser-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      HYDRA_TEST_PYTHON: python
+      HYDRA_BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -e ".[browser]"
+      - run: npm ci
+        working-directory: browser-extension
+      - run: npm test
+        working-directory: browser-extension
+      - run: npm run build
+        working-directory: browser-extension
+      - run: npx playwright install chromium
+        working-directory: browser-extension
+      - name: Register the helper that lets the browser start the backend
+        run: python -m badtoken.browser.native_setup --extension-dir browser-extension/dist
+      - name: Open HYDRA Live twice and check that it starts, pairs and stops the backend
+        run: node tests/native-startup.mjs dist
+        working-directory: browser-extension
+      - name: Remove the helper
+        run: python -m badtoken.browser.native_setup --uninstall
+      - run: npx playwright test real-world hidden one-click lifecycle ui extension --reporter=list
+        working-directory: browser-extension
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-extension-windows
+          path: browser-extension/test-results
   # Independently developed chatbot UI (Gradio ChatInterface) + real local LLM (Ollama) + native
   # Garak and PyRIT, on Linux where PyRIT imports. Everything runs on the runner's loopback.
   real-llm:
