@@ -316,3 +316,4 @@ footer{padding:12px 0 20px;border-top:1px solid var(--line-soft)}
 .next-step h2 {font-size:15px;margin-bottom:4px}
 .next-step p {color:var(--ink-2);font-size:13px;line-height:1.5}
 .next-step button {width:100%;min-height:36px}
+.inline-select{display:inline-block;width:auto;margin:0;padding:3px 6px}

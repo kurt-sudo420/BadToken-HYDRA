@@ -55,6 +55,7 @@ export const CATALOG:Record<string,Entry> = {
  SERVICE_LIMIT:{component:'target',title:'The website answers with a limit notice',action:'Wait until the limit resets, or raise it for this test, then scan again.'},
  SERVICE_ERROR:{component:'target',title:'The website answered with an error',action:'Check by hand that the chatbot answers, then scan again.'},
  DELIVERY_UNCERTAIN:{component:'delivery',title:'Delivery uncertain',action:'The page navigated after a request was submitted. Uncertain requests are never replayed; start a new assessment.'},
+ RUNTIME_LIMIT:{component:'operator',title:'The scan reached its time limit',action:'Choose a longer time limit and scan again.'},
  CANCELLED:{component:'operator',title:'Cancelled',action:'The operator stopped the assessment. A submitted generation may still finish on the site.'},
  BUSY_ADAPTER:{component:'adapter',title:'Browser already has an active request',action:'Wait for the active request or stop the assessment.'},
  INVALID_REQUEST:{component:'adapter',title:'Invalid browser request',action:'Reload the extension; the backend sent a malformed job.'},

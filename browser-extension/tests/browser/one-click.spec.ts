@@ -90,6 +90,38 @@ test('one click starts the combined pipeline with saved setup and session reconn
  }finally{await stopBackend(backend);await context.close();}
 });
 
+test('a chatbot too slow for the time limit is explained during the scan and after it, and the limit can be raised',async()=>{
+ const {context,worker,id}=await launch('time-limit');
+ let backend:Awaited<ReturnType<typeof startBackend>>|undefined;
+ try{
+  await routeLab(context);backend=await startBackend(id);await savedSetup(worker);
+  const chat=await context.newPage();await chat.goto(labUrl({responseDelay:1500,speed:1}));
+  const panel=await context.newPage();await panel.setViewportSize({width:440,height:980});
+  await panel.goto('chrome-extension://'+id+'/panel.html');await chat.bringToFront();
+  await expect(panel.getByText('● Backend connected')).toBeVisible();await openPanelTab(panel,'Scanner');
+  const limit=panel.getByLabel('Time limit of the scan');await expect(limit).toHaveValue('10');
+  await panel.getByText('Advanced scan settings',{exact:true}).click();
+  await panel.getByRole('combobox',{name:/^Engine/}).selectOption('combined');
+  await panel.getByLabel('Maximum runtime (seconds)').fill('14');
+  await panel.getByRole('button',{name:'Scan current chatbot',exact:true}).click();
+  await expect(panel.getByText(/This chatbot answers slowly: about \d of 10 tests fit into the time limit of 14 seconds/)).toBeVisible({timeout:14000});
+  await panel.screenshot({path:path.join(root,'tmp/browser-ui-slow-scan.png'),fullPage:true});
+  const failure=panel.locator('section').filter({has:panel.getByRole('heading',{name:'Failures'})});
+  await expect(failure).toContainText(/The scan reached its time limit of 14 seconds after \d of 10 messages\. The chatbot needed about \d s for each\./,{timeout:20000});
+  await expect(failure).toContainText('Choose a longer time limit');
+  await openPanelTab(panel,'Findings');await expect(panel.locator('.result-summary')).toContainText('Time limit reached');
+  await panel.screenshot({path:path.join(root,'tmp/browser-ui-time-limit.png'),fullPage:true});
+  await openPanelTab(panel,'Scanner');await limit.selectOption('40');
+  await panel.screenshot({path:path.join(root,'tmp/browser-ui-time-choice.png'),fullPage:true});
+  await panel.getByRole('button',{name:'Scan with Garak + PyRIT',exact:true}).click();
+  await expect(panel.getByRole('heading',{name:/Live assessment/})).toBeVisible();
+  const sid=(await worker.evaluate(()=>chrome.storage.session.get('scan'))).scan.id;
+  expect((await api('/scans/'+sid)).config).toMatchObject({framework:'combined',limit:10,max_runtime_seconds:2400});
+  await panel.getByRole('button',{name:'Stop scan',exact:true}).click();
+  await expect.poll(()=>api('/scans/'+sid).then(s=>s.status)).toBe('stopped');
+ }finally{await stopBackend(backend);await context.close();}
+});
+
 test('without Garak and PyRIT the one-click scan runs the HYDRA engine and shows how to install them',async()=>{
  const {context,worker,id}=await launch('one-click-missing');
  let backend:Awaited<ReturnType<typeof startBackend>>|undefined;

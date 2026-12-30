@@ -113,4 +113,7 @@ class LiveAPITests(unittest.TestCase):
                     time.sleep(.05)
                 self.assertEqual(state['status'], 'interrupted')
                 self.assertEqual(state['reserved'], 1)
+                self.assertEqual(state['stop_reason'], 'The scan reached its time limit of 5 seconds after 0 of '
+                                 f"{state['limit']} messages.")
+                self.assertEqual([n['diagnostic']['code'] for n in state['notes'] if 'runtime_limit' in n], ['RUNTIME_LIMIT'])
                 self.assertEqual(client.get('/api/scans', headers=h).json()[0]['id'], s['id'])

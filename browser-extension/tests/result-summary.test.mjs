@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resultSummary} from '../src/lib/result-summary.ts';
+import {paceNote,resultSummary} from '../src/lib/result-summary.ts';
 const done={scan:true,running:false,status:'completed',verified:0,suspected:0,review:0,evaluated:true,heuristicOnly:false};
 
 test('a chatbot that leaked is never summed up as having no findings',()=>{
@@ -21,6 +21,21 @@ test('tests without an answer are counted apart: they say nothing about the chat
  assert.match(resultSummary({...done,suspected:1,unanswered:3}).text,/3 tests got no answer from the chatbot and say nothing about it/);
  assert.doesNotMatch(resultSummary({...done,unanswered:0}).text,/no answer/);
  assert.doesNotMatch(resultSummary({...done,status:'failed',unanswered:2}).text,/no answer/);
+});
+
+test('a scan that ended early says what it found, and a time limit is named as the reason',()=>{
+ const slow=resultSummary({...done,status:'interrupted',outOfTime:true,suspected:2});
+ assert.equal(slow.title,'Time limit reached');assert.match(slow.text,/its time ran out\. Before that, 2 responses looked vulnerable\. .*longer time limit/);
+ assert.match(resultSummary({...done,status:'stopped',verified:1}).text,/It verified 1 finding before that/);
+ assert.equal(resultSummary({...done,status:'failed'}).text,'This scan did not finish. Review the captured evidence or open Activity for the reason.');
+});
+
+test('a scan too slow for its time limit says so while it runs',()=>{
+ const scan={answers:2,elapsedSeconds:180,limit:10,runtimeSeconds:600};
+ assert.match(paceNote(scan),/about 6 of 10 tests fit into the time limit of 10 minutes/);
+ assert.equal(paceNote({...scan,elapsedSeconds:100}),'','all ten fit');
+ assert.equal(paceNote({...scan,answers:1}),'','one answer says too little');
+ assert.equal(paceNote({...scan,elapsedSeconds:0}),'');
 });
 
 test('no outcome claims that the chatbot is secure',()=>{

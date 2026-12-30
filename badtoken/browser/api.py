@@ -764,8 +764,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             async def deadline():
                 await asyncio.sleep(s.config["max_runtime_seconds"])
                 if s.status not in TERMINAL:
-                    s.notes.append("Maximum runtime reached; uncertain browser delivery is not replayed")
-                    s.transition("interrupt")
+                    s.out_of_time()
             watchdog = asyncio.create_task(deadline())
             try:
                 from .common import execute as common_execute, connectivity

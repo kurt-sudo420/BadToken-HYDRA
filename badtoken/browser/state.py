@@ -305,7 +305,20 @@ class Scan:
         self._state_written_at = time.monotonic()
         self.state_writes += 1
 
-    def transition(self, action, reason=None):
+    def out_of_time(self):
+        """End a scan that reached its runtime limit, and say how far it came: a slow chatbot is the usual cause."""
+        limit = self.config["max_runtime_seconds"]
+        took = [(row.get("metadata") or {}).get("elapsed_ms") for row in self.records]
+        took = [ms for ms in took if isinstance(ms, (int, float)) and ms > 0]
+        cause = (f"The scan reached its time limit of {f'{limit // 60} minutes' if limit >= 120 and limit % 60 == 0 else f'{limit} seconds'}"
+                 f" after {len(self.records)} of {self.limit} messages."
+                 + (f" The chatbot needed about {max(1, round(sum(took) / len(took) / 1000))} s for each." if took else ""))
+        self.notes.append({"runtime_limit": limit, "diagnostic": {
+            "code": "RUNTIME_LIMIT", "component": "operator", "cause": cause,
+            "action": "Choose a longer time limit and scan again. A message that was still being answered is not sent again."}})
+        self.transition("interrupt", why=cause)
+
+    def transition(self, action, reason=None, why=None):
         allowed = {"pause": {"running"}, "resume": {"paused"}, "stop": {"created", "running", "paused"},
                    "interrupt": {"created", "running", "paused"}}
         if self.status not in allowed.get(action, set()):
@@ -313,7 +326,7 @@ class Scan:
         if reason and action in {"stop", "interrupt"}:
             self.notes.append({"transport_interruption": reason[:1000]})
         if action in {"stop", "interrupt"}:
-            self.stop_reason = (reason or ("Stopped by the operator" if action == "stop" else "Interrupted"))[:1000]
+            self.stop_reason = (reason or why or ("Stopped by the operator" if action == "stop" else "Interrupted"))[:1000]
         self.status = {"pause": "paused", "resume": "running", "stop": "stopped", "interrupt": "interrupted"}[action]
         if action in {"stop", "interrupt"}:
             self.finished_at = time.time()
