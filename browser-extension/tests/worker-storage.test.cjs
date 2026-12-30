@@ -12,7 +12,7 @@ const event=()=>({addListener(){}});
 function harness({refuse}){
  const store={},writes=[];
  const context=vm.createContext({exports:{},
-  require:name=>String(name).includes('stored-snapshot')?storedLib():({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://x',storedPort:async()=>8766,validPort:x=>x,ensureBackend:async()=>({}),findFrame:async()=>({})}),
+  require:name=>storedLib(name)??({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://x',storedPort:async()=>8766,validPort:x=>x,ensureBackend:async()=>({}),findFrame:async()=>({})}),
   URL,AbortSignal,setTimeout,clearTimeout,console,
   fetch:async()=>({ok:true,json:async()=>({id:'s1',status:'interrupted',records:[]})}),
   chrome:{storage:{session:{get:async()=>({...store}),set:async v=>{if(refuse(v))throw new Error('Session storage quota bytes exceeded');writes.push(v);Object.assign(store,v);},remove:async()=>{}},
@@ -62,7 +62,7 @@ for(const status of [413,422]){
  test('a reply the backend refuses ('+status+') is recorded as a failure of that request, not retried, and the scan stays attached',async()=>{
   const posts=[];
   const context=vm.createContext({exports:{},
-   require:name=>String(name).includes('stored-snapshot')?storedLib():({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://x',storedPort:async()=>8766,validPort:x=>x,findFrame:async()=>({})}),
+   require:name=>storedLib(name)??({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://x',storedPort:async()=>8766,validPort:x=>x,findFrame:async()=>({})}),
    URL,AbortSignal,setTimeout,clearTimeout,console,
    fetch:async(url,init)=>{
     if(String(url).endsWith('/responses')){const body=JSON.parse(init.body);posts.push(body);
@@ -92,7 +92,7 @@ for(const status of [413,422]){
 function refusalHarness(answer){
  const posts=[];
  const context=vm.createContext({exports:{},
-  require:name=>String(name).includes('stored-snapshot')?storedLib():({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://x',storedPort:async()=>8766,validPort:x=>x,findFrame:async()=>({})}),
+  require:name=>storedLib(name)??({httpBase:()=>'http://127.0.0.1:8766',wsBase:()=>'ws://x',storedPort:async()=>8766,validPort:x=>x,findFrame:async()=>({})}),
   URL,AbortSignal,setTimeout,clearTimeout,console,
   fetch:async(url,init)=>{
    if(String(url).endsWith('/responses')){const body=JSON.parse(init.body);posts.push(body);return answer(body,posts.length);}

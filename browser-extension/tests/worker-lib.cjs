@@ -1,4 +1,4 @@
-// The real stored-snapshot helpers for the worker test harnesses, whose require() otherwise returns stubs.
+// The real pure helpers for the worker test harnesses, whose require() otherwise returns stubs.
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
@@ -12,4 +12,6 @@ function load(name){
  vm.runInThisContext('(function(exports,require){'+source+'\n})')(exports,dep=>load(path.basename(dep,'.ts')));
  return exports;
 }
-module.exports={storedLib:()=>load('stored-snapshot')};
+const REAL=['stored-snapshot','adapter-config'];
+/** The real module when it is a pure one, otherwise nothing: the harness then uses its own stub. */
+module.exports={storedLib:name=>{const real=REAL.find(r=>String(name).includes(r));return real&&load(real);}};

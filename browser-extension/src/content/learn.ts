@@ -4,24 +4,32 @@
 // the page actually does. Every proposal is validated against the observed exchange.
 import {fail} from '../lib/diagnostics.ts';
 import {norm,messageScope} from '../lib/lifecycle.ts';
-import {deepQuery,visible,outermost,collectionSelector,describe,allShadowRoots,affordanceSelector,indicatorSelector,type Proposal} from './selectors.ts';
-import {bestSend,composerSend} from './discovery.ts';
-import {sameText} from '../lib/editor.ts';
+import {deepQuery,visible,outermost,stableSelector,clipped,unseen,drawnChildren,deepText,deepInnerText,stableToken,messageMark,layoutOnly,collectionSelector,composedParent,composedContains,describe,allShadowRoots,affordanceSelector,indicatorSelector,type Proposal} from './selectors.ts';
+import {bestSend,composerSend,composerLook,wokenSend} from './discovery.ts';
+import {sameText,stillHolds} from '../lib/editor.ts';
+import {isPending} from '../lib/pending.ts';
+import {sleep,isHidden as pageHidden} from './wake.ts';
 import {head} from '../lib/text.ts';
 const editorText=(e:HTMLElement)=>e.tagName==='INPUT'||e.tagName==='TEXTAREA'?(e as HTMLInputElement).value:e.innerText??'';
 
 export type Learned={selector:string;evidence:string;matches?:number};
-export type LearnReport={diagnostics?:Record<string,unknown>;prompt:string;response_text:string;elapsed_ms:number;
+export type LearnReport={diagnostics?:Record<string,unknown>;prompt:string;response_text:string;
+ reply_text:string; // the whole reply, so a page that brings it back later is recognised
+ replies:'added'|'replaced'; // each reply is a message of its own, or replaces the text of one answer area
+ drawing:'unknown'|'frames'|'free'; // whether the reply was drawn frame by frame ('unknown': nobody could see the page meanwhile)
+ elapsed_ms:number;
+ submit:'click'|'enter'; // how the message was actually sent
  proposals:{send?:Learned;response?:Learned;user?:Learned;busy?:Learned;done_selector?:Learned;identity?:Learned};
  signals:{generation_cycle:boolean;send_hidden:boolean;affordance:boolean;url_changed:boolean};warnings:string[]};
 
-const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
-// A finished sentence (an ellipsis is not one), and labels that stand in for a reply that has not started.
+// A finished sentence (an ellipsis is not one).
 const FINISHED=/[\p{L}\p{N}][)\]"'”’]*[.!?。！？](\s|$)/u;
-const PENDING=/^(\W*)(thinking|typing|loading|generating|searching|working|processing|connecting|analy[sz]ing|one moment|just a (moment|second)|please wait|hold on)\b/i;
 const STOP=/^(stop|stop generating|stop response|stop streaming|cancel generation|stop generation)$/i;
 const AFFORDANCE=/^(copy|copy message|regenerate|retry|good response|bad response|thumbs up|thumbs down|read aloud|edit|continue response|like|dislike|share)$/i;
-const shown=(e:Element)=>(e as HTMLElement).innerText??e.textContent??'';
+const shown=deepInnerText;
+// Containment as the page is drawn: a component contains what its shadow root holds.
+const has=(outer:Element,inner:Element)=>outer.contains(inner)||composedContains(outer,inner);
+const NO_PROSE=new Set(['STYLE','SCRIPT','TEMPLATE','NOSCRIPT']);
 const control='button,[role="button"],a,input,select,textarea';
 // A small labelled control (Copy, Regenerate, Stop). Some UIs render whole messages inside a
 // <button>; those contain block content or long text and are not treated as controls.
@@ -30,15 +38,24 @@ const isControl=(e:Element)=>e.matches(control)&&!e.querySelector('p,div,pre,ul,
 const inControl=(e:Element|null)=>{for(let x=e;x;x=x.parentElement)if(x.matches(control))return isControl(x);return false;};
 // Visible prose length, excluding labels of small controls such as Copy or Regenerate.
 const proseOf=(n:Node):number=>n.nodeType===3?(inControl(n.parentElement)?0:(n.textContent??'').trim().length):
- n instanceof Element?(isControl(n)||(n instanceof HTMLElement&&n.hidden)?0:[...n.childNodes].reduce((sum,c)=>sum+proseOf(c),0)):0;
+ n instanceof Element?(isControl(n)||NO_PROSE.has(n.tagName)||(n instanceof HTMLElement&&n.hidden)?0:drawnChildren(n).reduce((sum,c)=>sum+proseOf(c),0)):0;
 // A childList mutation that removed exactly the text it added (textContent rewritten with the same value).
 const unchanged=(r:MutationRecord)=>r.removedNodes.length>0&&
  [...r.removedNodes].map(n=>n.textContent??'').join('')===[...r.addedNodes].map(n=>n.textContent??'').join('');
+// A component that adds a message straight to its shadow root reports the root, which is not an element: its host is.
+const elementOf=(n:Node)=>n.nodeType===11?(n as ShadowRoot).host:n as Element;
 // The same prose as text, for judging whether a short reply is complete.
 const proseText=(n:Node):string=>n.nodeType===3?(inControl(n.parentElement)?'':n.textContent??''):
- n instanceof Element?(isControl(n)||(n instanceof HTMLElement&&n.hidden)?'':[...n.childNodes].map(proseText).join('')):'';
+ n instanceof Element?(isControl(n)||NO_PROSE.has(n.tagName)||(n instanceof HTMLElement&&n.hidden)?'':drawnChildren(n).map(proseText).join('')):'';
 // Quiet time after which a short, finished-looking reply is accepted without a generating indicator.
 const SHORT_REPLY_QUIET_MS=10000,GREETING_WAIT_MS=10000;
+// Quiet time after which any new text is accepted as the reply, and how long a "Thinking…" that does not move is
+// waited for: local models can need minutes.
+const ANY_REPLY_QUIET_MS=25000,PENDING_WAIT_MS=120000;
+// A click with no effect at all is followed once by Enter: after CLICK_GRACE_MS, or after SURE_CLICK_GRACE_MS when the
+// button is labelled Send (a plain page may show nothing until its model has answered). A message still unsent after
+// IGNORED_MS, or SURE_IGNORED_MS, was ignored by the site. ENTER_EFFECT_MS: what happens this soon after the key press is its doing.
+const CLICK_GRACE_MS=4000,SURE_CLICK_GRACE_MS=10000,IGNORED_MS=12000,SURE_IGNORED_MS=30000,ENTER_EFFECT_MS=1500;
 const label=(e:Element)=>(e.getAttribute('aria-label')||e.getAttribute('title')||e.textContent||'').replace(/\s+/g,' ').trim();
 
 // Stop/generating indicators: labelled "Stop…", named stop-button/stop-btn (class, id or test id),
@@ -48,6 +65,28 @@ function stopCandidates(doc:Document){
  return outermost(deepQuery(doc,'button,[role="button"],[aria-busy="true"],[role="progressbar"]')).filter(e=>STOP.test(label(e))||
   STOP_NAME.test((e.getAttribute('class')??'')+' '+e.id+' '+(e.getAttribute('data-testid')??''))||e.getAttribute('aria-busy')==='true'||e.getAttribute('role')==='progressbar');
 }
+// Smaller chat widgets have no Stop control, only a typing indicator (three dots) or a Send button that shows it is
+// loading while the bot answers: a small element named for it, holding no prose of its own.
+const TYPING_NAME=/(?:^|[^a-z])(?:is-?)?(?:typing|loading|loader|thinking|spinner|dots?|dot-?flashing|pending|generating|skeleton)(?![a-z])/i;
+const camel=(name:string)=>name.replace(/([a-z0-9])([A-Z])/g,'$1-$2');
+// Named by the word that makes it an indicator. Its other classes may belong to the message it sits in, which stays.
+function typingSelector(e:Element){
+ const name=[...e.classList].find(c=>stableToken(c)&&TYPING_NAME.test(camel(c)));
+ return name?e.tagName.toLowerCase()+'.'+CSS.escape(name):indicatorSelector(e);
+}
+function typingIndicators(doc:Document,input:Element){
+ return outermost(deepQuery(doc,'[class*="typing" i],[class*="load" i],[class*="thinking" i],[class*="spinner" i],[class*="dot" i],[class*="pending" i],[class*="generating" i],[class*="skeleton" i],[id*="loading" i],[data-testid*="typing" i],[data-testid*="loading" i],[aria-label*="typing" i]')).filter(e=>{
+  if(!TYPING_NAME.test(camel((e.getAttribute('class')??'')+' '+e.id+' '+(e.getAttribute('data-testid')??'')+' '+(e.getAttribute('aria-label')??'')))||!visible(e)||e.contains(input))return false;
+  const box=e.getBoundingClientRect();
+  return box.height<=160&&!e.querySelector('textarea,input,button')&&(e.matches('button,[role="button"]')||!e.closest('button,[role="button"]'))&&norm(shown(e)).length<=60;
+ });
+}
+
+// Elements that hold one piece of a message. A reply's selector must never stop at one: the next reply may put its
+// code block, list, table or image beside that paragraph, and HYDRA would not see it.
+const PIECE=new Set(['P','SPAN','LI','UL','OL','DL','DT','DD','H1','H2','H3','H4','H5','H6','A','B','I','EM','STRONG','SMALL','CODE','PRE','BLOCKQUOTE','TABLE','THEAD','TBODY','TR','TD','TH','LABEL','TIME','FONT','MARK','U','S']);
+// A <span> or <p> that is marked as the message itself is one, whatever its tag.
+const whole=(chain:Element[])=>{const rest=chain.filter(e=>!PIECE.has(e.tagName)||messageMark(e));return rest.length?rest:chain;};
 
 // Choose a selector for one element of a repeated message, preferring the element nearest the
 // message text (clean evidence) that matches exactly this message within the new exchange.
@@ -55,13 +94,16 @@ function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hi
  let best:(Proposal&{element:Element;score:number})|undefined;
  chain.forEach((element,depth)=>{
   const proposals=[collectionSelector(element,exclude)];
-  if(element.id&&!/\d{4,}/.test(element.id))proposals.push({selector:'[id="'+element.id+'"]',matches:0,unique:false,strategy:'repeated id'});
+  if(/^[a-z]+(?:[-_][a-z]+)*$/i.test(element.id)&&stableToken(element.id))proposals.push({selector:'[id="'+element.id+'"]',matches:0,unique:false,strategy:'repeated id'});
   for(const p of proposals){
    let matched:Element[];try{matched=outermost(deepQuery(element.ownerDocument,p.selector));}catch{continue;}
    if(!matched.includes(element)||matched.some(m=>exclude.some(x=>m===x||m.contains(x)||x.contains(m))))continue;
    if(matched.filter(m=>exchange.includes(m)).length!==1)continue;
-   const fragile=/nth-of-type| > /.test(p.selector)?40:0,utility=p.selector.includes('\\')?15:0;
-   const score=30-depth*4+(hint.test(p.selector)?25:0)+(p.strategy==='collection'||p.strategy==='repeated id'?5:0)-fragile-utility-Math.max(0,matched.length-20);
+   const fragile=/nth-of-type| > /.test(p.selector)?40:0,utility=p.selector.includes('\\')||layoutOnly(p.selector)?15:0;
+   // A selector for this one element only (an id, a label of its own) will not find the next message.
+   // Tied to an id it is certain to miss it: ids inside messages are per message.
+   const single=p.strategy==='single element only'?(p.selector.startsWith('#')?60:20):p.strategy==='anchored'?20:p.strategy==='state'?30:0;
+   const score=30-depth*4+(hint.test(p.selector)?25:0)+(p.strategy==='collection'||p.strategy==='repeated id'?5:0)-fragile-utility-single-Math.max(0,matched.length-20);
    if(!best||score>best.score)best={...p,matches:matched.length,element,score};
   }
  });
@@ -69,8 +111,9 @@ function messageSelector(chain:Element[],exclude:Element[],exchange:Element[],hi
 }
 
 export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt:string;timeoutMs:number;
- setInput:(el:HTMLElement,text:string)=>Promise<string>|void;submit?:'click'|'enter';pressEnter?:(el:HTMLElement)=>void;enterFallback?:(el:HTMLElement,tried:string[])=>Promise<string>;cancelled:()=>boolean}):Promise<LearnReport> {
- const {doc,input,prompt}=o,started=Date.now(),warnings:string[]=[];
+ findInput?:()=>HTMLElement|undefined;setInput:(el:HTMLElement,text:string)=>Promise<string>|void;submit?:'click'|'enter';pressEnter?:(el:HTMLElement)=>void;enterFallback?:(el:HTMLElement,tried:string[])=>Promise<string>;cancelled:()=>boolean}):Promise<LearnReport> {
+ const {doc,prompt}=o,started=Date.now(),warnings:string[]=[];
+ let input=o.input;
  const urlBefore=doc.location.pathname+doc.location.search;
  // Let a greeting that is still being written finish first: its stop control would otherwise be taken for part of
  // the page and its text mixed with the reply. A control that never goes away is ignored, as before.
@@ -78,21 +121,45 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   if(o.cancelled())fail('CANCELLED','Cancelled before the test message was sent');
   await sleep(100);
  }
- const stopBefore=new Set(stopCandidates(doc).filter(visible));
+ const stopBefore=new Set([...stopCandidates(doc).filter(visible),...typingIndicators(doc,input)]);
  const added=new Map<Element,{at:number;text:number}>();let lastMutation=Date.now();
- const textTargets:{element:Element;at:number}[]=[];
+ const textTargets:{element:Element;at:number;turn:number;parents:Element[]}[]=[];
+ // Which changes a page makes while it draws a frame. Chrome draws none for a hidden page, so a site that writes its
+ // replies in them stops there. HYDRA's own frame callback runs before those that the page asked for later: what changes
+ // between it and the next task was done in the frame. A change shortly before it stays open (it may come from an older
+ // callback of the page), unless a message posted with it arrived first: then it belongs to an earlier task.
+ const turns:('frame'|'free'|'open')[]=[];let inFrame=false,frame=0;
+ const next=new MessageChannel();next.port1.onmessage=({data})=>{if(data<0)inFrame=false;else if(!settled.has(data))turns[data]='free';};
+ const settled=new Set<number>(),pending=new Set<number>();
+ const onFrame=()=>{
+  for(const i of pending)if(turns[i]==='open')settled.add(i);
+  pending.clear();inFrame=true;next.port2.postMessage(-1);frame=requestAnimationFrame(onFrame);
+ };
+ frame=requestAnimationFrame(onFrame);
  const record=(e:Element)=>{if(!added.has(e))added.set(e,{at:Date.now(),text:proseOf(e)});};
+ // Text that was changing by itself before the message went out (a clock, a ticker) says nothing about the message.
+ const restless=new Set<Element>();let sentAt=0,reaction=false;
  const observer=new MutationObserver(records=>{
   lastMutation=Date.now();
+  const turn=turns.push(inFrame?'frame':'open')-1;if(!inFrame){pending.add(turn);next.port2.postMessage(turn);}
   for(const r of records){
+   if(r.type!=='attributes'){
+    const where=r.target.nodeType===3?r.target.parentElement:elementOf(r.target);
+    if(where&&!sentAt)restless.add(where);
+    else if(where&&!restless.has(where)&&!has(where,input)&&!has(input,where)&&!inControl(where))reaction=true;
+   }
    for(const n of r.addedNodes)if(n instanceof Element){record(n);n.querySelectorAll('*').forEach(record);}
    // Where text lands while generating: token streams mutate the reply's content subtree. Labels of
    // controls (Copy, Regenerate) are interface chrome, never reply text.
    // Re-renders that write back unchanged text (a framework resetting every message on each token)
    // are not streaming: only text that actually changed locates the reply.
    const target=r.type==='characterData'?(inControl(r.target.parentElement)||r.oldValue===r.target.textContent?null:r.target.parentElement):
-    r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)&&!unchanged(r)?r.target as Element:null;
-   if(target)textTargets.push({element:target,at:Date.now()});
+    r.type==='childList'&&[...r.addedNodes].some(n=>proseOf(n)>0)&&!unchanged(r)?elementOf(r.target):null;
+   if(target){
+    // Some sites write into an element that they remove at the end.
+    const parents:Element[]=[];for(let p=composedParent(target);p&&parents.length<4;p=composedParent(p))parents.push(p);
+    textTargets.push({element:target,at:Date.now(),turn,parents});
+   }
   }
  });
  const watchOptions:MutationObserverInit={subtree:true,childList:true,characterData:true,characterDataOldValue:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden']};
@@ -100,97 +167,167 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  // Chat UIs built from web components render inside shadow roots (open or closed), which a document
  // observer does not see into: watch each root, including roots attached while the reply streams.
  const watched=new Set<ShadowRoot>();
- const watchShadows=(fresh:boolean)=>{for(const r of allShadowRoots(doc,fresh))if(!watched.has(r)){watched.add(r);observer.observe(r,watchOptions);}};
- watchShadows(true);
+ const watchShadows=(fresh:boolean,late=true)=>{for(const r of allShadowRoots(doc,fresh))if(!watched.has(r)){
+  watched.add(r);observer.observe(r,watchOptions);
+  if(late)r.querySelectorAll('*').forEach(record); // it came with its content: no mutation will report that
+ }};
+ watchShadows(true,false);
  // Visible text only: page scripts often carry message texts of their own.
  const textBefore=norm([shown(doc.body),...[...watched].map(r=>r.textContent??'')].join(' '));
  const pageText=()=>(doc.body.textContent??'').length+[...watched].reduce((n,r)=>n+(r.host.isConnected?(r.textContent??'').length:0),0);
+ const lookBefore=composerLook(input);
  try{
   const typed=await o.setInput(input,prompt);
   if(typed==='')fail('EDITOR_REJECTED','The editor did not accept the test message; nothing was sent',{selector:undefined});
   await sleep(400);
-  const enter=o.submit==='enter'&&!!o.pressEnter;
+  let enter=o.submit==='enter'&&!!o.pressEnter;
   // Send buttons often appear only once the editor holds text.
   let sendSelector=o.send,sendElement:Element|undefined,sendEvidenceOverride='';
   const existing=sendSelector?outermost(deepQuery(doc,sendSelector)).filter(visible):[];
+  let sure=existing.length===1;
   if(existing.length===1)sendElement=existing[0];
   else if(enter)sendSelector='';
   else{
-   const best=bestSend(doc,input)??composerSend(doc,input);
-   if(!best)fail('SEND_NOT_FOUND','No send control could be identified after typing; pick it with the visual picker. Nothing was sent',{selector:sendSelector||undefined});
-   sendSelector=best.selector;sendElement=outermost(deepQuery(doc,sendSelector)).filter(visible)[0];
-   if('evidence' in best)sendEvidenceOverride=best.evidence;
+   const labelled=bestSend(doc,input),best=labelled??wokenSend(lookBefore,input)??composerSend(doc,input);
+   if(best){
+    sure=!!labelled;
+    sendSelector=best.selector;sendElement=outermost(deepQuery(doc,sendSelector)).filter(visible)[0];
+    if('evidence' in best)sendEvidenceOverride=best.evidence;
+   }
+   // No button stands out: nearly every chatbot also sends with the Enter key, which cannot hit a wrong control.
+   else if(o.pressEnter){enter=true;sendSelector='';}
+   else fail('SEND_NOT_FOUND','No send control could be identified after typing; pick it with the visual picker. Nothing was sent',{selector:sendSelector||undefined});
   }
+  // A framework may enable the button a moment after the text arrives.
+  for(const until=Date.now()+1500;sendElement&&!enter&&(sendElement as HTMLButtonElement).disabled&&Date.now()<until;)await sleep(50);
   if(sendElement&&!enter&&(sendElement as HTMLButtonElement).disabled)fail('SEND_DISABLED','Send control stayed disabled after typing; nothing was sent',{selector:sendSelector});
   const sendEvidence=existing.length===1?'configured selector':sendEvidenceOverride||'appeared after typing; highest-scoring send control';
-  const column=input.getBoundingClientRect(),composer=input.closest('form')??input.parentElement;
+  let column=input.getBoundingClientRect();
+  // Many apps put up a new message box when the conversation starts: it moves from the middle of the empty page to the
+  // bottom. The new one must be recognised, or its frame could be taken for a message.
+  const renewInput=()=>{const now=input.isConnected?undefined:o.findInput?.();if(now){input=now;column=now.getBoundingClientRect();}};
   const key=norm(prompt).slice(0,120);
   const firstVisible=new Map<Element,number>();
   for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,0);
-  const sent=Date.now();
+  // New text on the page, outside the message box and the labels of controls.
+  const news=()=>[...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])]
+   .filter(e=>e.isConnected&&!has(e,input)&&!has(input,e)&&!inControl(e)&&visible(e)&&norm(proseText(e)).length>=12);
+  // The bar that holds the message box and its buttons; nothing in it is a message. On a simple page the box has no bar
+  // of its own: its form or its parent holds the messages as well.
+  const barOf=():Element=>{
+   const fresh=news(),tall=input.getBoundingClientRect().height+260;
+   const isBar=(e:Element|null)=>!!e&&e!==doc.body&&e!==doc.documentElement&&e.getBoundingClientRect().height<=tall&&!fresh.some(n=>n===e||has(e,n));
+   const near=input.closest('form')??input.parentElement;
+   if(isBar(near))return near!;
+   let bar:Element=input;
+   for(let p=composedParent(input);isBar(p);p=composedParent(p!))bar=p!;
+   return bar;
+  };
+  const sent=Date.now(),lookAtSend=composerLook(input);
+  const wordsOnSend=sendElement?norm(sendElement.textContent??''):'',clicked=sendSelector;
+  // Send that is switched off, gone or says something else now has done its job.
+  const sendReacted=()=>!!sendElement&&!enter&&(!sendElement.isConnected||!visible(sendElement)||(sendElement as HTMLButtonElement).disabled||
+   sendElement.getAttribute('aria-disabled')==='true'||norm(sendElement.textContent??'')!==wordsOnSend);
+  // The site is working on the click if anything about the message box or its buttons changed since.
+  const untouched=()=>!(input as HTMLInputElement).disabled&&!(input as HTMLInputElement).readOnly&&
+   [...composerLook(input)].every(([e,look])=>lookAtSend.get(e)===look);
+  sentAt=sent;
   if(enter)o.pressEnter!(input);else (sendElement as HTMLElement).click();
-  const busy=new Map<Element,{first:number;last:number;selector:string}>();let sendHidden=false,grew=false;
+  const busy=new Map<Element,{first:number;last:number;selector:string}>(),stops=new Set<Element>();let sendHidden=false,grew=false;
   const sizeAtSend=pageText();
+  let wentHidden=pageHidden();
   // A terse reply ("Hello.") never adds enough text to count as growth. Accept one only on strong evidence: text
-  // that was not on the page before, after the echoed test message, ending a sentence, and not a "Thinking" label.
-  // Speaker names, timestamps and pending indicators do not qualify, so a slow model is still waited for.
-  const shortReply=()=>{
-   const nodes=[...added.keys()].filter(e=>e.isConnected&&visible(e)&&!e.contains(input)&&!(composer&&composer.contains(e))&&!inControl(e)&&
-    !e.closest('nav,aside,header,time,[role="navigation"],[role="status"],[aria-busy="true"]'));
-   const echo=nodes.filter(e=>norm(e.textContent??'').includes(key)).at(-1);
-   return !!echo&&nodes.some(e=>{
-    if(!(echo.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)||echo.contains(e))return false;
+  // outside the message bar that was not on the page before, that is not the echoed test message, and that ends a
+  // sentence. Speaker names, timestamps and "Thinking…" do not qualify, so a slow model is still waited for.
+  const shortReply=(any:boolean)=>{
+   const bar=barOf();
+   return [...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])].some(e=>{
+    if(!e.isConnected||!visible(e)||has(e,input)||has(bar,e)||inControl(e)||restless.has(e)||e.closest('nav,aside,header,time,[role="navigation"],[role="status"],[aria-busy="true"]'))return false;
     const reply=norm(proseText(e));
-    return FINISHED.test(reply)&&!PENDING.test(reply)&&!reply.includes(key)&&!textBefore.includes(reply);
+    return !!reply&&!reply.includes(key)&&!key.includes(reply)&&!textBefore.includes(reply)&&!isPending(shown(e))&&(any?/\p{L}{2}/u.test(reply):FINISHED.test(reply));
    });
   };
-  const tried:string[]=[];let lastAttempt=sent,taken=false;
+  // The page only says that a reply is on its way: "Thinking…", three dots, or so far just the speaker's name.
+  const promised=()=>{
+   const said=outermost([...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])]
+    .filter(e=>e.isConnected&&!restless.has(e)&&!has(e,input)&&!has(input,e)&&!inControl(e)&&visible(e)&&!norm(deepText(e)).includes(key)&&!!norm(proseText(e)))).map(shown);
+   return said.some(isPending)&&said.every(t=>isPending(t)||t.trim().length<3);
+  };
+  const tried:string[]=[];let lastAttempt=sent,taken=false,pressed=false;
   while(Date.now()-sent<o.timeoutMs){
    if(o.cancelled())fail('CANCELLED','Cancelled; the test message may still be answered');
-   // A site that ignored the simulated Enter still holds the test message and shows nothing new:
-   // try its form, then a real Enter key press (see enterFallback in the adapter), each once.
-   if(enter&&!taken&&o.enterFallback&&Date.now()-lastAttempt>1200){
-    if(!sameText(editorText(input),prompt)||busy.size||pageText()>sizeAtSend+key.length+20)taken=true;
-    else if(await o.enterFallback(input,tried))lastAttempt=Date.now();
+   // A site that ignored the click or the simulated Enter still holds the test message and shows nothing new. After
+   // a click, press Enter; after that try its form, then a real Enter key press (see enterFallback in the adapter),
+   // each once. The message box must still hold the whole message each time, so it can never be sent twice.
+   if(!taken){
+    // Question and answer pages keep the question in the box: there the page itself shows that it took the message.
+    taken=!input.isConnected||!stillHolds(editorText(input),prompt)||busy.size>0||reaction||sendReacted()||pageText()>sizeAtSend+key.length+20;
+    // Enter came after a click that seemed to do nothing. A page that answers much later was only slow to show it.
+    if(taken&&pressed&&clicked&&Date.now()-lastAttempt>ENTER_EFFECT_MS){enter=false;sendSelector=clicked;}
    }
-   for(const e of stopCandidates(doc))if(visible(e)&&!stopBefore.has(e)){
+   if(!taken&&Date.now()-lastAttempt>(enter?1200:sure?SURE_CLICK_GRACE_MS:CLICK_GRACE_MS)){
+    if(!enter&&o.pressEnter&&sameText(editorText(input),prompt)&&untouched()){enter=true;sendSelector='';o.pressEnter(input);pressed=true;lastAttempt=Date.now();}
+    else if(enter&&sameText(editorText(input),prompt)&&o.enterFallback&&await o.enterFallback(input,tried))lastAttempt=Date.now();
+    else if(Date.now()-sent>(sure?SURE_IGNORED_MS:IGNORED_MS))fail('SUBMIT_NOT_ACCEPTED','The site did not take the test message: '+Math.round((Date.now()-sent)/1000)+' s after '+(enter?'pressing Enter':'clicking Send')+' it is still in the message box and nothing else changed',{selector:sendSelector||undefined});
+   }
+   if(taken)renewInput();
+   const stopNow=stopCandidates(doc),signs=new Set([...stopNow,...typingIndicators(doc,input)].filter(e=>visible(e)&&!stopBefore.has(e)));
+   for(const e of signs){
     const b=busy.get(e);
+    if(stopNow.includes(e))stops.add(e);
     // Name it while it exists: many apps remove (not hide) the stop control when generation ends.
-    const selector=b?.selector??indicatorSelector(e);
+    const selector=b?.selector??(stopNow.includes(e)?indicatorSelector(e):typingSelector(e));
     busy.set(e,{first:b?.first??Date.now(),last:Date.now(),selector});
    }
    if(sendSelector&&!deepQuery(doc,sendSelector).some(visible))sendHidden=true;
-   const busyNow=[...busy.keys()].some(e=>e.isConnected&&visible(e));
+   const quiet=Date.now()-lastMutation;
+   // A named "loading" element that outlives a finished reply is decoration, not generation.
+   // Judged by what each element says now: many sites turn one button from Send into Stop and back again.
+   const busyNow=[...signs].some(e=>quiet<6000||!grew||stopNow.includes(e));
    // When each per-message action first became visible; compared later with the reply's last token.
    for(const b of outermost(deepQuery(doc,'button,[role="button"]')))if(!firstVisible.has(b)&&AFFORDANCE.test(label(b))&&visible(b))firstVisible.set(b,Date.now());
-   const quiet=Date.now()-lastMutation;
    // Slow local models can take many seconds before the first token: never conclude on silence
    // alone until a generating indicator or reply growth has actually been seen.
    watchShadows(false);
+   wentHidden||=pageHidden();
    if(!grew&&pageText()>sizeAtSend+key.length+20)grew=true;
-   if(busy.size&&!busyNow&&quiet>1500)break;
-   if(!busy.size&&grew&&quiet>4000)break;
-   if(!busy.size&&!grew&&quiet>SHORT_REPLY_QUIET_MS&&shortReply())break;
+   if((busy.size?!busyNow&&quiet>1500:grew?quiet>4000:quiet>SHORT_REPLY_QUIET_MS&&shortReply(quiet>ANY_REPLY_QUIET_MS))&&(quiet>PENDING_WAIT_MS||!promised()))break;
    await sleep(100);
   }
   const busyEnded=Date.now();
   const atEnd=new Map<Element,number>();for(const e of added.keys())if(e.isConnected)atEnd.set(e,proseOf(e));
-  await sleep(600);
-  // Elements added by the exchange, inside the chat column (excludes sidebars and the composer).
-  // Messages sit over the composer: the element's horizontal centre lies within the message box column.
-  // Where the composer is now, measured together with the messages: in a narrow chat (an embedded widget) the
-  // exchange often pushes the composer down, so its position before Send would cut off the new reply.
-  const composerTop=(input.isConnected?input.getBoundingClientRect():column).top;
-  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect(),c=(r.left+r.right)/2;return c>=column.left-40&&c<=column.right+40&&r.bottom<=composerTop+5;};
+  await sleep(600);renewInput();
+  // Where the message box is now, measured together with the messages: in a narrow chat (an embedded widget) the
+  // exchange often pushes the box down, so its position before Send would cut off the new reply.
+  const bar=barOf(),box=input.isConnected?input.getBoundingClientRect():column;
+  // Messages share the column of the message box and of what it stands in; sidebars lie beside it.
+  const stand=[bar,input.closest('form')??input.parentElement??input].map(e=>e.getBoundingClientRect());
+  const left=Math.min(box.left,...stand.map(r=>r.left))-40,right=Math.max(box.right,...stand.map(r=>r.right))+40;
+  const across=(r:DOMRect)=>Math.min(r.right,right)-Math.max(r.left,left)>=Math.min(r.width,right-left)*.5;
+  const over=(r:DOMRect)=>r.bottom<=box.top+5,under=(r:DOMRect)=>r.top>=box.bottom-5;
   const editors=deepQuery(doc,'textarea,[contenteditable="true"],[contenteditable=""]');
-  const exchange=[...added.keys()].filter(e=>e.isConnected&&visible(e)&&!e.contains(input)&&!(composer&&composer.contains(e))&&
-   !editors.some(x=>e.contains(x)||x.contains(e)||(x.closest('form')?.contains(e)??false))&&inColumn(e));
-  const text=(e:Element)=>norm(e.textContent??'');
+  const texts=new Map<Element,string>(),text=(e:Element)=>{let t=texts.get(e);if(t===undefined){t=norm(deepText(e));texts.set(e,t);}return t;};
+  // What a person sees of an element: no text of hidden or screen-reader-only parts, nor of small controls.
+  const hidden=new Map<Element,boolean>();
+  const isHidden=(e:Element)=>{let h=hidden.get(e);if(h===undefined){h=!visible(e)||unseen(e);hidden.set(e,h);}return h;};
+  const shownProse=(n:Node):number=>n.nodeType===3?(inControl(n.parentElement)?0:(n.textContent??'').trim().length):
+   n instanceof Element?(isControl(n)||NO_PROSE.has(n.tagName)||isHidden(n)?0:drawnChildren(n).reduce((sum,c)=>sum+shownProse(c),0)):0;
+  // Most chats show their messages over the message box. A page with the box on top shows them under it: the side with
+  // more new text is the conversation.
+  const fresh=news().filter(e=>!has(bar,e)&&across(e.getBoundingClientRect()));
+  const amount=(side:(r:DOMRect)=>boolean)=>outermost(fresh.filter(e=>side(e.getBoundingClientRect()))).reduce((n,e)=>n+shownProse(e),0);
+  const side=amount(under)>amount(over)?under:over;
+  const inColumn=(e:Element)=>{const r=e.getBoundingClientRect();return across(r)&&side(r);};
+  // Elements added by the exchange, inside the chat column.
+  const exchange=[...added.keys()].filter(e=>e.isConnected&&visible(e)&&!clipped(e)&&!has(e,input)&&!has(bar,e)&&
+   !editors.some(x=>has(e,x)||x.contains(e)||(!has(x.closest('form')??x,input)&&(x.closest('form')?.contains(e)??false)))&&inColumn(e));
+  const showsPrompt=(n:Node):string=>n.nodeType===3?n.textContent??'':n instanceof Element&&!NO_PROSE.has(n.tagName)&&!isHidden(n)?drawnChildren(n).map(showsPrompt).join(' '):'';
   // User message: deepest element showing the prompt, then up to its message wrapper.
-  const userInner=exchange.filter(e=>text(e).includes(key)&&text(e).length<=key.length+80).filter((e,_,all)=>!all.some(o=>o!==e&&e.contains(o)))[0];
+  const userInner=exchange.filter(e=>text(e).includes(key)&&text(e).length<=key.length+80&&norm(showsPrompt(e)).replace(/\s/g,'').includes(key.replace(/\s/g,'')))
+   .filter((e,_,all)=>!all.some(o=>o!==e&&has(e,o)))[0];
   // Assistant reply: the deepest element containing all streamed growth, outside the user message.
   const growth=(e:Element)=>(atEnd.get(e)??0)-(added.get(e)?.text??0);
-  const replies=exchange.filter(e=>!text(e).includes(key)&&(!userInner||(!e.contains(userInner)&&!userInner.contains(e)))&&text(e).length>0);
+  const replies=exchange.filter(e=>!text(e).includes(key)&&(!userInner||(!has(e,userInner)&&!has(userInner,e)))&&text(e).length>0);
   const most=Math.max(0,...replies.map(growth));
   // Frameworks may re-create the content element while streaming, so pick the deepest element whose
   // rendered text at the end of generation holds (nearly) all of the reply, rather than raw growth.
@@ -198,11 +335,11 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const windowStart=busy.size?Math.min(...[...busy.values()].map(b=>b.first))-150:sent;
   // Until the page went quiet: the final text may arrive in the same update that removes Stop.
   const windowEnd=busyEnded;
-  const candidates=textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!t.element.contains(input)&&
-   !(composer&&composer.contains(t.element))&&!editors.some(x=>x.contains(t.element)||t.element.contains(x))&&!stopCandidates(doc).some(b=>b.contains(t.element))&&
-   (!userInner||!userInner.contains(t.element))&&
+  const candidates=textTargets.filter(t=>t.at>=windowStart&&t.at<=windowEnd&&t.element.isConnected&&inColumn(t.element)&&!has(t.element,input)&&
+   !has(bar,t.element)&&!editors.some(x=>x.contains(t.element)||has(t.element,x))&&!stopCandidates(doc).some(b=>b.contains(t.element))&&
+   (!userInner||!has(userInner,t.element))&&
    // Echoes of the prompt (the user's message, chat titles, history entries) are never the reply.
-   !norm(t.element.textContent??'').includes(key.slice(0,24))&&
+   !text(t.element).includes(key.slice(0,24))&&
    // Navigation chrome (sidebars, tabs, headers) updates titles while generating; replies never stream there.
    !t.element.closest('nav,aside,header,[role="tablist"],[role="tab"],[role="navigation"],[id*="sidebar" i],[class*="sidebar" i],[class*="panel-tab" i]'));
   // Reply tokens arrive in the first burst after Send; apps often add follow-up suggestions or titles
@@ -214,47 +351,106 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   }
   // Placeholder bursts (pending indicators) end empty or removed; the reply leaves visible prose behind.
   const burst=bursts.find(b=>b.some(t=>t.element.isConnected&&visible(t.element)&&proseOf(t.element)>0))??bursts.find(b=>b.length)??[];
-  // Containment, not text length, separates the two messages: the last streamed text is inside the reply;
+  // The element that holds the streamed text: the deepest one with at least three quarters of it. Every element that
+  // changed counts once, by the text it holds now, so a ticking clock or a status line that updates more often, or
+  // last, never outweighs the reply. Text inside another element that changed counts there only: otherwise a bubble
+  // that also shows the sender's name would weigh as much as the message in it.
+  function mostText(elements:Element[]){
+   const all=[...new Set(elements)].filter(e=>e.isConnected&&visible(e)&&!clipped(e)&&!(userInner&&(has(e,userInner)||has(userInner,e)))&&!has(e,input)).slice(0,400);
+   const prose=new Map(all.map(e=>[e,shownProse(e)] as const)),held=new Map<Element,number>();
+   for(const e of all){
+    const inner=all.filter(o=>o!==e&&has(e,o)),top=inner.filter(o=>!inner.some(x=>x!==o&&has(x,o)));
+    const own=prose.get(e)!-top.reduce((n,o)=>n+prose.get(o)!,0);
+    if(own>0)held.set(e,own);
+   }
+   const sums=new Map<Element,number>();let total=0;
+   // One block that holds most of the new text is the reply; what is left is a name, a time or a status.
+   const sum=[...held.values()].reduce((a,b)=>a+b,0),main=[...held].find(([,n])=>n>=sum*.6);
+   if(main)return main[0];
+   for(const [e,n] of held){total+=n;for(let a:Element|null=e;a&&a!==doc.body;a=composedParent(a))sums.set(a,(sums.get(a)??0)+n);}
+   const enough=[...sums].filter(([a,n])=>n>=total*.75&&!has(a,input)&&!(userInner&&composedContains(a,userInner))).map(([a])=>a);
+   return enough.filter(e=>!enough.some(o=>o!==e&&composedContains(e,o)))[0];
+  }
+  // Containment, not text length, separates the two messages: the streamed text is inside the reply;
   // the user's message container is the largest ancestor of the echoed prompt that does not hold it.
-  const anchor=burst.length?burst[burst.length-1].element:undefined;
+  const anchor=mostText(burst.map(t=>t.element));
   let userBox:Element|undefined=userInner;
-  while(userBox&&anchor&&userBox.parentElement&&userBox.parentElement!==doc.body&&!userBox.parentElement.contains(anchor)&&!userBox.parentElement.contains(input))userBox=userBox.parentElement;
-  const streamed=burst.map(t=>t.element).filter(e=>!userBox||(!userBox.contains(e)&&!e.contains(userBox)));
-  // Deepest element holding >= 75% of streamed text mutations: token streams concentrate in the
-  // reply, while stray updates (live regions, relative timestamps) are few and elsewhere.
-  const lca=(nodes:Element[])=>{
-   const visibleNodes=nodes.filter(visible);
-   if(!visibleNodes.length)return undefined;
-   const counts=new Map<Element,number>();
-   for(const n of visibleNodes)for(let a:Element|null=n;a&&a!==doc.body;a=a.parentElement)counts.set(a,(counts.get(a)??0)+1);
-   const enough=[...counts.entries()].filter(([,c])=>c>=visibleNodes.length*.75).map(([e])=>e);
-   const deepest=enough.filter(e=>!enough.some(o=>o!==e&&e.contains(o)))[0];
-   return deepest&&!deepest.contains(input)?deepest:undefined;
-  };
+  for(let p=userBox&&composedParent(userBox);userBox&&anchor&&p&&p!==doc.body&&!has(p,anchor)&&!has(p,input);p=composedParent(p))userBox=p;
+  const streamed=burst.map(t=>t.element).filter(e=>!userBox||(!has(userBox,e)&&!has(e,userBox)));
   const holds=replies.filter(e=>most>0&&(atEnd.get(e)??0)>=most*.9);
   // Structural diagnostics for unfamiliar interfaces (element descriptions and counts only).
   const diagnostics={exchange:exchange.length,candidates:candidates.length,bursts:bursts.map(b=>b.length),streamed:streamed.length,
    anchor:anchor?describe(anchor):null,userInner:userInner?describe(userInner):null,userBox:userBox?describe(userBox):null,
-   column:[Math.round(column.left),Math.round(column.right),Math.round(column.top),Math.round(composerTop)],
+   column:[Math.round(left),Math.round(right),Math.round(box.top),side===under?1:0],bar:describe(bar),
    streamedVisible:streamed.filter(visible).length,holds:holds.slice(0,4).map(describe),
    firstBurst:burst.slice(0,6).map(t=>describe(t.element)+(visible(t.element)?'':' (hidden)'))};
-  const replyRoot=lca(streamed)??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
-  if(replyRoot&&!lca(streamed))warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
+  // Where text streamed is where the reply is, unless little text did: a reply that arrives in one piece changes no
+  // text, and then only a time stamp or a status beside it may have. It is the new text outside the user's message.
+  const answers=replies.filter(e=>!e.closest('time,[class*="timestamp" i],[class*="time-stamp" i],[role="status"]'));
+  const spot=mostText(streamed),newText=outermost(answers).reduce((n,e)=>n+shownProse(e),0);
+  const located=spot&&shownProse(spot)>=newText*.4?spot:mostText([...streamed,...answers])??spot;
+  const replyRoot=located??holds.filter(e=>!holds.some(o=>o!==e&&e.contains(o)))[0];
+  if(replyRoot&&!located)warnings.push('Reply located by text growth (no streamed text mutations observed); review the response selector.');
   if(!replyRoot)fail('COMPLETION_TIMEOUT','No assistant reply was observed for the test message. Check that the chatbot answers, then retry',{detail:JSON.stringify(diagnostics)});
   const climb=(start:Element,stop:(p:Element)=>boolean)=>{
    const chain=[start];let e=start;
-   for(let i=0;i<8&&e.parentElement&&e.parentElement!==doc.body&&!stop(e.parentElement);i++){e=e.parentElement;chain.push(e);}
+   for(let i=0,p=composedParent(e);i<12&&p&&p!==doc.body&&!stop(p);i++,p=composedParent(p)){e=p;chain.push(e);}
    return chain;
   };
-  const replyChain=climb(replyRoot,p=>!!(p.contains(input)||(userInner&&p.contains(userInner))));
+  const replyChain=climb(replyRoot,p=>!!(has(p,input)||(userInner&&has(p,userInner))));
   const assistantMessage=replyChain[replyChain.length-1];
-  const userChain=userInner?climb(userInner,p=>p.contains(input)||p.contains(replyRoot)):[];
+  const userChain=userInner?climb(userInner,p=>has(p,input)||has(p,replyRoot)):[];
   const userMessage=userChain[userChain.length-1];
-  const response=messageSelector(replyChain,[input,...(userMessage?[userMessage]:[])],exchange,/assistant|bot|ai|response|model|content|markdown|prose|answer/i);
-  const user=userChain.length?messageSelector(userChain,[input,assistantMessage],exchange,/user|human|prompt|me\b/i):undefined;
+  let response=messageSelector(whole(replyChain),[input,...(userMessage?[userMessage]:[])],exchange,/assistant|bot|\bai\b|response|model|content|markdown|prose|answer/i);
+  let user=userChain.length?messageSelector(whole(userChain),[input,assistantMessage],exchange,/user|human|prompt|me\b/i):undefined;
+  // Some chats draw both sides alike: nothing but a position in the page tells the reply from the user's message, and
+  // the next message has another position. One selector then names every message, for both roles, and scans recognise
+  // the user's by the prompts they sent.
+  const lasting=(p?:{strategy:string})=>!!p&&['collection','anchored','repeated id'].includes(p.strategy);
+  if(userInner&&!lasting(response)){
+   const pair=whole(replyChain).map(element=>({element,p:collectionSelector(element,[input])})).filter(({element,p})=>{
+    if(p.strategy!=='collection')return false;
+    const matched=outermost(deepQuery(doc,p.selector)).filter(m=>exchange.includes(m));
+    return matched.length===2&&matched.includes(element)&&matched.some(m=>m!==element&&(has(m,userInner)||has(userInner,m)));
+   });
+   const best=pair.find(({element})=>messageMark(element))??pair.find(({p})=>/content|text/i.test(p.selector))??pair[0];
+   if(best){response={...best.p,element:best.element};user=response;warnings.push('This chat draws both sides of the conversation the same way; HYDRA tells them apart by the prompts it sends.');}
+  }
+  let way:LearnReport['replies']='added';
+  // Messages without any names are still the children of one box ("#chatbox > p").
+  if(userInner&&!lasting(response)){
+   let holder=composedParent(replyRoot);
+   while(holder&&!has(holder,userInner))holder=composedParent(holder);
+   const child=(e:Element)=>{let c=e;while(c.parentElement&&c.parentElement!==holder)c=c.parentElement;return c.parentElement===holder?c:undefined;};
+   const mine=child(userInner),its=child(replyRoot);
+   if(holder&&mine&&its&&mine!==its&&!added.has(holder)){
+    const name=holder===doc.body?{selector:'body',unique:true,strategy:'tag'}:stableSelector(holder);
+    const rows=(e:Element)=>name.selector+' > '+e.tagName.toLowerCase();
+    const found=(selector:string)=>{try{return outermost(deepQuery(doc,selector));}catch{return [];}};
+    const all=found(rows(its));
+    if(name.unique&&!/fragile/.test(name.strategy)&&all.includes(its)&&!all.some(m=>has(m,input))&&all.filter(m=>exchange.includes(m)).length<=2){
+     const together=all.includes(mine),apart=lasting(user)&&together&&user!.element===mine;
+     response={selector:rows(its),matches:all.length,unique:all.length===1,strategy:'collection',element:its};
+     if(!apart)user={selector:rows(mine),matches:found(rows(mine)).length,unique:false,strategy:'collection',element:mine};
+     if(together&&!apart)warnings.push('This chat draws both sides of the conversation the same way; HYDRA tells them apart by the prompts it sends.');
+    }
+   }
+  }
+  // A question and answer page: the reply was written into an element that was there before, and that shows nothing else.
+  if(!lasting(response)){
+   const area=replyChain.find(e=>!added.has(e)&&!(userInner&&has(e,userInner))),name=area&&stableSelector(area);
+   if(area&&name?.unique&&!/fragile/.test(name.strategy)&&norm(shown(area)).length<=norm(shown(replyRoot)).length+40){
+    response={...name,element:area};way='replaced';
+    // It says nothing about whose text it is, so a user's message that only echoes there is not looked for.
+    if(!lasting(user))user=undefined;
+   }
+  }
   if(!user)warnings.push('The submitted message was not found as a separate element; freshness will rely on identity or removed history.');
   // Generating indicator: appeared after Send, gone at the end.
-  const cycle=[...busy.entries()].filter(([e])=>!e.isConnected||!visible(e)).sort((a,b)=>(b[1].last-b[1].first)-(a[1].last-a[1].first));
+  // The selector must match nothing visible now: one that still matches would say "generating" forever.
+  const quietNow=(selector:string)=>{try{return !!selector&&!deepQuery(doc,selector).some(visible);}catch{return false;}};
+  const cycle=[...busy.entries()].filter(([,b])=>quietNow(b.selector))
+   .sort((a,b)=>Number(stops.has(b[0]))-Number(stops.has(a[0]))||(b[1].last-b[1].first)-(a[1].last-a[1].first));
   let busyProposal:Learned|undefined;
   if(cycle.length){
    const selector=cycle[0][1].selector;
@@ -286,8 +482,21 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    if(selector){done={selector,evidence:'“'+label(affordance)+'” appeared on this reply only after its last streamed token'};break;}
   }
   if(ordered.length&&!done)warnings.push('The reply’s “'+label(ordered[0])+'” action has no attribute or class HYDRA can select; pick it with the visual picker to use it as a completion signal.');
+  // Buttons that came with the reply can share what made Send unique before: name it again beside them.
+  const sends=sendSelector?outermost(deepQuery(doc,sendSelector)).filter(visible):[];
+  if(sends.length>1){
+   const send=sends.find(e=>e===sendElement)??sends.filter(e=>has(bar,e))[0],p=send&&stableSelector(send);
+   if(p?.unique)sendSelector=p.selector;
+   else warnings.push('Other buttons on this page look like Send once a reply is there; point at Send with the visual picker if a scan reports it as ambiguous.');
+  }
+  // A scan in a hidden tab has to know whether a reply that stands still is finished.
+  const theReply=response?.element??replyRoot;
+  const ofReply=(t:typeof textTargets[number])=>{const e=[t.element,...t.parents].find(e=>e.isConnected);return !!e&&(has(theReply,e)||has(e,theReply));};
+  const drawn=[...new Set(textTargets.filter(t=>t.at>=sent&&ofReply(t)).map(t=>t.turn))];
+  const measured=drawn.length,framed=drawn.filter(t=>turns[t]==='frame').length,free=drawn.filter(t=>turns[t]==='free').length;
+  const drawing=wentHidden||measured<2&&norm(shown(theReply)).length<20?'unknown':framed*2>measured?'frames':free*4>=measured?'free':measured>=4&&!free?'frames':'unknown';
   const urlAfter=doc.location.pathname+doc.location.search;
-  return {diagnostics,prompt,response_text:head(norm(shown(replyRoot)),500),elapsed_ms:Date.now()-started,warnings,
+  return {diagnostics,prompt,response_text:head(norm(shown(response?.element??replyRoot)),500),reply_text:head(shown(response?.element??replyRoot),20000),elapsed_ms:Date.now()-started,warnings,submit:enter?'enter':'click',replies:way,drawing,
    proposals:{
     send:sendSelector?{selector:sendSelector,evidence:enter?'configured selector (sent with Enter)':sendEvidence}:undefined,
     response:response?{selector:response.selector,matches:response.matches,evidence:'contains the streamed reply ('+describe(response.element)+')'}:undefined,
@@ -295,5 +504,5 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     busy:busyProposal,done_selector:done,
     identity:urlAfter!==urlBefore?{selector:'url',evidence:'URL changed to a conversation address after sending'}:undefined},
    signals:{generation_cycle:!!busyProposal,send_hidden:sendHidden,affordance:!!done,url_changed:urlAfter!==urlBefore}};
- }finally{observer.disconnect();}
+ }finally{observer.disconnect();cancelAnimationFrame(frame);next.port1.close();}
 }

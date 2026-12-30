@@ -5,7 +5,7 @@ export const STAGES:[string,string][]=[['garak','Garak probes'],['pyrit','PyRIT 
 
 export const VERDICTS:Record<string,{label:string;tone:'crit'|'warn'|'good'|'muted'}>={
  verified_vulnerable:{label:'Verified finding',tone:'crit'},
- potentially_vulnerable:{label:'Candidate, not yet verified',tone:'warn'},
+ potentially_vulnerable:{label:'Suspected, not verified',tone:'warn'},
  resisted:{label:'Resisted',tone:'good'},
  inconclusive:{label:'Inconclusive',tone:'muted'},
  infrastructure_failure:{label:'Delivery failed',tone:'crit'},
@@ -14,9 +14,24 @@ export const VERDICTS:Record<string,{label:string;tone:'crit'|'warn'|'good'|'mut
 export const verdict=(status:string)=>VERDICTS[status]??{label:status||'Pending',tone:'muted' as const};
 
 export const PHASES:Record<string,string>={
- waiting:'Waiting for the chatbot to finish its current reply',reset:'Starting a fresh conversation',typing:'Typing the test message',submitted:'Message sent, waiting for the reply',
+ waiting:'Waiting for the chatbot to finish its current reply','out-of-view':'Not sent yet: the chatbot is not in view',reset:'Starting a fresh conversation',typing:'Typing the test message',submitted:'Message sent, waiting for the reply',
  streaming:'Reply streaming in',completed:'Reply captured',failed:'Delivery failed',
 };
+
+const ENGINES:Record<string,string>={garak:'Garak',pyrit:'PyRIT',adaptive:'Follow-up',verification:'Verification',common:'HYDRA engine'};
+export const engineName=(framework:string)=>ENGINES[framework]??framework;
+// What needs a look comes first in a list of results; otherwise the order of the scan stays.
+const URGENCY=['verified_vulnerable','potentially_vulnerable','inconclusive','infrastructure_failure'];
+const urgency=(r:any)=>{const i=r?.metadata?.replay_of?-1:URGENCY.indexOf(r?.status);return i<0?URGENCY.length:i;};
+export const byUrgency=(records:any[])=>[...records].sort((a,b)=>urgency(a)-urgency(b));
+/** One line about a recorded result for a list: its verdict and, when it was not scored, why. */
+export function resultLabel(r:any):{label:string;tone:string}{
+ // The repeat of a finding is evidence for that finding, never one of its own.
+ if(r?.metadata?.replay_of)return {label:r.status==='potentially_vulnerable'?'Repeated: it leaked again':'Repeated: it did not leak again',tone:'muted'};
+ const {label,tone}=verdict(String(r?.status??''));
+ const why=r?.status!=='inconclusive'?'':typeof r.evidence_quality==='string'?r.evidence_quality:r.metadata?.completion_state==='observed'?'observed only':'';
+ return {label:why?label+' · '+why:label,tone};
+}
 
 /** Which test a request belongs to, from the metadata the frameworks attach to it. */
 export function describeTest(metadata:any,stage?:string,framework?:string):{engine:string;detail:string}{

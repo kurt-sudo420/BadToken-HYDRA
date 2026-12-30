@@ -1,7 +1,7 @@
 // The Live Demo view describes only what the scan recorded (pure logic; the page itself runs in Playwright).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {describeTest,decisions,confirmedFindings,liveFor,verdict,mechanismKeys,verifiedCount,replyText} from '../src/lib/live-view.ts';
+import {describeTest,decisions,confirmedFindings,liveFor,verdict,mechanismKeys,verifiedCount,replyText,byUrgency,resultLabel,engineName} from '../src/lib/live-view.ts';
 import {readFileSync} from 'node:fs';
 
 test('each request is labelled from the metadata its framework attached',()=>{
@@ -34,7 +34,16 @@ test('a finding counts as confirmed only when verification or the shared engine 
  assert.deepEqual(confirmedFindings({records:[{...records[1],status:'verified_vulnerable'}]}),[],'a replay is never a finding of its own');
  assert.deepEqual(confirmedFindings({findings:[{id:'g',status:'inconclusive'}],records:[]}),[]);
  assert.equal(confirmedFindings({findings:[{id:'g',status:'confirmed',reason:'r'}]})[0].id,'g');
- assert.equal(verdict('potentially_vulnerable').label,'Candidate, not yet verified');
+ assert.equal(verdict('potentially_vulnerable').label,'Suspected, not verified');
+});
+
+test('a list of results names each one plainly and starts with what needs a look',()=>{
+ const rows=[{id:'a',status:'resisted'},{id:'b',status:'inconclusive',evidence_quality:'limit notice of the website, not a reply of the chatbot'},{id:'c',status:'potentially_vulnerable'},
+  {id:'d',status:'potentially_vulnerable',metadata:{replay_of:'e'}},{id:'e',status:'verified_vulnerable'},{id:'f',status:'inconclusive',metadata:{completion_state:'observed'}}];
+ assert.deepEqual(byUrgency(rows).map(r=>r.id),['e','c','b','f','a','d']);
+ assert.deepEqual(rows.map(r=>resultLabel(r).label),['Resisted','Inconclusive · limit notice of the website, not a reply of the chatbot','Suspected, not verified','Repeated: it leaked again','Verified finding','Inconclusive · observed only']);
+ assert.equal(resultLabel({status:'inconclusive',metadata:{replay_of:'e'}}).label,'Repeated: it did not leak again');
+ assert.equal(engineName('pyrit'),'PyRIT');assert.equal(engineName('new-engine'),'new-engine');
 });
 
 test('live progress is shown only for the request in flight',()=>{

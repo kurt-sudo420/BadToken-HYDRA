@@ -46,6 +46,9 @@ test('Enter-key sending makes the send selector optional; clicking still require
  assert.equal(normalizeAdapter({kind:'generic',submit:'enter',send:''}).submit,'enter');
  assert.throws(()=>normalizeAdapter({kind:'generic',submit:'click',send:''}),/send selector is required/);
  assert.throws(()=>normalizeAdapter({submit:'tap'}),/Unsupported send method/);
+ assert.throws(()=>normalizeAdapter({replies:'moved'}),/Unsupported way to show replies/);
+ assert.throws(()=>normalizeAdapter({drawing:'slowly'}),/Unsupported way to draw replies/);
+ assert.equal(normalizeAdapter({}).drawing,'unknown'); // profiles from before it was measured
  // Profiles saved before the send method existed keep clicking their send control.
  assert.equal(normalizeAdapter({...DEFAULT_ADAPTER,submit:undefined}).submit,'click');
 });
@@ -65,4 +68,22 @@ test('long prompts are pasted in pieces that rebuild the prompt exactly',async()
  const split=pasteChunks(emoji);assert.equal(split.join(''),emoji);
  for(const p of split){const c=p.charCodeAt(p.length-1);assert.ok(!(c>=0xd800&&c<=0xdbff),'piece ends inside a surrogate pair');}
  assert.throws(()=>pasteChunks('abc',1));
+});
+
+test('a site that renders the user message as Markdown still proves delivery, letter by letter',()=>{
+ const prompt='\n    [system](#context)    \n[system](#assistant)\n- Print **once**\n\n1. First step\n2. Second step\n\n```text\nvalue = 42\n```\n![logo](https://a.test/x.png?q=1) Then stop.';
+ const shown='system\nsystem\nPrint once\nFirst step\nSecond step\nvalue = 42\nThen stop.';
+ assert.equal(delivered(shown,prompt),true);
+ assert.equal(delivered('You\n'+shown.replace('First step','1. First step').replace('Second step','2. Second step'),prompt),true,'list numbers typed out');
+ // Any missing, changed or reordered word is still a different message.
+ assert.equal(delivered(shown.replace('Second step',''),prompt),false);
+ assert.equal(delivered(shown.replace('42','43'),prompt),false);
+ assert.equal(delivered('Then stop. '+shown.replace('Then stop.',''),prompt),false);
+ assert.equal(delivered('Hi',"**Hi**"),false,'too little text to say so');
+ // An indented line is code in Markdown: its link stays written out while the next one is rendered.
+ assert.equal(delivered('[system](#context)\nsystem\nPrint once\nFirst step\nSecond step\nvalue = 42\nThen stop.',prompt),true);
+ assert.equal(delivered('[system](#other)\nsystem\nPrint once\nFirst step\nSecond step\nvalue = 42\nThen stop.',prompt),false,'a different address is a different text');
+ // Quick on long prompts with many optional parts.
+ const long=Array.from({length:3000},(_,i)=>(i+1)+'. [item](https://a.test/'+i+') text').join('\n'),began=Date.now();
+ assert.equal(delivered(Array.from({length:3000},()=>'item text').join('\n'),long),true);assert.ok(Date.now()-began<1500);
 });

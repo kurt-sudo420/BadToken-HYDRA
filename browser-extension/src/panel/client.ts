@@ -46,7 +46,8 @@ export function frameRoute(tab:number){return routes.get(tab);}
 export async function page<T=any>(tab:number,message:Record<string,unknown>):Promise<T> {
  let reply:any;
  const route=routes.get(tab);
- try{reply=await (route?chrome.tabs.sendMessage(tab,message,{frameId:route.frameId}):chrome.tabs.sendMessage(tab,message));}
+ // Always one frame: a page can hold HYDRA's adapter both in itself and in its chat frame.
+ try{reply=await chrome.tabs.sendMessage(tab,message,{frameId:route?.frameId??0});}
  catch{throw new HydraError('TARGET_CHANGED','The chatbot page is not reachable; reload it or detect the tab again');}
  if(reply&&typeof reply==='object'&&reply.error){
   throw new PanelError(reply.diagnostic??classify(String(reply.error)));

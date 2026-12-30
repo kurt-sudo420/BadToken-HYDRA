@@ -93,6 +93,8 @@ export function importBundle(text:string):{profiles:Profile[];rejected:string[]}
  for(const raw of list){
   try{
    const p=migrate(raw?.origin,{...raw,schema:PROFILE_SCHEMA});
+   // Leave to delete a site's saved data is given on this computer, for this site; a file cannot bring it along.
+   if(p.adapter.reset_by==='visitor')p.adapter={...p.adapter,reset_by:'reload'};
    profiles.push({...p,authorization:{authorized:false,approved_at:null,policy_confirmed:false,policy_marker:'',source:'imported'},
     validation:null,updated_at:now()});
   }catch(e){rejected.push(String(raw?.origin??'unknown')+': '+String((e as Error).message));}

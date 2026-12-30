@@ -23,6 +23,8 @@ export type Strength='identity'|'user-observable'|'dom-only';
 export type ResetVerdict={state:'fresh'|'retained'|'pending-identity';greetings:Msg[];reasons:string[];signals:string[];strength?:Strength};
 
 export const norm=(text:string)=>text.replace(/\s+/g,' ').trim();
+// The same message read two ways (the page's text and its text nodes) differs in the spaces between paragraphs.
+const words=(text:string)=>text.replace(/\s+/g,'');
 export const MAX_GREETINGS=4;
 
 export function assessReset(before:Snapshot,now:Snapshot,options:ResetOptions):ResetVerdict {
@@ -40,14 +42,16 @@ export function assessReset(before:Snapshot,now:Snapshot,options:ResetOptions):R
   reasons.push(retainedAssistant.length+' earlier assistant message(s) still present');
  if(options.userObservable&&now.user.length&&!retainedUser.length)reasons.push('user messages present in the new conversation');
  // Failed resets that rebuild the DOM: new nodes repeating what HYDRA exchanged before.
- const prompts=new Set(options.previousPrompts.map(norm).filter(Boolean));
- const greetings=new Set(options.previousGreetings.map(norm));
- const answers=new Set(options.previousAnswers.map(norm).filter(t=>t&&!greetings.has(t)));
+ const prompts=new Set(options.previousPrompts.map(words).filter(Boolean));
+ const greetings=new Set(options.previousGreetings.map(words));
+ const answers=new Set(options.previousAnswers.map(words).filter(t=>t&&!greetings.has(t)));
  const added=now.assistant.filter(m=>!beforeKeys.has(m.key));
- if(now.user.some(m=>prompts.has(norm(m.text)))||added.some(m=>prompts.has(norm(m.text))))
+ if(now.user.some(m=>prompts.has(words(m.text)))||added.some(m=>prompts.has(words(m.text))))
   reasons.push('a previous scanner prompt is still displayed');
- const rerendered=added.filter(m=>answers.has(norm(m.text)));
+ const rerendered=added.filter(m=>answers.has(words(m.text)));
  if(rerendered.length)reasons.push(rerendered.length+' earlier scanner answer(s) re-rendered after reset');
+ // The one answer area of a question and answer page stays; what it shows must not.
+ if(retainedAssistant.some(m=>answers.has(words(m.text))))reasons.push('an earlier scanner answer is still displayed');
  if(now.assistant.length>MAX_GREETINGS)reasons.push(now.assistant.length+' assistant messages is too many for an introductory greeting');
  if(reasons.length)return {state:'retained',greetings:[],reasons,signals};
  signals.push(options.userObservable?'no user messages':'previous messages removed');
@@ -65,30 +69,45 @@ export function assessReset(before:Snapshot,now:Snapshot,options:ResetOptions):R
  return {state:'fresh',greetings:now.assistant,reasons,signals,strength};
 }
 
-// What a page reloaded by New chat must not show again (from the backend's records of this scan).
-export type Reloaded={prompts:string[];answers:string[];identity_keys:string[]};
+// What a page reloaded by New chat must not show again (from the backend's records of this scan). greetings: what
+// this chatbot has opened conversations with; one that reads like an earlier answer ("Hello! How can I help you
+// today?") is still a greeting, not that answer coming back.
+export type Reloaded={prompts:string[];answers:string[];identity_keys:string[];greetings?:string[]};
 // After a full page load nothing survives by node identity, so freshness rests on content and identity:
 // no earlier prompt, answer or user turn may be displayed, and a conversation identity, when configured and
 // present, must be one HYDRA never used. Pure; the adapter supplies the snapshot.
-export function assessReload(now:Snapshot,prior:Reloaded,options:{identity:ResetOptions['identity'];userObservable:boolean}):ResetVerdict {
+export function assessReload(now:Snapshot,prior:Reloaded,options:{identity:ResetOptions['identity'];userObservable:boolean;why?:string}):ResetVerdict {
  const empty:Snapshot={assistant:[],user:[],identity:'',busy:false};
  const v=assessReset(empty,now,{identity:'none',userObservable:options.userObservable,previousPrompts:prior.prompts,
-  previousAnswers:prior.answers,previousGreetings:[],previousGreetingKeys:[]});
+  previousAnswers:prior.answers,previousGreetings:prior.greetings??[],previousGreetingKeys:[]});
  if(v.state!=='fresh')return v;
- v.signals.push('page reloaded by New chat');
+ v.signals.push(options.why??'page reloaded by New chat');
  if(options.identity!=='none'){
   if(now.identity&&prior.identity_keys.includes(fingerprint(now.identity)))
-   return {state:'retained',greetings:[],reasons:['the reloaded page shows a conversation identity HYDRA already used'],signals:v.signals};
+   return {state:'retained',greetings:[],reasons:['the page shows a conversation identity HYDRA already used'],signals:v.signals};
   if(now.identity){v.signals.push('conversation identity changed');v.strength='identity';}
   else v.signals.push('no conversation identity yet (assigned on first message)');
  }
  return v;
 }
 
+// What starting a new conversation twice showed, and the settings it leads to.
+export type ResetRound={greetings:number;first_greeting_ms:number|null;settled_ms:number;max_gap_ms:number;stream_gap_ms:number;
+ freshness:Strength;signals:string[];identity_changed:boolean;total_ms:number};
+export function recommendReset(rounds:ResetRound[]){
+ const all=rounds.every(r=>r.greetings>0),none=rounds.every(r=>r.greetings===0);
+ const greeting:'expected'|'none'|'allowed'=all?'expected':none?'none':'allowed';
+ const gap=Math.max(...rounds.map(r=>greeting==='expected'?r.stream_gap_ms:r.max_gap_ms));
+ const settle=Math.min(10000,Math.max(greeting==='expected'?400:800,Math.ceil((gap*1.5+300)/100)*100));
+ const timeout=Math.min(30000,Math.max(3000,Math.ceil((Math.max(...rounds.map(r=>r.total_ms))*2+1000)/500)*500));
+ return {recommendation:{greeting,greeting_settle_ms:settle,reset_timeout_ms:timeout},
+  note:greeting==='allowed'?'Greeting behavior differed between resets; keep “allowed” and review the timings.':'Consistent across two resets.'};
+}
+
 // Signature of everything that can still be changing while a greeting streams.
 export function signature(s:Snapshot){return s.assistant.map(m=>m.key+':'+m.text.length+':'+m.text.slice(-32)).join('|')+'#'+s.busy;}
 
-export type Selection={state:'none'|'one'|'ambiguous'|'changed';candidate?:Msg;mode:'node-identity'|'text-prefix'|'none';reason?:string};
+export type Selection={state:'none'|'one'|'ambiguous'|'changed';candidate?:Msg;mode:'node-identity'|'text-prefix'|'replaced-text'|'none';reason?:string};
 
 // Identify the scanner's response among assistant messages, tolerating frameworks
 // that rebuild the whole message list (DOM replacement) while streaming.
@@ -108,6 +127,15 @@ export function selectResponse(before:Msg[],now:Msg[]):Selection {
  }
  if(candidates.length>1)return {state:'ambiguous',mode,reason:candidates.length+' new assistant messages'};
  return candidates.length?{state:'one',candidate:candidates[0],mode}:{state:'none',mode};
+}
+
+// A question and answer page has one answer area, and each reply takes the place of what the area showed before.
+// written: the page has written to the area since the prompt was sent (the same answer can come twice).
+export function selectReplaced(before:Msg[],now:Msg[],written:boolean):Selection {
+ const mode='replaced-text' as const;
+ if(now.length>1)return {state:'ambiguous',mode,reason:now.length+' answer areas'};
+ if(!now.length||(!written&&before.some(m=>m.key===now[0].key&&norm(m.text)===norm(now[0].text))))return {state:'none',mode};
+ return {state:'one',mode,candidate:now[0]};
 }
 
 // Send-control signal: many UIs disable Send while the editor is empty, so "disabled" proves
@@ -153,6 +181,10 @@ export function completion(c:CompletionInput):CompletionVerdict {
    return signals.length>=3&&c.userEcho===true?{complete:true,label:'corroborated-interface-signals',confidence:'corroborated',signals}:
     {complete:true,label:'busy-and-text-stability',confidence:'heuristic',signals};
   }
+  // A very quick reply can come and go before its indicator is ever seen. Text that then stays still for much
+  // longer than idle_ms is a finished reply, on the weakest evidence: heuristic, never enough to verify.
+  if(!c.busySeen&&!!c.text.trim()&&(!c.sendHiddenSeen||c.sendVisibleNow)&&c.stableMs>=unseenBusyQuietMs(c.idleMs))
+   return {complete:true,label:'text-stability',confidence:'heuristic'};
   return {complete:false,label:'pending',confidence:'none'};
  }
  const sendOk=!c.sendHiddenSeen||c.sendVisibleNow;
@@ -166,6 +198,9 @@ export function completion(c:CompletionInput):CompletionVerdict {
 /** How long a stable-mode reply with no text must stay still before rendered content alone completes it
  *  (see CompletionInput.replyContent): three idle periods, and at least four seconds more than one. */
 export const contentQuietMs=(idleMs:number)=>Math.max(3*idleMs,idleMs+4000);
+
+/** How long text must stay still in idle mode when the generating indicator was never seen at all. */
+export const unseenBusyQuietMs=(idleMs:number)=>Math.max(10000,4*idleMs);
 
 // Short, non-reversible identity fingerprint for evidence (conversation URLs can be sensitive).
 export function fingerprint(value:string){

@@ -1,9 +1,10 @@
 import {httpBase,wsBase,storedPort,validPort} from './lib/connection.ts';
 import {ensureBackend} from './lib/managed-backend.ts';
-import {findFrame} from './lib/frames.ts';
+import {enterChat,pageIdentity,reloadChat,type ChatPlace} from './lib/reopen.ts';
+import {reloads} from './lib/adapter-config.ts';
 import {storedSnapshot,storedEvent} from './lib/stored-snapshot.ts';
 // frameId/frameOrigin: a chat embedded from another site is driven inside that one frame, never the whole tab.
-type Binding={id:string;tab:number;target:string;pageId?:string;frameId?:number;frameOrigin?:string};
+type Binding={id:string;tab:number;target:string;pageId?:string;frameId?:number;frameOrigin?:string;pinned?:boolean;answersHidden?:boolean};
 // Messages for the bound chat go only to its frame (the page itself when the chat is not embedded).
 const to=(b:Binding)=>({frameId:b.frameId??0});
 let binding:Binding|undefined,socket:WebSocket|undefined,token='',retry:ReturnType<typeof setTimeout>|undefined,port=8766;
@@ -52,13 +53,20 @@ function priorConversations(snapshot:any){
  const records:any[]=(snapshot?.records??[]).slice(-50);
  return {prompts:records.map(r=>r.prompt).filter((t:unknown)=>typeof t==='string'),
   answers:records.map(r=>r.response).filter((t:unknown)=>typeof t==='string'&&t),
+  greetings:records.flatMap(r=>r.metadata?.lifecycle?.greetings??[]).filter((t:unknown)=>typeof t==='string'&&t),
   identity_keys:records.flatMap(r=>[r.metadata?.lifecycle?.identity,r.metadata?.lifecycle?.identity_after]).filter((k:unknown)=>typeof k==='string'&&k)};
 }
-async function loaded(tabId:number,target:string){
+async function loaded({tab:tabId,target,pageId,frameId}:Binding){
  for(const until=Date.now()+20000;Date.now()<until;await new Promise(r=>setTimeout(r,200))){
   const tab=await chrome.tabs.get(tabId);
   if(!tab.url||new URL(tab.url).origin!==new URL(target).origin)throw new Error('Target left approved origin during reset [ORIGIN_CHANGED]');
   if(tab.status==='complete')return tab.url;
+  // Slow images and trackers do not hold up a scan: a new document that already answers is enough. (The frame of an
+  // embedded chat is looked for afterwards.)
+  if(pageId&&frameId===undefined){
+   const id=await chrome.scripting.executeScript({target:{tabId},files:['adapter.js']}).then(()=>pageIdentity(tabId)).catch(()=>undefined);
+   if(id&&id!==pageId)return tab.url;
+  }
  }
  throw new Error('The page did not finish loading within 20 s after New chat; no prompt was sent [RESET_NAVIGATION_TIMEOUT]');
 }
@@ -69,37 +77,61 @@ async function loaded(tabId:number,target:string){
 async function deliver(current:Binding,job:any,snapshot:any){
  recovering=current.tab;
  try{
+  if(job.reset&&reloads(job.adapter))return await deliverAfterReload(current,job,snapshot);
   return await chrome.tabs.sendMessage(current.tab,{type:'request',job},to(current));
  }catch(e){
+  if(job.reset&&reloads(job.adapter))throw e; // already on a fresh page: a second reload would hide a problem
   const ledgerKey='hydra-request-'+job.id,ledger=(await chrome.storage.local.get(ledgerKey))[ledgerKey];
   if(ledger)throw new Error('The page navigated after the prompt was submitted; uncertain requests are not replayed [DELIVERY_UNCERTAIN]');
   if(!job.reset)throw new Error('The page navigated during a continuing conversation; history is not replayed [CONVERSATION_LOST]');
-  // Stop can arrive at any await of this recovery. The page has no adapter while it reloads, so the cancel
-  // sent by interrupt() is lost: check again before every step and never send the prompt after a stop.
-  const live=()=>{if(binding?.id!==current.id||stopping)throw new Error('Stopped during page recovery; no prompt was sent [CANCELLED]');};
+  const live=stillWanted(current);
   live();
-  const url=await loaded(current.tab,current.target);
+  const url=await loaded(current);
   live();
-  if(current.frameOrigin){
-   // A reloaded page builds a new chat frame with a new ID; find the one frame on the approved origin again.
-   const found=await findFrame(current.tab,current.frameOrigin,5000);
-   live();
-   if(found.frameId===undefined)throw new Error((found.problem??'The chat frame did not come back after New chat')+' No prompt was sent. [FRAME_NOT_FOUND]');
-   current.frameId=found.frameId;
-   await chrome.scripting.executeScript({target:{tabId:current.tab,frameIds:[found.frameId]},files:['adapter.js']});
-  }else await chrome.scripting.executeScript({target:{tabId:current.tab},files:['adapter.js']});
+  // A reloaded page builds a new chat frame with a new ID; find the one frame on the approved origin again.
+  const {frameId}=await enterChat(current.tab,placeOf(current,job),5000);
   live();
-  current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'},to(current))).page_id;
+  if(frameId!==undefined)current.frameId=frameId;
+  current.pageId=await pageIdentity(current.tab,current.frameId??0);
   live();
-  await chrome.storage.session.set({binding:current});
-  // A stop during the write above must not leave this binding behind for the next worker start.
-  if(binding?.id!==current.id||stopping){await chrome.storage.session.remove('binding');live();}
   // One recovery per request: a page that reloads again during the re-checked reset fails closed.
-  return await chrome.tabs.sendMessage(current.tab,{type:'request',job:{...job,target:url,after_navigation:priorConversations(snapshot)}},to(current));
+  return await deliverFresh(current,job,snapshot,url,live);
  }finally{recovering=undefined;}
+}
+// Stop can arrive at any await while a page is being loaded. The page has no adapter then, so the cancel sent by
+// interrupt() is lost: check again before every step and never send the prompt after a stop.
+const stillWanted=(current:Binding)=>()=>{if(binding?.id!==current.id||stopping)throw new Error('Stopped during page recovery; no prompt was sent [CANCELLED]');};
+const placeOf=(current:Binding,job:any):ChatPlace=>({frame_origin:current.frameOrigin??'',launcher:typeof job.adapter?.launcher==='string'?job.adapter.launcher:''});
+// The page is a new document with the adapter in its chat: remember it, then send the request there. The adapter
+// proves that nothing of the earlier conversations came back before it types anything.
+async function deliverFresh(current:Binding,job:any,snapshot:any,url:string,live:()=>void){
+ await chrome.storage.session.set({binding:current});
+ // A stop during the write above must not leave this binding behind for the next worker start.
+ if(binding?.id!==current.id||stopping){await chrome.storage.session.remove('binding');live();}
+ return await chrome.tabs.sendMessage(current.tab,{type:'request',job:{...job,target:url,after_navigation:priorConversations(snapshot)}},to(current));
+}
+// A chatbot without a New chat control: every fresh conversation starts by loading its page again.
+async function deliverAfterReload(current:Binding,job:any,snapshot:any){
+ const live=stillWanted(current),ledgerKey='hydra-request-'+job.id;
+ if((await chrome.storage.local.get(ledgerKey))[ledgerKey])throw new Error('Delivery uncertain after navigation; request will not be replayed [DELIVERY_UNCERTAIN]');
+ const state=await chrome.tabs.sendMessage(current.tab,{type:'before-reload',adapter:job.adapter,target:current.target},to(current)).catch(()=>undefined);
+ live();
+ if(state?.draft)throw new Error('Existing user draft; refusing to reload the page over it. No prompt was sent [DRAFT_PRESENT]');
+ const place=await reloadChat({tabId:current.tab,target:current.target,place:placeOf(current,job),visitor:job.adapter?.reset_by==='visitor',live});
+ current.pageId=place.pageId;
+ if(place.frameId!==undefined)current.frameId=place.frameId;
+ return await deliverFresh(current,job,snapshot,place.url,live);
+}
+// To save memory Chrome unloads tabs that nobody looks at, and with the tab the chat. Not while a scan runs in it.
+async function keepLoaded(b:Binding,on:boolean){
+ try{
+  if(on){if((await chrome.tabs.get(b.tab)).autoDiscardable){b.pinned=true;await chrome.tabs.update(b.tab,{autoDiscardable:false});}}
+  else if(b.pinned)await chrome.tabs.update(b.tab,{autoDiscardable:true});
+ }catch{/* the tab is gone, or this browser cannot do it */}
 }
 // A scan that ended remotely (dashboard stop, emergency stop, runtime budget) must also stop the page work in flight.
 async function settle(current:Binding){
+ void keepLoaded(current,false);
  if(inflight)await chrome.tabs.sendMessage(current.tab,{type:'cancel'}).catch(()=>{});
  inflight=undefined;
  const all=await chrome.storage.session.get(null).catch(()=>({} as Record<string,unknown>));
@@ -132,6 +164,7 @@ async function interrupt(reason:string,expectedId?:string,action:'interrupt'|'st
   await chrome.storage.session.set({scan:{id:current.id,status},recovery:reason+' The extension could not save this scan\'s state. [STORAGE_FAILED]'}).catch(()=>{});
  }finally{
   if(binding?.id===current.id)binding=undefined;
+  void keepLoaded(current,false);
   await chrome.storage.session.remove('binding').catch(()=>{});
   stopping=false;
  }
@@ -148,6 +181,26 @@ function refusedReply(requestId:string,response:any,status:number){
   submitted:true,phase:'captured',refused_status:status,
   ...(typeof metadata.conversation==='string'?{conversation:metadata.conversation.slice(0,200)}:{}),
   ...(typeof metadata.completion==='string'?{completion:metadata.completion.slice(0,60)}:{})}};
+}
+// Some chatbots stop in the middle of a reply when nobody can see their tab: Chrome draws no frames there. The page
+// script says when a request stands still like that. The scan pauses, so the message is not lost to a time limit, and
+// goes on by itself once the chatbot is in view, or when the reply comes after all. Where the setup saw that the site
+// draws its replies in frames, a message is not even sent before: some sites never catch up with one.
+const inView=async(b:Binding):Promise<boolean|undefined>=>chrome.tabs.sendMessage(b.tab,{type:'in-view'},to(b)).then(r=>r?.visible,()=>undefined);
+const scanStatus=async()=>(await chrome.storage.session.get('scan')).scan?.status;
+let standing='';
+async function pauseUntilInView(current:Binding){
+ if(standing===current.id)return;standing=current.id;
+ try{
+  const request=inflight;
+  // Not when the operator paused it: then it stays paused until they resume it.
+  if(await scanStatus()!=='running'||!await api('/api/scans/'+current.id+'/pause',{reason:'The chatbot is not in view'}).then(()=>true,()=>false))return;
+  for(let paused=false,began=Date.now();binding?.id===current.id&&!stopping;){
+   await new Promise(r=>setTimeout(r,500));
+   if(await scanStatus()==='paused')paused=true;else if(paused||Date.now()-began>5000)return; // resumed by the operator, or over
+   if(inflight!==request||await inView(current)){await api('/api/scans/'+current.id+'/resume',{}).catch(()=>{});return;}
+  }
+ }finally{standing='';}
 }
 async function handle(snapshot:any,events:any[]){
  if(!binding||stopping||snapshot.id!==binding.id)return;
@@ -166,13 +219,19 @@ async function handle(snapshot:any,events:any[]){
  try{
   const tab=await chrome.tabs.get(current.tab);
   if(!tab.url||new URL(tab.url).origin!==new URL(current.target).origin)throw new Error('Target left approved origin [ORIGIN_CHANGED]');
+  if(job.adapter?.drawing==='frames'&&!current.answersHidden&&await inView(current)===false&&binding?.id===current.id&&!stopping){
+   handling.delete(job.id); // the resumed scan shows the same request again
+   await chrome.storage.session.set({live:{request_id:job.id,scan_id:current.id,phase:'out-of-view',at:Date.now(),text:'',busy:false,hidden:true,stalled:true}});
+   void pauseUntilInView(current);return;
+  }
   const saved=(await chrome.storage.session.get(key))[key];
   if(saved&&!saved.response)throw new Error('Delivery was interrupted; uncertain requests cannot be repeated [DELIVERY_UNCERTAIN]');
   if(!saved)await chrome.storage.session.set({[key]:{claimed:true}});
   await chrome.storage.session.set({activity:{request_id:job.id,phase:'delivering',started:Date.now()}});
   if(binding?.id!==current.id||stopping)return; // Stop may have arrived during async preparation.
   presence(current);inflight=job.id;
-  const response=saved?.response??await deliver(current,job,snapshot);
+  const response=saved?.response??await deliver(current,current.answersHidden?{...job,answers_hidden:true}:job,snapshot);
+  if(response?.metadata?.answered_hidden)current.answersHidden=true;
   if(inflight===job.id)inflight=undefined;
   if(binding?.id!==current.id||stopping)return; // A cancelled older request cannot affect a newer scan.
   await chrome.storage.session.set({[key]:{response},activity:{request_id:job.id,phase:response?.error?'failed':'captured',finished:Date.now(),
@@ -245,7 +304,8 @@ async function attach(){
   ...(s.frame&&Number.isInteger(s.frame.frameId)&&typeof s.frame.origin==='string'?{frameId:s.frame.frameId,frameOrigin:s.frame.origin}:{})};handling=new Set();
  const current=binding;
  try{current.pageId=(await chrome.tabs.sendMessage(current.tab,{type:'identity'},to(current))).page_id;}catch{await interrupt('Target document unavailable; validate again.',current.id);return;}
- if(binding?.id!==current.id)return;await chrome.storage.session.set({binding});open();
+ await keepLoaded(current,true);
+ if(binding?.id!==current.id){void keepLoaded(current,false);return;}await chrome.storage.session.set({binding});open();
 }
 chrome.runtime.onInstalled.addListener(()=>{
  void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true});
@@ -272,7 +332,7 @@ function acceptProgress(message:any,sender:chrome.runtime.MessageSender){
  try{if(new URL(String(sender.url)).origin!==(binding.frameOrigin||new URL(binding.target).origin))return undefined;}catch{return undefined;}
  const short=(v:unknown,n:number)=>typeof v==='string'?v.slice(0,n):undefined;
  return {request_id:inflight,scan_id:binding.id,phase:message.phase as string,at:Date.now(),text:short(message.text,6010)??'',busy:message.busy===true,
-  input_method:short(message.input_method,20),submit:short(message.submit,10),completion:short(message.completion,60),code:short(message.code,60),hidden:message.hidden===true};
+  input_method:short(message.input_method,20),submit:short(message.submit,10),completion:short(message.completion,60),code:short(message.code,60),hidden:message.hidden===true,stalled:message.stalled===true};
 }
 // A real Enter key press for sites that ignore simulated ones. Only with the optional "debugger" permission,
 // which the operator grants in Settings; only for HYDRA's own content script in a tab whose site the operator
@@ -298,8 +358,13 @@ async function trustedEnter(sender:chrome.runtime.MessageSender):Promise<{ok:boo
  finally{await chrome.debugger.detach(target).catch(()=>{});}
 }
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
- if(message?.type==='progress'){const live=acceptProgress(message,sender);if(live)void chrome.storage.session.set({live});return;}
+ if(message?.type==='progress'){
+  const live=acceptProgress(message,sender);if(!live)return;
+  void chrome.storage.session.set({live});if(live.stalled&&binding)void pauseUntilInView(binding);return;
+ }
  if(message?.type==='trusted-enter'&&sender.tab){void trustedEnter(sender).then(respond);return true;}
+ // The timers of a hidden page are slowed down; this worker's are not (content/wake.ts).
+ if(message?.type==='wake'&&sender.id===chrome.runtime.id&&sender.tab){setTimeout(()=>respond(true),Math.min(5000,Math.max(0,Number(message.ms)||0)));return true;}
  // An extension panel can also be displayed in a tab. Require its exact URL before
  // returning pairing material, regardless of whether Chrome provides sender.tab.
  if(message?.type==='backend-ensure'){

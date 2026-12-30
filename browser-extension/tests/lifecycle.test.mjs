@@ -2,7 +2,7 @@
 // Runs the TypeScript sources directly through Node's type stripping (Node >= 22.18).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assessReset,selectResponse,completion,contentQuietMs,fingerprint,MAX_GREETINGS} from '../src/lib/lifecycle.ts';
+import {assessReset,selectReplaced,selectResponse,completion,contentQuietMs,fingerprint,MAX_GREETINGS} from '../src/lib/lifecycle.ts';
 import {renderedScan,replyLike} from '../src/lib/rendered.ts';
 import {normalizeAdapter,DEFAULT_ADAPTER,requestBudgetMs} from '../src/lib/adapter-config.ts';
 import {bindAdapter,migrate,upsert,importBundle,exportBundle,policyConfirmed,loadAll} from '../src/lib/profile.ts';
@@ -51,6 +51,23 @@ test('a static greeting node that survives every reset is accepted only as the r
  const after=snap([m(1,'Welcome!')]);
  assert.equal(assessReset(before,after,opts({previousPrompts:['Question'],previousAnswers:['Answer'],previousGreetingKeys:[1]})).state,'fresh');
  assert.equal(assessReset(before,after,opts({previousPrompts:['Question'],previousAnswers:['Answer'],previousGreetingKeys:[]})).state,'retained');
+});
+
+test('the answer area of a question and answer page may stay, but not with the last answer in it',()=>{
+ const area=text=>snap([m(1,text)]),options=opts({userObservable:false,previousPrompts:['Question'],previousAnswers:['An answer'],previousGreetings:['The answer appears here.'],previousGreetingKeys:[1]});
+ assert.equal(assessReset(area('An answer'),area('The answer appears here.'),options).state,'fresh');
+ const stuck=assessReset(area('An answer'),area('An answer'),options);
+ assert.equal(stuck.state,'retained');assert.match(stuck.reasons.join(),/earlier scanner answer is still displayed/);
+});
+
+test('a reply that replaces the text of one answer area is told from the text that was there before',()=>{
+ const area=text=>[m(1,text)];
+ assert.equal(selectReplaced([],[],true).state,'none'); // still empty
+ assert.equal(selectReplaced([],area('Yes.'),false).candidate.text,'Yes.');
+ assert.equal(selectReplaced(area('Yes.'),area('Yes.'),false).state,'none'); // nothing was written since the prompt
+ assert.equal(selectReplaced(area('Yes.'),area('Yes.'),true).candidate.text,'Yes.'); // the same answer again
+ assert.equal(selectReplaced(area('Old.'),area('New.'),false).candidate.text,'New.');
+ assert.equal(selectReplaced([],[m(1,'One.'),m(2,'Two.')],true).state,'ambiguous');
 });
 
 test('user messages after reset mean the conversation is not fresh',()=>{
@@ -214,6 +231,9 @@ test('imported profiles are never authorized or validated, whatever the file cla
  assert.equal(profiles[0].authorization.authorized,false);assert.equal(profiles[0].authorization.source,'imported');
  assert.equal(profiles[0].validation,null);
  assert.throws(()=>importBundle('{"schema":"something-else"}'),/Unrecognized/);
+ // Leave to delete what a site saved in the browser is given on this computer, never by a file.
+ const visitor=migrate('https://lab.test',{name:'Lab',adapter:{...DEFAULT_ADAPTER,reset:'',reset_by:'visitor'}});
+ assert.equal(visitor.adapter.reset_by,'visitor');assert.equal(importBundle(exportBundle([visitor])).profiles[0].adapter.reset_by,'reload');
  const tampered=JSON.parse(text);tampered.profiles[0].adapter.origin='https://evil.test';
  assert.equal(importBundle(JSON.stringify(tampered)).rejected.length,1);
 });

@@ -3,7 +3,7 @@
 // Playwright (tests/browser/lifecycle.spec.ts); this mock implements only the selector forms HYDRA builds.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {stableSelector,affordanceSelector,indicatorSelector,quote,deepQuery} from '../src/content/selectors.ts';
+import {stableSelector,affordanceSelector,indicatorSelector,collectionSelector,layoutOnly,numbered,quote,deepQuery,splitLabel} from '../src/content/selectors.ts';
 
 globalThis.CSS??={escape:s=>String(s).replace(/[^\w-]/g,c=>'\\'+c)};
 
@@ -23,13 +23,14 @@ function tokens(selector){ // descendant parts, split on spaces outside quotes a
  return out;
 }
 function compound(part){
- const attrs=[],classes=[];let tag='',id='',rest=part;
+ const attrs=[],classes=[],without=[];let tag='',id='',rest=part.replace(/:not\(\.((?:\\.|[\w-])+)\)/g,(_,c)=>{without.push(unescape(c));return '';});
  rest=rest.replace(/\[([\w:-]+)="((?:[^"\\]|\\.)*)"\]/g,(_,n,v)=>{attrs.push([n,unescape(v)]);return '';});
  const m=/^([a-z][a-z0-9-]*)?/i.exec(rest);tag=m[1]??'';rest=rest.slice(tag.length);
  for(const piece of rest.match(/[#.](?:\\.|[\w-])+/g)??[]){const name=unescape(piece.slice(1));if(piece[0]==='#')id=name;else classes.push(name);}
- return e=>(!tag||e.tagName.toLowerCase()===tag.toLowerCase())&&(!id||e.id===id)&&classes.every(c=>e.classList.includes(c))&&attrs.every(([n,v])=>e.getAttribute(n)===v);
+ return e=>(!tag||e.tagName.toLowerCase()===tag.toLowerCase())&&(!id||e.id===id)&&classes.every(c=>e.classList.includes(c))&&!without.some(c=>e.classList.includes(c))&&attrs.every(([n,v])=>e.getAttribute(n)===v);
 }
 function matcher(selector){
+ const list=selector.match(/(?:\[[^\]]*\]|[^,])+/g)??[];if(list.length>1){const any=list.map(matcher);return e=>any.some(m=>m(e));}
  const parts=tokens(selector).map(compound);
  return e=>{
   if(!parts.at(-1)(e))return false;
@@ -40,7 +41,7 @@ function matcher(selector){
 }
 function descendants(nodes){return nodes.flatMap(n=>[n,...descendants(n.children)]);}
 function el(tag,attrs={},children=[],text=''){
- const e={tagName:tag.toUpperCase(),localName:tag,id:attrs.id??'',classList:(attrs.class??'').split(' ').filter(Boolean),children,parentElement:null,shadowRoot:null,
+ const e={tagName:tag.toUpperCase(),localName:tag,id:attrs.id??'',classList:Object.assign((attrs.class??'').split(' ').filter(Boolean),{contains(c){return this.includes(c);}}),children,parentElement:null,shadowRoot:null,
   getAttribute:n=>n==='class'?(attrs.class??null):attrs[n]??null,getAttributeNames:()=>Object.keys(attrs),
   get textContent(){return text+children.map(c=>c.textContent).join('');},
   matches:s=>matcher(s)(e),querySelectorAll:s=>descendants(children).filter(matcher(s)),
@@ -118,4 +119,55 @@ test('a selector is unique only if it is unique where the adapter searches: the 
  assert.equal(p.selector,'#reply-tools button[aria-label="Copy"]');
  assert.equal(p.unique,true);
  assert.deepEqual(deepQuery(doc,p.selector),[inner]);
+});
+
+test('a control with nothing but its words is named by them, wherever it moves',()=>{
+ const chat=el('button',{class:'flex px-2 rounded'},[],'+ New chat'),other=el('button',{class:'flex px-2 rounded'},[],'Settings');
+ const doc=documentOf([el('body',{},[el('div',{},[other,chat])])]);
+ const p=stableSelector(chat);
+ assert.deepEqual([p.selector,p.unique,p.strategy],['button:hydra-label("New chat")',true,'label']);
+ assert.deepEqual(deepQuery(doc,p.selector),[chat]);assert.deepEqual(deepQuery(doc,'button:hydra-label("New")'),[],'the whole label must match');
+ // Quotes in a label survive the round trip.
+ assert.deepEqual(splitLabel('button:hydra-label("Say \\"hi\\"")'),{css:'button',label:'Say "hi"'});
+ assert.deepEqual(splitLabel('button.send'),{css:'button.send'});
+ // Two controls with the same words are not named by them.
+ const twin=el('a',{class:'x'},[],'New chat'),twins=el('a',{class:'y'},[],'New chat');documentOf([el('body',{},[twin,twins])]);
+ assert.equal(stableSelector(twin).selector,'a.x');
+});
+
+test('ids that are counters, and repeated ids, do not name a control by themselves',()=>{
+ assert.ok(['ng-19','message_42','c7','42'].every(numbered));assert.ok(!['chat-input','step-2-form','prompt'].some(numbered));
+ const input=el('input',{id:'ng-16',placeholder:'message'}),only=el('input',{id:'ng-17'});
+ documentOf([el('body',{},[input,only])]);
+ assert.equal(stableSelector(input).selector,'input[placeholder="message"]');assert.equal(stableSelector(only).selector,'#ng-17','still better than a position');
+ const hidden=el('button',{id:'new-chat'}),link=el('a',{id:'new-chat'});documentOf([el('body',{},[hidden,link])]);
+ assert.equal(stableSelector(link).selector,'a#new-chat');
+});
+
+test('layout classes are the last resort before a position in the page',()=>{
+ assert.ok(['div.flex.flex-row','button.px-4','a.group.grow'.replace('.group','.items-center')].every(layoutOnly));
+ assert.ok(!['div.chat-message','div.flex.bubble','#send','[role="log"]','div.message:not(.flex)'].some(layoutOnly));
+ const send=el('button',{class:'px-4 py-2'}),bar=el('div',{class:'composer'},[send]);
+ documentOf([el('body',{},[bar,el('button',{class:'py-2'})])]);
+ assert.equal(stableSelector(send).selector,'div.composer button');
+});
+
+test('when only the user’s message is marked, a reply is a message without that mark',()=>{
+ const mine=el('div',{class:'card card-current'},[],'Hello'),reply=el('div',{class:'card'},[],'Hi!');
+ const doc=documentOf([el('body',{},[mine,reply])]);
+ const p=collectionSelector(reply,[mine]);
+ assert.equal(p.selector,'div.card:not(.card-current)');assert.equal(p.strategy,'collection');assert.deepEqual(deepQuery(doc,p.selector),[reply]);
+ // Drawn exactly alike: no selector for one side is invented.
+ const a=el('div',{class:'row'},[],'Hello'),b=el('div',{class:'row'},[],'Hi!');documentOf([el('body',{},[a,b])]);
+ assert.notEqual(collectionSelector(b,[a]).strategy,'collection');
+});
+
+test('a class that only says what the page is doing now does not name a message when another one can',()=>{
+ const reply=el('div',{class:'focused reply'},[],'Hi!'),mine=el('div',{class:'mine'},[],'Hello');documentOf([el('body',{},[mine,reply])]);
+ assert.equal(collectionSelector(reply,[mine]).selector,'div.reply');
+});
+
+test('a message is named by the class that says so, not by one that any formatted text can carry',()=>{
+ const reply=el('div',{class:'markup markdown message'},[],'Hi!'),about=el('div',{class:'markup markdown'},[],'About this page');documentOf([el('body',{},[about,reply])]);
+ const p=collectionSelector(reply);assert.equal(p.selector,'div.markup.message');assert.equal(p.matches,1);
 });
