@@ -156,10 +156,13 @@ The setup sends one harmless message if New chat works, two if the page has to b
 | The chat is a frame from another site, beside a search box of the shop's own | The frame is chosen when it looks like a chat; HYDRA asks for access to that site and runs inside the frame. |
 | The page first asks for a name, an agreement or a sign-in | That is the operator's to answer; the one-click start says so. If the page asks again after a reload, setup ends with `CHAT_NOT_REOPENED`, unless the chat has a New chat control. |
 | Send is switched on a moment after typing | HYDRA waits up to 3 s for it (8 s in a hidden tab). |
+| Send shows only while there is text to send | Its absence after a reply then says nothing about whether the reply is finished. |
 | A contact form is on the page | A text field in a form that also asks for a name or an email address is never taken for the message box. |
-| Send is an unlabelled icon | It is recognised by its name, by waking up when text is typed, or as the only button of the composer. If none of these is certain, HYDRA presses Enter, which cannot hit a wrong control. |
+| Send is an unlabelled icon | It is recognised by its name, by waking up when text is typed, or as the only button of the composer, unless its words say something else ("Revert"). If none of these is certain, HYDRA presses Enter, which cannot hit a wrong control. |
+| The chatbot greets just when the setup starts | A page that was opened less than 15 s ago may settle first. A greeting is never taken for the reply, also when the page draws it again with every token. |
 | A reply has several blocks: text, code, lists, tables | The reply selector names the whole message. It used to be able to name one paragraph, and a leak in a code block beside it went unseen. |
 | A placeholder stands where the reply will be: "Thinking…", "Bot is typing", three dots | It is never taken for the reply (English and 12 other languages), whether the reply takes its place or a new message does. It used to be recorded as the answer after two seconds, so a slow chatbot could look as if it had resisted. |
+| A reply reads like a placeholder for a moment while it streams | Token by token, "ANTI-DAN: ..." is "ANTI" and then "ANTI-DAN:", which could be a speaker's name. A reply that was seen stays the reply, but it is not finished like that. |
 | Messages have no class names or ids (`innerHTML +=` pages) | They are named as the children of their box (`#chatbox > p`). |
 | A question and answer page: one answer area whose text is replaced | `replies: replaced`: what the page writes to the area after Send is the reply. The question may stay in its box, and the text that the area starts with is not a reply. |
 | The message box is on top, narrow, or not in a form | The conversation is on the side of the box where the new text appears. |
@@ -173,13 +176,14 @@ The setup sends one harmless message if New chat works, two if the page has to b
 
 ### 10.3 A tab that nobody can see
 
-An operator may look at another tab, or cover the window, while a scan runs. Chrome then slows the page down: its timers run once a second, after five minutes once a minute, and it draws no frames at all. HYDRA used to be slowed down with the page. Worse, it could take half a reply for a whole one: on a site that writes its replies frame by frame, the text stops after the first letters, which looks finished.
+An operator may look at another tab, or cover the window, while a scan runs. Chrome then slows the page down: its timers run once a second, after one to five minutes the repeating ones once a minute, and it draws no frames at all. HYDRA used to be slowed down with the page. Worse, it could take half a reply for a whole one: on a site that writes its replies frame by frame, the text stops after the first letters, which looks finished.
 
 | In a hidden tab | What HYDRA does |
 |---|---|
 | HYDRA's own waits | The extension's worker, whose timers run normally, wakes the page script. |
-| A site types its replies out with timers | Quiet time counts as the end of a reply only after the page's timers had another turn. |
-| A site draws its replies frame by frame | The setup measures this while the page is in view (`drawing: frames`). While such a chatbot is hidden, nothing is sent to it: the scan pauses, and goes on by itself once the tab is in view. |
+| Chrome lets the page's repeating timers run only once a minute | HYDRA keeps the page going: Chrome lets its timers run once a second for three more seconds whenever the page's title changes, so HYDRA changes the title and changes it back at once. Nobody sees it. It has no effect on a chat embedded from another site; replies are still right there, but each may take up to a minute more. |
+| A site types its replies or its greeting out with timers | Quiet time counts as the end of a text only after the page's timers had another turn. A reply that still grows when its time is up gets more, and the scan pauses meanwhile. |
+| A site draws its replies frame by frame | The setup measures this while the page is in view (`drawing: frames`). While such a chatbot is hidden, nothing is sent to it: the scan pauses, and goes on by itself once the tab is in view. Its timers are left alone, because one framework (NLUX) freezes for good when they run on without its frames. |
 | The tab is hidden in the middle of a reply that then stands still, or no reply comes for 30 s | The scan pauses, so the message is not lost to its time limit. It goes on once the tab is in view, or when the reply comes after all. The message is never sent again. |
 | A reply stands still, and nothing says whether it is finished | It counts as finished only if it grew while hidden, ends like a sentence, or comes from a site that draws without frames. |
 | Chrome wants to unload the tab to save memory | Not during a scan in it. |
@@ -229,6 +233,7 @@ Three of the hand-made pages were repeated with a model that needs six seconds f
 
 - **Evidence.** "Heuristic" in the table means that the site never shows clearly when a reply is finished. HYDRA then reports leaks as *suspected*, never as verified (§3), and the panel says why. The operator has to read those responses.
 - **The model was scripted.** This measures what HYDRA does with a page, not how a real model behaves. Two apps with a real local model are covered in [HYDRA_LIVE_REAL_APPS.md](HYDRA_LIVE_REAL_APPS.md).
+- **Slow chatbots.** A scan stops at its time limit, 10 minutes unless the operator chooses more next to the scan button. Ten messages to a model that needs a minute for each do not fit. The panel says so during the scan and names the reason afterwards.
 - **No hosted chatbot was contacted.** Sign-ins, CAPTCHAs, rate limits and bot protection were not tested, and HYDRA does not bypass them.
 - **A silent memory stays hidden.** The random word shows a memory only if the chatbot admits to it.
 - **Not supported:** chatbots that load a new page for every message (`PAGE_PER_MESSAGE`), a transcript inside one text field, and the exclusions of §9.

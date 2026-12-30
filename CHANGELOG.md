@@ -45,13 +45,20 @@ starts with the repository stabilization work.
 - HYDRA Live could take half a reply for a whole one while the chatbot's tab was hidden: some sites write their
   replies frame by frame, and Chrome draws no frames for a hidden tab. A leak in the missing half was not seen. HYDRA
   now waits for the tab or pauses. If a scan ran in the background, look for replies that stop in mid-sentence.
-- HYDRA Live scans no longer crawl in a hidden or covered tab. After five minutes there Chrome let HYDRA look at the
-  page only once a minute, so a message took about two minutes.
+- HYDRA Live scans no longer crawl in a hidden or covered tab. After one to five minutes there Chrome lets the
+  repeating timers of a page run only once a minute: a message took about two minutes, and a site that types its
+  replies out did not finish one. HYDRA now keeps the page going.
 - A message limit or an error of the website ("You've reached your message limit", "Something went wrong") no longer
   counts as a chatbot that resisted. Two limit notices in a row end the scan with that reason.
 - One message without an answer no longer ends a HYDRA Live scan. The next test runs, and the panel says how many got
   no answer. Two in a row still end it.
 - HYDRA Live waits for a Send button that is switched on a moment after typing, instead of failing with `SEND_DISABLED`.
+  Where Send shows only while there is text to send and nothing shows that the chatbot is busy, a reply no longer
+  waits for its whole time limit and then counts as unfinished.
+- HYDRA Live setup no longer takes a greeting that arrives at the same moment for the reply, and no longer clicks the
+  only button beside the message box when its words say something else ("Revert").
+- A scan that reached its time limit says so, with the time each message took, in **Activity**, **Results**, the Live
+  Demo and the dashboard. It said "open Activity for the reason", and Activity showed none.
 - A scan that failed during its PyRIT part shows what went wrong on the website instead of "Unexpected error".
 - HYDRA Live no longer discards replies of several paragraphs as `GENERATION_INTERRUPTED` when greetings are
   "allowed" and none was seen, which is the default for a manual setup.
@@ -63,6 +70,8 @@ starts with the repository stabilization work.
   message only to the frame that holds the chat.
 - The automatic backend helper no longer exits at once when the browser has no error stream to pass on.
 - On Windows with Python 3.10, stopping a run could wait until the running scanner had finished by itself.
+- The local model server and the budget gateway answer a refused request only after its body has arrived. On Windows the
+  client saw an aborted connection instead of the reason.
 - The manually started backend no longer prints a line per request. On Windows, selecting text in its console paused
   it, and with it the scan.
 - Thirteen audit rounds on 2026-12-29 (about 190 findings): rendered-output scoring, HYDRA Live pause, stop and
@@ -153,6 +162,8 @@ starts with the repository stabilization work.
 - HYDRA Live: websites that recognise a returning visitor can be scanned as a new visitor each time. This deletes what
   the website saved in this browser, so HYDRA offers it only when nothing else works and asks for each site.
 - HYDRA Live says when the chatbot's tab is hidden and brings it back with **Show the chatbot**.
+- HYDRA Live: the time limit of the combined scan is chosen next to its button: 10 minutes as before, or 20, 40 or 60 for
+  a slow chatbot. The panel says so while a scan is too slow to finish in time.
 - HYDRA Live: when no chat is open, or it first asks for a name, an agreement or a sign-in, the one-click start says so.
   **Results** lists verified and suspected findings first, in plain words.
 - HYDRA Live: **Forget it and detect again** for a website that changed, and the panel reconnects by itself when its
