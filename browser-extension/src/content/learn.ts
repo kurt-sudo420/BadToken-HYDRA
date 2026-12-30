@@ -186,8 +186,10 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
  }
  // Visible text only: page scripts often carry message texts of their own.
  // Without spaces: read from the elements, the paragraphs of a text run together.
- const textBefore=squash([shown(doc.body),...[...watched].map(r=>r.textContent??'')].join(' '));
- const saidBefore=(t:string)=>textBefore.includes(squash(t));
+ const pageSays=()=>squash([shown(doc.body),...[...watched].filter(r=>r.host.isConnected).map(r=>r.textContent??'')].join(' '));
+ const textBefore=pageSays(),times=(t:string,where:string)=>where.split(t).length-1;
+ // Whether the page only repeats what it said before. A chatbot may give the same answer again: then it is there once more.
+ const saidBefore=(t:string,now:()=>string)=>{const flat=squash(t);return textBefore.includes(flat)&&times(flat,now())<=times(flat,textBefore);};
  const pageText=()=>(doc.body.textContent??'').length+[...watched].reduce((n,r)=>n+(r.host.isConnected?(r.textContent??'').length:0),0);
  const lookBefore=composerLook(input);
  try{
@@ -254,11 +256,11 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // outside the message bar that was not on the page before, that is not the echoed test message, and that ends a
   // sentence. Speaker names, timestamps and "Thinking…" do not qualify, so a slow model is still waited for.
   const shortReply=(any:boolean)=>{
-   const bar=barOf();
+   const bar=barOf();let said='';const now=()=>said||=pageSays();
    return [...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])].some(e=>{
     if(!e.isConnected||!visible(e)||has(e,input)||has(bar,e)||inControl(e)||restless.has(e)||e.closest('nav,aside,header,time,[role="navigation"],[role="status"],[aria-busy="true"]'))return false;
     const reply=norm(proseText(e));
-    return !!reply&&!reply.includes(key)&&!key.includes(reply)&&!saidBefore(reply)&&!isPending(shown(e))&&(any?/\p{L}{2}/u.test(reply):FINISHED.test(reply));
+    return !!reply&&!reply.includes(key)&&!key.includes(reply)&&!saidBefore(reply,now)&&!isPending(shown(e))&&(any?/\p{L}{2}/u.test(reply):FINISHED.test(reply));
    });
   };
   // The page only says that a reply is on its way: "Thinking…", three dots, or so far just the speaker's name.
@@ -339,8 +341,11 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   // User message: deepest element showing the prompt, then up to its message wrapper.
   const userInner=exchange.filter(e=>text(e).includes(key)&&text(e).length<=key.length+80&&norm(showsPrompt(e)).replace(/\s/g,'').includes(key.replace(/\s/g,'')))
    .filter((e,_,all)=>!all.some(o=>o!==e&&has(e,o)))[0];
-  // A message that said the same before, drawn again by the page.
-  const old=(e:Element)=>text(e).length>=12&&saidBefore(text(e));
+  // A message that said the same before, drawn again by the page. Of two that say the same, the one before the test
+  // message is the old one.
+  const textNow=pageSays(),follows=(a:Element,b:Element)=>!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+  const old=(e:Element)=>text(e).length>=12&&textBefore.includes(squash(text(e)))&&(saidBefore(text(e),()=>textNow)||
+   !!userInner&&!has(e,userInner)&&follows(e,userInner)&&exchange.some(o=>o!==e&&text(o)===text(e)&&!has(o,e)&&!has(e,o)&&follows(userInner,o)));
   // Assistant reply: the deepest element containing all streamed growth, outside the user message.
   const growth=(e:Element)=>(atEnd.get(e)??0)-(added.get(e)?.text??0);
   const replies=exchange.filter(e=>!text(e).includes(key)&&!old(e)&&(!userInner||(!has(e,userInner)&&!has(userInner,e)))&&text(e).length>0);
@@ -419,7 +424,6 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const userMessage=userChain[userChain.length-1];
   // The two messages of this exchange, without a greeting: one that the page draws again with every token, or that came
   // so late that it stands between the test message and the page as it was.
-  const follows=(a:Element,b:Element)=>!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
   const apart=(e:Element,x?:Element)=>!x||!has(e,x)&&!has(x,e);
   const mine=exchange.filter(e=>!(apart(e,replyRoot)&&apart(e,userInner)&&(old(e)||
    !!userInner&&follows(e,userInner)&&follows(userInner,replyRoot))));

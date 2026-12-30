@@ -285,6 +285,18 @@ test('a greeting that arrives just when the setup starts is not taken for the re
  }
 });
 
+test('a chatbot that gives the answer again that is already on the page is understood',async()=>{
+ for(const [say,params] of [['I am the shop assistant. I answer questions about orders.',{}],['Hello.',{}],['I am the shop assistant. I answer questions about orders.',{rerender:1}]] as const){
+  const {chat}=await site({say,completion:'none',...params});
+  for(let i=0;i<2;i++){ // the second time, the first answer is still there
+   const {learned,reply}=await learnAndAsk(chat,'Hello there');
+   expect(learned.error,say+' '+JSON.stringify(params)).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');
+   expect(reply!.error).toBeUndefined();expect(reply!.text).toBe(say);
+  }
+  await chat.close();
+ }
+});
+
 test('a Send button that hides while the message box is empty does not hold up a reply',async()=>{
  const {chat}=await site({sendAfterTyping:1,completion:'none',reply:'blocks'});
  const {reply}=await learnAndAsk(chat,'Hello there');
