@@ -63,6 +63,12 @@ test('an answer area that is used again starts anew, with a shorter answer too',
  texts.note('area','We open at nine');assert.equal(texts.restless('area'),false,'drawn again at the end');
 });
 
+test('a text that was exchanged is told from one that streamed',()=>{
+ const {texts,play}=setup();texts.send();play('quote',['Fast delivery. Thanks!'],300);play('reply',typed('I am a bot.'),40);
+ assert.deepEqual([texts.exchanged('quote'),texts.exchanged('reply'),texts.exchanged('other')],[true,false,false]);
+ play('quote',['Great boots!'],2600);assert.equal(texts.exchanged('quote'),true);
+});
+
 test('what arrives while the page loads is forgotten, what goes on by itself is not',()=>{
  const {texts,play}=setup();play('list',['Hi','Hi, how can I help?'],300);play('clock',clock(1,4),1000);texts.settle();
  assert.deepEqual(texts.nodes(),['clock']);

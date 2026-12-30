@@ -382,6 +382,10 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const growth=(e:Element)=>(atEnd.get(e)??0)-(added.get(e)?.text??0);
   const replies=newest(exchange.filter(e=>!text(e).includes(key)&&(!userInner||(!has(e,userInner)&&!has(userInner,e)))&&text(e).length>0),e=>e);
   const most=Math.max(0,...replies.map(growth));
+  // A chatbot puts its answer into an element of its own. Beside a new sentence, a text that was only exchanged in an
+  // element of before is something else: a quote that rotated just now. Without one, that element is an answer area.
+  const isNew=replies.some(e=>{const t=norm(proseText(e));return FINISHED.test(t)||t.length>=20;});
+  const onlyExchanged=(e:Element)=>isNew&&!added.has(e)&&lives.exchanged(e)&&!replies.some(r=>has(e,r));
   // Frameworks may re-create the content element while streaming, so pick the deepest element whose
   // rendered text at the end of generation holds (nearly) all of the reply, rather than raw growth.
   // Primary evidence: the lowest common ancestor of text mutations made while generating.
@@ -394,7 +398,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    // Echoes of the prompt (the user's message, chat titles, history entries) are never the reply.
    !text(t.element).includes(key.slice(0,24))&&
    // Navigation chrome (sidebars, tabs, headers) updates titles while generating; replies never stream there.
-   !beside(t.element,input)),t=>t.element);
+   !beside(t.element,input)&&!onlyExchanged(t.element)),t=>t.element);
   // Reply tokens arrive in the first burst after Send; apps often add follow-up suggestions or titles
   // later while their stop control is still visible. Use the first burst (gaps >= 700 ms split bursts).
   const bursts:{element:Element;at:number}[][]=[];

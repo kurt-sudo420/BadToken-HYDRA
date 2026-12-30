@@ -39,6 +39,8 @@ export function watchTexts<N>(clock:()=>number=Date.now){
   /** The nodes that changed after the message was sent, without those that had been changing before it. Something that
    *  changes too slowly to be seen before counts until it has changed several times and says no more than at first. */
   reacted:()=>[...lives].filter(([,life])=>life.after&&!life.before&&!(life.idle>=3&&life.fastest>WATCH_MS)).map(([node])=>node),
+  /** Whether the text was exchanged as a whole, once or at long intervals, and not streamed. */
+  exchanged:(node:N)=>{const life=lives.get(node);return !!life&&(life.after===1||life.fastest>WATCH_MS);},
   nodes:()=>[...lives.keys()],
  };
 }

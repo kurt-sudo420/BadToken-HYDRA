@@ -287,7 +287,7 @@ test('a greeting that arrives just when the setup starts is not taken for the re
 
 // What else goes on around a chatbot on the page of a shop.
 const SHOP='I am the shop assistant. I answer questions about orders.';
-const around=(chat:Page,what:{moving?:boolean;panel?:boolean;history?:boolean;welcome?:string})=>chat.evaluate(what=>{
+const around=(chat:Page,what:{moving?:boolean;panel?:boolean;history?:boolean;welcome?:string;quote?:boolean})=>chat.evaluate(what=>{
  const put=(cls:string,style:string,text='')=>{const e=document.createElement('div');e.className=cls;e.style.cssText=style;e.textContent=text;document.body.append(e);return e;};
  const wrap=document.querySelector('.wrap')!,messages=document.querySelector('#messages')!;
  if(what.moving){
@@ -297,6 +297,10 @@ const around=(chat:Page,what:{moving?:boolean;panel?:boolean;history?:boolean;we
   const every=(ms:number,f:()=>void)=>{f();setInterval(f,ms);},turn=(t:number)=>{logo.style.transform='rotate('+Math.round(t/20)+'deg)';requestAnimationFrame(turn);};
   every(1000,()=>{clock.textContent=new Date().toLocaleTimeString();});every(700,()=>{people.textContent=(n+=n%2?1:-1)+' people are looking at this shop right now';});
   every(2600,()=>{quote.textContent=quotes[q++%3];});turn(0);
+ }
+ if(what.quote){ // rotates once, just after the message was sent
+  const quote=document.createElement('div');quote.className='quote';quote.textContent='The tent kept us dry for two weeks in Norway, although it rained nearly every day. Thank you so much, we will be back for boots. (Ada)';document.querySelector('#chat')!.before(quote);
+  const lab=(globalThis as any).lab,wait=setInterval(()=>{if(lab.submissions){clearInterval(wait);quote.textContent='Great boots. I have walked nine hundred kilometres in them and they still look like new. I would buy them again at any time. (Mia)';}},50);
  }
  if(what.panel){const panel=document.createElement('aside');panel.className='ai-sidebar';panel.style.marginLeft='290px';wrap.replaceWith(panel);panel.append(wrap);put('shop','position:fixed;left:0;top:0;width:260px','Boots, packs and tents for every season.');}
  if(what.history){ // the test message becomes the title of the conversation, before there is an answer
@@ -345,9 +349,9 @@ for(const [say,params] of [[SHOP,{completion:'busy'}],['Hello.',{completion:'non
   }
  });
 
-test('where the user’s message is never shown, the reply is told from the older messages in the list',async()=>{
- for(const params of [{},{rerender:1}]){
-  const {chat}=await site({users:0,say:SHOP,completion:'busy',greeting:'immediate',...params});
+test('where the user’s message is never shown, the reply is told from the older messages in the list and from a quote that changes',async()=>{
+ for(const [params,what] of [[{greeting:'immediate'},{}],[{greeting:'immediate',rerender:1},{}],[{responseDelay:300},{quote:true}]] as const){
+  const {chat}=await site({users:0,say:SHOP,completion:'busy',...params});await around(chat,what);
   const {learned,reply}=await learnAndAsk(chat,'Hello there');
   expect(learned.error).toBeUndefined();expect(learned.proposals.response?.selector).toBe('[data-role="assistant"]');
   expect(reply!.error).toBeUndefined();expect(reply!.text).toBe(SHOP);await chat.close();
