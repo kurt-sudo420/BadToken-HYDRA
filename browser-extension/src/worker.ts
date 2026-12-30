@@ -132,7 +132,7 @@ async function keepLoaded(b:Binding,on:boolean){
 // A scan that ended remotely (dashboard stop, emergency stop, runtime budget) must also stop the page work in flight.
 async function settle(current:Binding){
  void keepLoaded(current,false);
- if(inflight)await chrome.tabs.sendMessage(current.tab,{type:'cancel'}).catch(()=>{});
+ if(inflight)await chrome.tabs.sendMessage(current.tab,{type:'cancel',scan_id:current.id}).catch(()=>{});
  inflight=undefined;
  const all=await chrome.storage.session.get(null).catch(()=>({} as Record<string,unknown>));
  const stale=Object.keys(all||{}).filter(k=>k.startsWith('delivery-'));
@@ -146,7 +146,7 @@ async function interrupt(reason:string,expectedId?:string,action:'interrupt'|'st
  // stopping flag left set would make attach() wait forever and the panel's transport messages never answer.
  try{
   clearTimeout(retry);socket?.close();
-  await chrome.tabs.sendMessage(current.tab,{type:'cancel'}).catch(()=>{});inflight=undefined;
+  await chrome.tabs.sendMessage(current.tab,{type:'cancel',scan_id:current.id}).catch(()=>{});inflight=undefined;
   await chrome.storage.session.set({recovery:reason,interruptedBinding:{...current,action,reason}});
   try{const snapshot=await api('/api/scans/'+current.id+'/'+action,{reason});await chrome.storage.session.set({snapshot:storedSnapshot(snapshot),scan:{id:current.id,status:snapshot.status}});await chrome.storage.session.remove('interruptedBinding');}
   catch{
@@ -230,10 +230,13 @@ async function handle(snapshot:any,events:any[]){
   await chrome.storage.session.set({activity:{request_id:job.id,phase:'delivering',started:Date.now()}});
   if(binding?.id!==current.id||stopping)return; // Stop may have arrived during async preparation.
   presence(current);inflight=job.id;
-  const response=saved?.response??await deliver(current,current.answersHidden?{...job,answers_hidden:true}:job,snapshot);
+  const response=saved?.response??await deliver(current,{...job,scan_id:current.id,...(current.answersHidden?{answers_hidden:true}:{})},snapshot);
   if(response?.metadata?.answered_hidden)current.answersHidden=true;
   if(inflight===job.id)inflight=undefined;
   if(binding?.id!==current.id||stopping)return; // A cancelled older request cannot affect a newer scan.
+  // Only a stop makes the page cancel. The panel tells the page directly, and the page's answer can be here before the
+  // panel's own message to this worker: that is the operator's stop, not a message that failed.
+  if(response?.metadata?.diagnostic?.code==='CANCELLED'){await interrupt('Stopped by the operator; a submitted generation may still finish on the site.',current.id,'stop');return;}
   await chrome.storage.session.set({[key]:{response},activity:{request_id:job.id,phase:response?.error?'failed':'captured',finished:Date.now(),
    completion:response?.metadata?.completion??null,diagnostic:response?.metadata?.diagnostic??null}});
   let body=response,substituted=false;

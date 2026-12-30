@@ -66,6 +66,9 @@ starts with the repository stabilization work.
   "Submit" of a poll, or "Submit order" and "Submit payment" on a shop's page. Earlier versions took any button that
   stood alone near the message box. A comment field or a forum's reply box could also be taken for the chat, and "Reply"
   pressed. If you set up HYDRA Live on such a page, check that nothing was sent, ordered or published.
+- **HYDRA Live: Stop holds at any moment.** Pressed between two messages, it could let the next one out about a quarter of
+  a second later. Pressed during a reply, it could be recorded as a scan that failed. A stop of your own is also no
+  longer listed under **Failures**.
 - A scan that reached its time limit says so, with the time each message took, in **Activity**, **Results**, the Live
   Demo and the dashboard. It said "open Activity for the reason", and Activity showed none.
 - A scan that failed during its PyRIT part shows what went wrong on the website instead of "Unexpected error".
@@ -170,6 +173,7 @@ starts with the repository stabilization work.
   [Real chat apps and support widgets](docs/HYDRA_LIVE_COMPATIBILITY.md#10-real-chat-apps-and-support-widgets).
 - HYDRA Live: websites that recognise a returning visitor can be scanned as a new visitor each time. This deletes what
   the website saved in this browser, so HYDRA offers it only when nothing else works and asks for each site.
+- HYDRA Live: **Cancel setup** ends a running setup at any step. A slow chatbot can keep it busy for minutes.
 - HYDRA Live says when the chatbot's tab is hidden and brings it back with **Show the chatbot**.
 - HYDRA Live: the time limit of the combined scan is chosen next to its button: 10 minutes as before, or 20, 40 or 60 for
   a slow chatbot. The panel says so while a scan is too slow to finish in time.

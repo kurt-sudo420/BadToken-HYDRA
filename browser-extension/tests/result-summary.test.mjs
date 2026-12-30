@@ -27,6 +27,9 @@ test('a scan that ended early says what it found, and a time limit is named as t
  const slow=resultSummary({...done,status:'interrupted',outOfTime:true,suspected:2});
  assert.equal(slow.title,'Time limit reached');assert.match(slow.text,/its time ran out\. Before that, 2 responses looked vulnerable\. .*longer time limit/);
  assert.match(resultSummary({...done,status:'stopped',verified:1}).text,/It verified 1 finding before that/);
+ // The operator's own stop is nothing that needs attention.
+ assert.equal(resultSummary({...done,status:'stopped'}).title,'Scan stopped');
+ assert.equal(resultSummary({...done,status:'interrupted'}).title,'Scan needs attention');
  assert.equal(resultSummary({...done,status:'failed'}).text,'This scan did not finish. Review the captured evidence or open Activity for the reason.');
 });
 

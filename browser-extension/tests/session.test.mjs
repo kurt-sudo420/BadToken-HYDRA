@@ -57,7 +57,7 @@ test('emergency stop drops the worker transport before anything that can wait on
  const body=panel.slice(panel.indexOf('async function emergencyStop('));
  const end=body.indexOf('\n }\n');
  const stop=body.slice(0,end);
- const transport=stop.indexOf("type:'transport-stop'"),page=stop.indexOf("{type:'cancel'}"),backend=stop.indexOf("/stop',");
+ const transport=stop.indexOf("type:'transport-stop'"),page=stop.indexOf("{type:'cancel',scan_id:scan?.id}"),backend=stop.indexOf("/stop',");
  assert.ok(transport>0&&page>0&&backend>0,'all three steps are present');
  assert.ok(transport<page&&transport<backend,'transport-stop is sent first');
  assert.doesNotMatch(stop.slice(0,transport),/await /,'nothing is awaited before it');

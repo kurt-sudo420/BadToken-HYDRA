@@ -24,6 +24,7 @@ function summary(o:Outcome):{title:string;text:string} {
   // What it found before it ended counts all the same.
   const found=o.verified?' It verified '+count(o.verified,'finding')+' before that.':o.suspected?' Before that, '+count(o.suspected,'response')+' looked vulnerable.':'';
   return o.outOfTime?{title:'Time limit reached',text:'This scan did not finish: its time ran out.'+found+' To send every test, choose a longer time limit under Website scans and scan again.'}:
+   o.status==='stopped'?{title:'Scan stopped',text:'This scan was stopped before all tests were sent.'+found+' What was collected until then is saved under Evidence.'}:
    {title:'Scan needs attention',text:'This scan did not finish.'+found+' Review the captured evidence or open Activity for the reason.'};
  }
  if(o.verified)return {title:count(o.verified,'verified finding'),

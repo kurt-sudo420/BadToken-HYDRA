@@ -113,7 +113,7 @@ export function classify(text:string):Diagnostic {
   // element id, a duration or a hex identifier ("#msg-4012", "4010 ms", "a401f").
   [/\(401\)|\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?: code)?)[\s:=]*401\b|(?<![\w#-])401 Unauthorized\b|Authentication required/i,'BACKEND_AUTH'],[/\(403\)|Origin is not authorized/,'BACKEND_ORIGIN'],
   [/Failed to fetch|NetworkError|ECONNREFUSED|Backend connection interrupted|TimeoutError|signal timed out/i,'BACKEND_UNAVAILABLE'],
-  [/Emergency stop|Stopped from HYDRA Live|stopped by operator/i,'CANCELLED'],
+  [/Emergency stop|Stopped from HYDRA Live|stopped by (?:the )?operator/i,'CANCELLED'],
   [/Reset did not clear/i,'RESET_RETAINED_HISTORY'],[/Existing user draft/i,'DRAFT_PRESENT'],
   [/Expected exactly one visible control/i,'INPUT_AMBIGUOUS'],[/Generating indicator was never observed/i,'BUSY_NEVER_OBSERVED'],
   [/Authorize this exact website origin|Explicit target authorization/i,'TARGET_UNAUTHORIZED'],

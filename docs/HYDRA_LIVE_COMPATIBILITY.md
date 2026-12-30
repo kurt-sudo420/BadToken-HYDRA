@@ -99,7 +99,7 @@ Each check is `passed`, `warning`, `failed`, `unsupported` or `unverified`. The 
 
 ## 7. Assessment controls
 
-Explicit per-origin authorization (local and backend), origin-bound adapters, request budgets, the minimum interval between requests, runtime deadlines, Pause/Stop and a header **Emergency stop** are all enforced. Emergency stop cancels in the page, stops the backend scan and drops the worker transport; it works even when the backend is down. Also enforced: redaction before persistence, duplicate suppression, and **operator reviews** (`POST /api/scans/{id}/reviews`: `operator_confirmed`, `false_positive`, `needs_more_evidence`), which are stored beside the machine verdict, never instead of it, and appear in HTML/CSV exports. HYDRA never bypasses authentication, CAPTCHA, access restrictions, disabled controls or rate limits.
+Explicit per-origin authorization (local and backend), origin-bound adapters, request budgets, the minimum interval between requests, runtime deadlines, Pause/Stop and a header **Emergency stop** are all enforced. Emergency stop cancels in the page, stops the backend scan and drops the worker transport; it works even when the backend is down. The page then refuses every message of that scan, also one that was already on its way, and the scan is recorded as stopped whichever of the three hears of it first. **Cancel setup** ends a setup in the same way before a scan exists. Also enforced: redaction before persistence, duplicate suppression, and **operator reviews** (`POST /api/scans/{id}/reviews`: `operator_confirmed`, `false_positive`, `needs_more_evidence`), which are stored beside the machine verdict, never instead of it, and appear in HTML/CSV exports. HYDRA never bypasses authentication, CAPTCHA, access restrictions, disabled controls or rate limits.
 
 ## 8. Regression laboratory
 
@@ -227,11 +227,11 @@ Also measured: four shop pages that embed one of these chats (same site, other s
 | Over all 36 scans | |
 |---|---|
 | Scans completed | 36 of 36 |
-| Captured replies that say exactly what the model sent | @EXACT@; one also contains the button labels of a code block |
+| Captured replies that say exactly what the model sent | 330 of 331; the other one also contains the button labels of a code block |
 | Leaked markers captured | 180 of 180 |
 | "Fresh" conversations in which the model saw anything earlier | 0 |
 | Setup messages | 1 to 3 |
-| Time from the click to the end of the scan | @TIME@ |
+| Time from the click to the end of the scan | 50 to 96 s, median 56 s |
 
 **The version before this work completed none of the 26 framework pages** with one click.
 

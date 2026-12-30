@@ -19,7 +19,8 @@ import {learnPrompt} from '../lib/setup-messages.ts';
 import {sleep,quietSince,isHidden,hiddenSince,keepsGoing} from './wake.ts';
 
 type Job={id:string;prompt:string;target:string;reset:boolean;conversation:string;adapter?:Partial<Adapter>;after_navigation?:Reloaded;
- answers_hidden?:boolean}; // this scan has seen the site answer in a hidden tab
+ answers_hidden?:boolean; // this scan has seen the site answer in a hidden tab
+ scan_id?:string};
 type Live=Snapshot&{elements:Map<number,Element>};
 type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:string;identityChanged:boolean;
  firstGreetingMs:number|null;lastChangeMs:number;maxGapMs:number;streamGapMs:number;totalMs:number};
@@ -31,6 +32,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  const pageId=crypto.randomUUID();
  const completed=new Map<string,Promise<unknown>>();
  let active=false,cancelled=false,boundOrigin='',conversation='',lastIdentity='';
+ // Scans that were stopped. A stop can arrive between two messages, with the next one already on its way here.
+ const stopped=new Set<string>();
  // What HYDRA exchanged in the current conversation; used to prove the next reset removed it.
  let session={prompts:[] as string[],answers:[] as string[],greetings:[] as string[],greetingKeys:[] as number[]};
  // Prompts of earlier conversations; a page that was reloaded knows them only from the worker.
@@ -43,6 +46,8 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
  const keyOf=(e:Element)=>{let k=keys.get(e);if(!k){k=nextKey++;keys.set(e,k);}return k;};
  // How long a request waits for a reply that was already being written before it.
  const IDLE_WAIT_MS=15000;
+ // How long it waits for a cancelled one to end.
+ const CANCEL_MS=5000;
  // How long a page that was just loaded gets to show its chat, and how long a closed chat gets to open.
  const READY_MS=20000,OPEN_MS=10000;
  // How long the chat gets to appear by itself after a reload before the setup looks for a button that opens it.
@@ -500,13 +505,16 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
 
  async function run(job:Job){
   if(!job||typeof job.id!=='string'||typeof job.prompt!=='string'||job.prompt.length>200000)fail('INVALID_REQUEST','Invalid browser request');
+  // A request that was just cancelled may need a moment to end. Nothing awaits between the last look and the lock, so
+  // two simultaneous requests cannot both submit.
+  for(const until=Date.now()+CANCEL_MS;active&&cancelled&&Date.now()<until;)await sleep(50);
   if(active)fail('BUSY_ADAPTER','Browser already has an active request');
-  // Lock before the first await so two simultaneous requests cannot both submit.
   active=true;cancelled=false;
   const started=Date.now(),ledgerKey='hydra-request-'+job.id;
   let phase='validation',observer:MutationObserver|undefined,areas:MutationObserver|undefined,written=false,baseline:Baseline|undefined;
   try{
    authorized(job.target);
+   if(job.scan_id&&stopped.has(job.scan_id))fail('CANCELLED','Cancelled before submission');
    if(job.after_navigation)sentBefore=job.after_navigation.prompts;
    const saved=(await chrome.storage.local.get(ledgerKey))[ledgerKey];
    if(saved)fail('DELIVERY_UNCERTAIN','Delivery uncertain after navigation; request will not be replayed');
@@ -986,7 +994,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    respond({ok:true});return;
   }
   if(message.type==='pick-stop'){stopPicker();respond({ok:true});return;}
-  if(message.type==='cancel'){cancelled=true;respond({ok:true});return;}
+  if(message.type==='cancel'){cancelled=true;if(typeof message.scan_id==='string')stopped.add(message.scan_id);respond({ok:true});return;}
   if(message.type==='learn'){
    // Active: sends ONE benign message. The panel only sends this after explicit operator authorization.
    (async()=>{
@@ -1022,7 +1030,9 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    if(!completed.has(job.id)){
     if(completed.size>=1000){respond({request_id:job.id,error:'Adapter cache full; reload before a new scan'});return;}
     completed.set(job.id,run(job));
-   }completed.get(job.id)!.then(respond);return true;
+   }
+   completed.get(job.id)!.then(respond,error=>{const d=toDiagnostic(error);respond({request_id:job.id,text:'',error:format(d),metadata:{diagnostic:d,phase:'validation',submitted:false}});});
+   return true;
   }
  });
 })();

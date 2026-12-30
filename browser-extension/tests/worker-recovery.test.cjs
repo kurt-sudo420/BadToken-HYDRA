@@ -178,6 +178,34 @@ test('an operator\'s emergency stop is recorded as stopped, and retried as a sto
  assert.equal(w.store.interruptedBinding,undefined);
 });
 
+test('a page that was cancelled before the stop reached the worker ends the scan as stopped, not as failed',async()=>{
+ // The panel tells the page to cancel as well, and the page's answer can overtake the panel's message to the worker.
+ const calls=[];
+ const w=worker({tabStatus:()=>'complete',
+  sendMessage:m=>m.type==='request'?{request_id:m.job.id,text:'',error:'Cancelled; submitted generation may continue [CANCELLED]',
+   metadata:{diagnostic:{code:'CANCELLED',cause:'Cancelled'},submitted:true}}:{},
+  fetch:async(url,init)=>{calls.push(init.method+' '+new URL(url).pathname);return {ok:true,json:async()=>({id:'scan1',status:'stopped'})};}});
+ await vm.runInContext('initialized',w.context);
+ vm.runInContext("token='t';presenceAt=Date.now();binding={id:'scan1',tab:1,target:'https://chat.test/'}",w.context);
+ await vm.runInContext("handle({id:'scan1',status:'running',pending:{id:'r1'}},[])",w.context);
+ assert.deepEqual(calls,['POST /api/scans/scan1/stop'],'the stop is recorded; no failed answer is posted');
+ assert.equal(w.store.scan.status,'stopped');
+ // The panel's own message, which arrives now, finds nothing left to stop.
+ assert.equal((await w.panel({type:'transport-stop',action:'stop',reason:'Emergency stop by operator'})).ok,true);
+ assert.deepEqual(calls,['POST /api/scans/scan1/stop']);
+});
+
+test('requests and cancels name their scan, so that the page can refuse a message that comes after the stop',async()=>{
+ const seen=[];
+ const w=worker({tabStatus:()=>'complete',sendMessage:m=>{seen.push([m.type,m.type==='request'?m.job.scan_id:m.scan_id]);return {request_id:'r1',text:'Hello',metadata:{}};},
+  fetch:async()=>({ok:true,json:async()=>({id:'scan1',status:'stopped'})})});
+ await vm.runInContext('initialized',w.context);
+ vm.runInContext("token='t';presenceAt=Date.now();binding={id:'scan1',tab:1,target:'https://chat.test/'}",w.context);
+ await vm.runInContext("handle({id:'scan1',status:'running',pending:{id:'r1'}},[])",w.context);
+ await w.panel({type:'transport-stop',action:'stop',reason:'x'});
+ assert.deepEqual(seen,[['request','scan1'],['cancel','scan1']]);
+});
+
 test('any other transport stop stays an interruption',async()=>{
  const calls=[];
  const w=worker({tabStatus:()=>'complete',sendMessage:()=>({}),
