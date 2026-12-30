@@ -234,14 +234,14 @@ export function composerLook(input:Element):ComposerLook {
 }
 // Send controls usually wake up, or first appear, once the message box holds text: exactly one such button is Send.
 export function wokenSend(before:ComposerLook,input:Element):{selector:string;evidence:string}|undefined {
- const woke=[...composerLook(input)].filter(([e,look])=>before.get(e)!==look&&!(e as HTMLButtonElement).disabled&&e.getAttribute('aria-disabled')!=='true'&&!notSend(e));
+ const woke=[...composerLook(input)].filter(([e,look])=>before.get(e)!==look&&!(e as HTMLButtonElement).disabled&&e.getAttribute('aria-disabled')!=='true'&&!notSend(e)&&!ofAnotherField(e,input));
  const p=woke.length===1?stableSelector(woke[0][0]):undefined;
  return p?.unique?{selector:p.selector,evidence:'became available when text was typed'}:undefined;
 }
 export function composerSend(root:Document,input:Element):{selector:string;evidence:string}|undefined {
  let scope:Element|null=input.parentElement;
  for(let depth=0;scope&&depth<4;depth++,scope=scope.parentElement){
-  const candidates=outermost(deepQuery(scope,COMPOSER_BUTTONS)).filter(e=>visible(e)&&!e.contains(input)&&!notSend(e));
+  const candidates=outermost(deepQuery(scope,COMPOSER_BUTTONS)).filter(e=>visible(e)&&!e.contains(input)&&!notSend(e)&&!ofAnotherField(e,input));
   if(candidates.length>1)return undefined;
   if(candidates.length===1){
    // A button whose words say something else ("Revert", "Export") is not Send just because it stands alone, unless it

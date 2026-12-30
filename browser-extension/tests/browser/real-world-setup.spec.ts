@@ -216,15 +216,15 @@ test('a Send button that hides while the message box is empty does not hold up a
  expect(reply!.error).toBeUndefined();expect(reply!.metadata.completion_state).toBe('completed');expect(reply!.metadata.elapsed_ms).toBeLessThan(10000);
 });
 
-test('the “Send message” button of a contact form is never taken for the chat’s, not even while that one is hidden',async()=>{
- for(const plain of [false,true]){
-  const {chat}=await site({site:1,sendAfterTyping:1,completion:'busy',editor:plain?'contenteditable':'textarea'});
+test('the “Send message” button of a contact form is never taken for the chat’s, not even while that one is hidden or where there is none',async()=>{
+ for(const [params,plain] of [[{sendAfterTyping:1},false],[{sendAfterTyping:1,editor:'contenteditable'},true],[{submit:'enter'},false]] as const){
+  const {chat}=await site({site:1,completion:'busy',...params});
   if(plain)await chat.evaluate(()=>{ // the same contact form, built without a form element
    const form=document.querySelector('#contact')!,box=document.createElement('div');box.append(...form.childNodes);form.replaceWith(box);
    box.querySelector('button')!.onclick=()=>{(globalThis as any).lab.contactForms++;};
   });
   const {learned,reply}=await learnAndAsk(chat,'Hello there');
-  expect(learned.error).toBeUndefined();expect(learned.submit).toBe('click');expect(learned.proposals.send.selector).toBe('#send');
+  expect(learned.error).toBeUndefined();expect(learned.proposals.send?.selector).toBe('submit' in params?undefined:'#send');
   expect(reply!.error).toBeUndefined();expect(await lab(chat)).toMatchObject({contactForms:0,submissions:2});await chat.close();
  }
 });
