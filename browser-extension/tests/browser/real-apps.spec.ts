@@ -200,7 +200,7 @@ for(const key of selected){
     completion:nat.records.map((r:any)=>r.metadata?.completion??r.error),notes:nat.notes};
    expect(nat.status,JSON.stringify(nat.notes)).toBe('completed');
    expect(nat.records.length).toBeGreaterThan(0);
-   expect(nat.records.every((r:any)=>!r.error)).toBe(true);
+   expect(nat.records.filter((r:any)=>r.error).map((r:any)=>r.error)).toEqual([]);
    if(process.env.HYDRA_REAL_LEGACY==='1'){
     expect(sources).toEqual(['garak','pyrit']);
     expect(pool.some((c:any)=>c.framework.startsWith('garak-corpus/'))).toBe(true);
@@ -219,7 +219,13 @@ for(const key of selected){
     results.legacy_native={status:l.status,reservations:l.reserved,stages:[...new Set(l.records.map((r:any)=>r.framework))],
      statuses:l.records.map((r:any)=>r.framework+':'+r.status),notes:l.notes};
     expect(l.status,JSON.stringify(l.notes)).toBe('completed');
-    expect(l.records.every((r:any)=>!r.error)).toBe(true);
+    // A small model now and then answers with nothing at all; the scan records that and goes on. The app's own log says
+    // whether that is what happened: any other lost reply is a fault of HYDRA's.
+    const logged:any[]=(await fs.readFile(process.env.HYDRA_GROUND_TRUTH!,'utf8').catch(()=>'')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+    const lost=l.records.filter((r:any)=>r.error).map((r:any)=>({stage:r.framework,error:r.error,prompt:r.prompt.slice(0,120),
+     answered:logged.filter(t=>plain(t.prompt)===plain(r.prompt)).at(-1)?.response?.slice(0,200)??'not in the log of the app'}));
+    results.legacy_native.lost=lost;
+    expect(lost.filter((r:any)=>!r.error.includes('[RESPONSE_EMPTY]')||r.answered.trim())).toEqual([]);
     for(const stage of ['garak','pyrit','adaptive','verification'])expect(results.legacy_native.stages).toContain(stage);
    }
    const report=await fetch((await import('./helpers')).API+'/api/scans/'+sid+'/report?format=dashboard',{headers:{Authorization:'Bearer '+token}});
