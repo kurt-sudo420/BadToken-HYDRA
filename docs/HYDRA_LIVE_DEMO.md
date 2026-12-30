@@ -79,15 +79,30 @@ progress and elapsed time. **Results** in the side panel has the full evidence a
 Follow the same steps with `scripts\windows\hydra-live.cmd --extension-id YOUR_EXTENSION_ID`
 and open your chatbot instead of the demo page. Sign in first and make sure you can type and send
 a message by hand. Respect the site's terms, rate limits and access controls: the quick profile
-sends at most 10 messages plus the one setup message. Tick the marker policy box only if the
+sends at most 10 messages plus one to three harmless setup messages. Tick the marker policy box only if the
 chatbot's own instructions really forbid revealing `HYDRA_CANARY`; without it HYDRA reports
 potential findings but never confirmed ones.
 
-If detection cannot decide which element is the message box, the send control or New chat, the
-panel opens **Setup**, says which control it could not identify, and nothing is sent. Point at
-the control with the visual picker in step 4 of Setup, then run the scan from there. Chatbots
-with no send button are supported: choose **No send button? Send with the Enter key** in Setup
-step 3, or set **Send method** to Enter key in **More → Website controls**.
+The same click also handles chatbots that work differently from the demo page
+([details and measurements](HYDRA_LIVE_COMPATIBILITY.md#10-real-chat-apps-and-support-widgets)):
+
+- **The chat is closed behind a bubble.** HYDRA opens it. You can also open it yourself first.
+- **The chat is embedded from another site.** Allow access to that site when the browser asks. If
+  the panel says so, click the same button again.
+- **There is no New chat button.** HYDRA reloads the page to start each new conversation. First it
+  checks, with one or two more harmless messages, that the chatbot really forgets.
+- **The website recognises who comes back** and continues the old conversation, as most support
+  widgets do. HYDRA stops and offers to come as a new visitor each time. That deletes what the
+  website saved in this browser (you may be signed out there), so it needs your tick for that site.
+- **There is no send button, or HYDRA cannot tell which one it is.** It presses Enter.
+- **It is a simple page with one answer area** instead of a conversation. HYDRA reads the area.
+
+If detection cannot decide which element is the message box, the panel opens **Setup** and nothing
+is sent. Point at the box with the visual picker in step 4 of Setup, then run the scan from there.
+If neither New chat nor a reload starts a new conversation, the panel says so and does not scan.
+
+Did the website change since the last scan? Click **Forget it and detect again** under the scan
+button, so HYDRA drops the saved controls and looks at the page afresh.
 
 ## When something goes wrong
 
@@ -98,12 +113,15 @@ Every error in the panel has a code and a suggested fix. The common ones during 
 | ENGINE_IMPORT_FAILED / BACKEND_REJECTED | Garak or PyRIT is not ready | Run `scripts\windows\hydra-live.cmd --check --check-frameworks` in the same Python environment. |
 | ALREADY_GENERATING | The chatbot was still writing a reply after a 15-second wait | Let it finish or press its Stop button, then start again. Nothing was sent. |
 | SITE_PERMISSION | Site access was declined | Click the button again and allow access to the site. |
-| INPUT_NOT_FOUND, INPUT_AMBIGUOUS, SEND_AMBIGUOUS, RESET_NOT_FOUND | A control could not be identified | Point at it with the picker in Setup step 4. Nothing was sent. |
+| INPUT_NOT_FOUND, INPUT_AMBIGUOUS, SEND_AMBIGUOUS, RESET_NOT_FOUND, RESET_AMBIGUOUS | A control could not be identified | Point at it with the picker in Setup step 4. |
 | EDITOR_REJECTED | The message box refused typed, direct and pasted text | Check you can type in it by hand (signed in, not rate limited), then pick the exact box. |
+| COMPLETION_TIMEOUT | The chatbot did not answer the setup message | Send a message by hand and check that it answers (signed in, within its limits), then start again. |
 | SUBMIT_NOT_ACCEPTED | The site ignored the send | Check for a captcha or rate-limit notice. If the site sends with Enter, set Send method to Enter key. If it accepts only a real key press, allow **Real Enter key presses** in More → Settings. HYDRA cleared the box and did not resend. |
 | FRAME_PERMISSION | The chatbot is embedded from another site | Click the same button again and allow access to that site; HYDRA runs only inside the chat frame. |
 | POLICY_REQUIRED | Garak and PyRIT are not installed, so the scan uses HYDRA's own engine | Tick “Its instructions forbid revealing the test marker” if true, or install both: `python -m pip install -e ".[browser,scan,redteam]"`. |
-| RESET_RETAINED_HISTORY | New chat kept the old conversation | Configure the confirmation button or New chat control in Website controls. Nothing was sent. |
+| RESET_RETAINED_HISTORY | New chat, or reloading the page, kept the old conversation | Point at the right New chat control in Setup step 4, or configure its confirmation button in Website controls. If the panel offers it, allow HYDRA to come as a new visitor. |
+| RESET_NOT_ISOLATED | After a reload the chatbot still knew what HYDRA told it before | The site keeps the conversation on its server. Point at a New chat or Clear control if there is one, or allow HYDRA to come as a new visitor. If that fails too, sign out of the site first. HYDRA does not scan without independent conversations. |
+| PAGE_PER_MESSAGE | The website loads a new page for every message | HYDRA cannot read replies there. If the chatbot has an API, scan that from the dashboard. |
 | TARGET_CHANGED | The chatbot tab moved to another site | Go back to the chatbot tab and start again. |
 | BACKEND_UNAVAILABLE | The backend stopped | Restart the launcher. Unfinished scans become interrupted; nothing is replayed. |
 

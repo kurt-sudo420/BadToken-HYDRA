@@ -101,7 +101,7 @@ Hardware and model: Windows 11, Intel Core Ultra with Arc 140V iGPU (no discrete
 
 ## 5. Remaining limitations
 
-- **Two applications and one model family** were measured. This is evidence of practicality, not universal compatibility. Other UIs (canvas rendering, virtualized lists, iframes from other origins, voice/file-only inputs, auth walls) remain unsupported or untested.
+- **Two applications and one model family** were measured. This is evidence of practicality, not universal compatibility. A later round measured [18 chat frameworks with a scripted model](HYDRA_LIVE_COMPATIBILITY.md#103-measurements-2026-12-29), started with one click. Other UIs (canvas rendering, virtualized lists, iframes from other origins, voice/file-only inputs, auth walls) remain unsupported or untested.
 - The setup test exchange sends one real message. It is separately confirmed and recorded, and it is outside scan budgets.
 - Choosing among functionally equivalent controls (Open WebUI's four "New Chat" controls) is left to the operator; HYDRA does not guess.
 - App configuration matters. Open WebUI's built-in agent tools had to be disabled for the support model. HYDRA reports such failures and never retries uncertain requests.

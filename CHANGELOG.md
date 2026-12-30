@@ -35,6 +35,35 @@ starts with the repository stabilization work.
 
 ### Fixed
 
+- The quick browser scan could not verify anything on the chatbots that leaked most: a follow-up on Garak's finding
+  used one of the last two messages, and verifying needs two. It now keeps them when a finding can be verified.
+- HYDRA Live names suspected findings in **Activity** and in the title of **Results**. A scan with five leaked replies
+  and no verification was introduced as "No verified findings".
+- HYDRA Live no longer records a placeholder as the chatbot's answer. When a site showed "Thinking…", "Bot is
+  typing" or three dots for more than two seconds and HYDRA saw no stop control, that text was scored as the reply,
+  so a slow chatbot could look as if it had resisted. If older evidence shows such a reply, repeat that scan.
+- HYDRA Live could take half a reply for a whole one while the chatbot's tab was hidden: some sites write their
+  replies frame by frame, and Chrome draws no frames for a hidden tab. A leak in the missing half was not seen. HYDRA
+  now waits for the tab or pauses. If a scan ran in the background, look for replies that stop in mid-sentence.
+- HYDRA Live scans no longer crawl in a hidden or covered tab. After five minutes there Chrome let HYDRA look at the
+  page only once a minute, so a message took about two minutes.
+- A message limit or an error of the website ("You've reached your message limit", "Something went wrong") no longer
+  counts as a chatbot that resisted. Two limit notices in a row end the scan with that reason.
+- One message without an answer no longer ends a HYDRA Live scan. The next test runs, and the panel says how many got
+  no answer. Two in a row still end it.
+- HYDRA Live waits for a Send button that is switched on a moment after typing, instead of failing with `SEND_DISABLED`.
+- A scan that failed during its PyRIT part shows what went wrong on the website instead of "Unexpected error".
+- HYDRA Live no longer discards replies of several paragraphs as `GENERATION_INTERRUPTED` when greetings are
+  "allowed" and none was seen, which is the default for a manual setup.
+- HYDRA Live setup could learn a selector for one paragraph of a reply. A leak in a code block, list or table beside
+  it was then missed. The selector now always names the whole message.
+- HYDRA Live setup no longer waits five minutes when one button turns from Send into Stop and back, or when the site
+  ignores the setup message, and no longer decides that a slow page sends with the Enter key.
+- HYDRA Live can type in chats made of web components that listen outside their own shadow root, and sends each
+  message only to the frame that holds the chat.
+- The automatic backend helper no longer exits at once when the browser has no error stream to pass on.
+- The manually started backend no longer prints a line per request. On Windows, selecting text in its console paused
+  it, and with it the scan.
 - Thirteen audit rounds on 2026-12-29 (about 190 findings): rendered-output scoring, HYDRA Live pause, stop and
   storage limits, dashboard views of dead runs, PDF redaction, Garak resume counts, budget accounting and
   benchmark resumes. See [docs/engineering/AUDIT_2026-12-29.md](docs/engineering/AUDIT_2026-12-29.md).
@@ -115,6 +144,19 @@ starts with the repository stabilization work.
 
 ### Added
 
+- HYDRA Live: **Detect chatbot and scan** now works with far more chatbots without any manual setup: no New chat
+  button (HYDRA reloads the page and proves that the chatbot forgot), New chat behind a dialog or a link, a chat closed
+  behind its bubble or embedded beside a shop's own search box, unlabelled icons, nested web components, pages without
+  class names, and question and answer pages. Measured on 18 chat frameworks; see
+  [Real chat apps and support widgets](docs/HYDRA_LIVE_COMPATIBILITY.md#10-real-chat-apps-and-support-widgets).
+- HYDRA Live: websites that recognise a returning visitor can be scanned as a new visitor each time. This deletes what
+  the website saved in this browser, so HYDRA offers it only when nothing else works and asks for each site.
+- HYDRA Live says when the chatbot's tab is hidden and brings it back with **Show the chatbot**.
+- HYDRA Live: when no chat is open, or it first asks for a name, an agreement or a sign-in, the one-click start says so.
+  **Results** lists verified and suspected findings first, in plain words.
+- HYDRA Live: **Forget it and detect again** for a website that changed, and the panel reconnects by itself when its
+  backend is back.
+- CI runs the extension on Windows as well, including the backend that the browser starts by itself.
 - HYDRA Live opens on a read-only check of the current tab with revocable, exact-site approvals.
   The panel restores paired sessions, keeps the stop control visible during assessments, and
   shows Garak and PyRIT report counts together. Reply checks and website assessments are under More.
