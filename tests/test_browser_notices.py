@@ -122,7 +122,7 @@ class UnansweredTests(unittest.TestCase):
 
     def test_one_message_without_an_answer_does_not_end_the_scan(self):
         answered = {"id": "a", "error": None, "metadata": {}}
-        for code in ("COMPLETION_TIMEOUT", "GENERATION_INTERRUPTED", "RESPONSE_EMPTY"):
+        for code in ("COMPLETION_TIMEOUT", "GENERATION_INTERRUPTED", "RESPONSE_EMPTY", "BUSY_NEVER_OBSERVED"):
             for records in ([failed(code)], [answered, failed(code)]):
                 on, notes = self.decide(*records)
                 self.assertTrue(on, code)

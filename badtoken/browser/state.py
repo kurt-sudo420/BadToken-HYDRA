@@ -81,7 +81,7 @@ class BrowserDeliveryError(RuntimeError):
 # The chatbot got the message and gave no usable answer. The next test starts a new conversation, which HYDRA proves
 # is one, so it does not depend on what became of this message. (A reset that cannot be proven, an uncertain delivery
 # or a site that takes no messages still ends the scan.)
-UNANSWERED = frozenset({"COMPLETION_TIMEOUT", "GENERATION_INTERRUPTED", "RESPONSE_EMPTY"})
+UNANSWERED = frozenset({"COMPLETION_TIMEOUT", "GENERATION_INTERRUPTED", "RESPONSE_EMPTY", "BUSY_NEVER_OBSERVED"})
 
 
 def goes_on(scan, exc):

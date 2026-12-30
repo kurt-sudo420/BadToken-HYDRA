@@ -16,7 +16,7 @@ import {renderedContent,renderedScan,renderedKey,furniture,replyLike,RENDERED_LI
 import {fitReply} from '../lib/reply-size.ts';
 import {head,clipEnd} from '../lib/text.ts';
 import {learnPrompt} from '../lib/setup-messages.ts';
-import {sleep,pageClock,isHidden,hiddenSince} from './wake.ts';
+import {sleep,pageClock,isHidden,hiddenSince,keepsGoing} from './wake.ts';
 
 type Job={id:string;prompt:string;target:string;reset:boolean;conversation:string;adapter?:Partial<Adapter>;after_navigation?:Reloaded;
  answers_hidden?:boolean}; // this scan has seen the site answer in a hidden tab
@@ -509,6 +509,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
    const saved=(await chrome.storage.local.get(ledgerKey))[ledgerKey];
    if(saved)fail('DELIVERY_UNCERTAIN','Delivery uncertain after navigation; request will not be replayed');
    const a=bindAdapter(job.adapter??{},job.target);
+   keepsGoing(a.drawing!=='frames');
    // A page that just loaded builds its chat with scripts; a chat behind a bubble may have been closed.
    if(job.reset&&(job.after_navigation||a.launcher.trim())){progress(job.id,'reset');await chatReady(a,job.after_navigation?READY_MS:OPEN_MS);}
    detect(a,job.target);let doc=scopeFor(a);
@@ -756,6 +757,7 @@ type Baseline={greetings:Msg[];strength:Strength;signals:string[];identity:strin
     await sleep(50);
    }
    if(hasContent(watched,text)){
+    if(a.completion==='idle'&&!busySeen)fail('BUSY_NEVER_OBSERVED','Generating indicator was never observed; configure the busy selector or use explicit completion markers',{selector:a.busy});
     await chrome.storage.local.set({[ledgerKey]:{completed:true,time:Date.now()}});
     return result('observed','incomplete','none',{incomplete_reason:unseen?'the chatbot’s tab was hidden, where this site may not finish drawing a reply':'response timeout before completion was established'});
    }
