@@ -278,6 +278,9 @@ test('simple navigation and setup expose only the next required action',async()=
   await expect(panel.getByRole('button',{name:'Check and save setup',exact:true})).toBeHidden();
   await expect(panel.getByLabel('I own this website or have permission to assess it.')).toBeHidden();
   await panel.getByLabel('Pairing token').fill(token);await panel.getByRole('button',{name:'Connect',exact:true}).click();
+  // Whoever connects on the way to a scan is taken back to it. The setup by hand goes on at its next step.
+  await expect(panel.getByLabel('I own this chatbot or have permission to test it.')).toBeVisible();
+  await panel.getByRole('button',{name:'Set up this website',exact:true}).click();
   await expect(panel.getByLabel('I own this website or have permission to assess it.')).toBeVisible();
   await expect(panel.getByLabel('Pairing token')).toBeHidden();
   expect(await panel.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

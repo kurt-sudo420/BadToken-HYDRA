@@ -103,6 +103,7 @@ function App(){
  // Chat frame origin per page origin, from detection or the operator's edit ('' = the chat is in the page itself).
  const frameChoice=useRef<Record<string,string>>({});
  const pageWidth=useRef<number|undefined>(undefined);
+ const connectFor=useRef<Tab|undefined>(undefined);
  // The control that opens a closed chat, per page origin, once detection has seen one.
  const launcherChoice=useRef<Record<string,string>>({});
  // Sites where neither New chat nor a plain reload starts a new conversation, because they recognise the visitor, and
@@ -311,6 +312,8 @@ function App(){
   // A managed helper may have restarted on another port: try the saved pairing, then ask the worker for the helper.
   if(managed||(!token&&session.managed))await restoreBackend(attempt,port,{...session,token:token||session.token,managed:true});
   else await pair(attempt,port,token,false);
+  // Whoever connected on the way to a scan goes back to it.
+  if(connectFor.current)navigate(connectFor.current);
   // A tab switch made while the panel was still starting raises no later event: check the active tab again.
   void refreshCandidate();
  }
@@ -672,7 +675,7 @@ function App(){
  }
  async function review(id:string,decision:string){await api('/api/scans/'+scan.id+'/reviews',{finding_id:id,decision,note:notes[id]??''});setScan(await api('/api/scans/'+scan.id));}
  function navigate(next:Tab){
-  setMoreOpen(false);setSetupEdit(null);setPage(next);setQuery('');
+  connectFor.current=undefined;setMoreOpen(false);setSetupEdit(null);setPage(next);setQuery('');
  }
  // Re-read saved reports after a scan ends or the paired backend changes.
  useEffect(()=>{
@@ -1068,7 +1071,7 @@ function App(){
  <FrameworkChips caps={connected?caps:undefined}/>
  <p className="muted">Up to 10 messages in fresh conversations, within <select className="inline-select" aria-label="Time limit of the scan" value={timeLimit} disabled={busy||!!running} onChange={e=>setTimeLimit(Number(e.target.value))}>{TIME_LIMITS.map(m=><option key={m} value={m}>{m} minutes</option>)}</select></p>
  {restoring?<p role="status">Connecting to the local backend…</p>:running?<button className="primary scan-button" onClick={()=>setPage('Live Activity')}>View running scan</button>:
- !connected?<><button className="primary scan-button" onClick={()=>setPage('Setup')}>Connect backend</button><p className="muted">{launchNote||'Pair manually, or enable automatic startup in More → Settings.'}</p></>:
+ !connected?<><button className="primary scan-button" onClick={()=>{setPage('Setup');connectFor.current='Scanner';}}>Connect backend</button><p className="muted">{launchNote||'Pair manually, or enable automatic startup in More → Settings.'}</p></>:
  !candidate?<><p className="muted">Click the HYDRA icon in the toolbar while the chatbot’s page is open. Or let HYDRA look for the open tab; the browser then asks for access to your list of tabs.</p><button className="scan-button" disabled={busy} onClick={()=>guarded(detectActiveTab)}>Detect active chatbot tab</button></>:
  !savedReady?<div className="quick-start">
   <label className="check"><input type="checkbox" checked={authorized} disabled={busy} onChange={e=>confirm({authorized:e.target.checked})}/>I own this chatbot or have permission to test it.</label>
