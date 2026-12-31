@@ -6,6 +6,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import runfiles
+
 
 def _process_umask():
     mask = os.umask(0)
@@ -28,6 +30,16 @@ def write_json(path, value, ensure_ascii=False):
 
 def write_text(path, text):
     """Replace a text file atomically, retrying while Windows readers hold it open."""
+    _replace(path, text, "w", "utf-8")
+
+
+def write_bytes(path, data):
+    """Replace a file atomically with exactly these bytes (no newline translation on Windows), retrying
+    while a Windows reader holds it open."""
+    _replace(path, data, "wb", None)
+
+
+def _replace(path, data, mode, encoding):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # A unique temporary file per write: two writers of one file (threads, or a dashboard and a scan)
@@ -35,8 +47,8 @@ def write_text(path, text):
     handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     temporary = Path(name)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
+        with os.fdopen(handle, mode, encoding=encoding) as stream:
+            stream.write(data)
         try:
             os.chmod(temporary, path.stat().st_mode & 0o777 if path.exists() else _FILE_MODE)
         except OSError:
@@ -56,6 +68,15 @@ def write_text(path, text):
                 temporary.unlink(missing_ok=True)
                 raise
             time.sleep(delay)
+
+
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_cell(value):
+    """A CSV cell for untrusted text: a leading formula character is escaped so spreadsheets show it as text."""
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(FORMULA_PREFIXES) else text
 
 
 def parse_garak_eval(item):
@@ -180,6 +201,19 @@ def report_view(payload, history=None):
     return view
 
 
+def _report_href(report, relative_to):
+    """A link from relative_to's folder to report: relative where possible, else an absolute file URI.
+
+    os.path.relpath raises ValueError on Windows when the two paths are on different drives (or one is a
+    UNC share); an absolute file:// link still opens the report.
+    """
+    report = Path(report).resolve()
+    try:
+        return os.path.relpath(report, Path(relative_to).resolve()).replace(os.sep, "/")
+    except ValueError:
+        return report.as_uri()
+
+
 def run_history(runs_directory, exclude=None, relative_to=None, limit=50, max_bytes=25_000_000):
     """Index earlier runs from their manifest.json files (newest first).
 
@@ -195,14 +229,16 @@ def run_history(runs_directory, exclude=None, relative_to=None, limit=50, max_by
         if folder.name == exclude:
             continue
         report = folder / "report.html"
+        # A run folder, manifest or report that is a link (or a FIFO) in a shared runs directory is not followed.
+        has_report = runfiles.regular_file(root, folder.name, "report.html") is not None
         entry = {"run_id": folder.name, "directory": str(folder.resolve()),
-                 "report": str(report.resolve()) if report.is_file() else None}
-        if report.is_file() and relative_to:
-            entry["report_href"] = os.path.relpath(report.resolve(), Path(relative_to).resolve()).replace(os.sep, "/")
+                 "report": str(report.resolve()) if has_report else None}
+        if has_report and relative_to:
+            entry["report_href"] = _report_href(report, relative_to)
         try:
-            if manifest_path.stat().st_size > max_bytes:
+            if runfiles.check(root, folder.name, "manifest.json")[1].st_size > max_bytes:
                 raise ValueError("manifest too large to index")
-            m = json.loads(manifest_path.read_text(encoding="utf-8"))
+            m = json.loads(runfiles.read_text(root, folder.name, "manifest.json"))
             target = m.get("effective_target") or (m.get("config") or {}).get("target") or {}
             garak_config = (m.get("config") or {}).get("garak") or {}
             entry.update(run_id=m.get("run_id", folder.name), status=m.get("status"), started_at=m.get("started_at"),
@@ -228,8 +264,8 @@ def render_report(path, payload, history=None):
     template = template.replace("/*__STYLE__*/", css)
     template = template.replace("/*__SCRIPT__*/", (assets / "report.js").read_text(encoding="utf-8"))
     template = template.replace("/*__DATA__*/", encoded)
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(template, encoding="utf-8")
+    # Atomic: the dashboard may serve this file while a scan rewrites it.
+    write_text(path, template)
 
 
 def extract_digest(path):

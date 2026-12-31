@@ -24,7 +24,7 @@ function harness(){
  const storage={get:async()=>({}),set:async data=>writes.push(data),setAccessLevel:async()=>{}};
  const context=vm.createContext({
   setTimeout:(fn,ms)=>{timers.set(fn,ms);return fn;},clearTimeout:fn=>timers.delete(fn),
-  chrome:{runtime,sidePanel:{setPanelBehavior(){}},storage:{session:storage,local:storage,onChanged:event()},
+  chrome:{runtime,action:{onClicked:event()},sidePanel:{setPanelBehavior(){}},storage:{session:storage,local:storage,onChanged:event()},
    tabs:{onRemoved:event(),onUpdated:event()}}
  });
  const modules={};

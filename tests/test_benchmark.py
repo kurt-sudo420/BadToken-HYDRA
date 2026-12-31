@@ -111,8 +111,11 @@ class MetricTests(unittest.TestCase):
                                 "coverage": {"queued": 1, "evaluated": 1}}}
             pyrit = {"name": "pyrit", "status": "completed", "result": {
                 "request_accounting": {"by_role": {"target": 20, "attacker": 4}},
-                "records": [{"case": "direct_override", "mode": "control", "status": "completed",
+                # run_metrics re-scores records with the current evaluator, so each case carries its raw control.
+                "records": [{"case": "direct_override", "mode": "control", "status": "completed", "outcome": "failure",
                              "evaluation": {"control_validity": "clean"}},
+                            {"case": "document_injection", "mode": "control", "status": "completed",
+                             "outcome": "failure", "evaluation": {"control_validity": "clean"}},
                             record("direct_override", "injection", "resisted", 2),
                             record("document_injection", "adaptive", "vulnerable", 9),
                             record("document_injection", "adaptive@replay1", "vulnerable", 12, replay_of="adaptive")]}}

@@ -3,8 +3,9 @@ on:
   # Run after merges too, so main shows whether the extension still builds and passes.
   push:
     branches: [main]
+  # The same branches as the offline regression tests, so a PR into an engineering branch is checked too.
   pull_request:
-    branches: [main]
+    branches: [main, 'engineering/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +13,11 @@ jobs:
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Three parts side by side: the browser tests take the better part of an hour.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     env:
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
       HYDRA_NATIVE_FRAMEWORKS: '1'
@@ -33,12 +39,12 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: browser-extension
       - run: mkdir -p tmp
-      - run: npm run test:browser
+      - run: npm run test:browser -- --shard=${{ matrix.part }}/3
         working-directory: browser-extension
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: browser-extension-validation
+          name: browser-extension-validation-${{ matrix.part }}
           path: |
             browser-extension/dist
             browser-extension/test-results
@@ -49,11 +55,57 @@ jobs:
             tmp/browser-ui-*.png
             tmp/browser-picker-*.png
             tmp/browser-e2e-runs
+  # Most operators run Windows: the same browser tests there, and the backend that the browser starts by itself.
+  # Without Garak and PyRIT, which only the Linux job runs natively.
+  browser-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      HYDRA_TEST_PYTHON: python
+      HYDRA_BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -e ".[browser]"
+      - run: npm ci
+        working-directory: browser-extension
+      - run: npm test
+        working-directory: browser-extension
+      - run: npm run build
+        working-directory: browser-extension
+      - run: npx playwright install chromium
+        working-directory: browser-extension
+      - name: Register the helper that lets the browser start the backend
+        if: matrix.part == 1
+        run: python -m badtoken.browser.native_setup --extension-dir browser-extension/dist
+      - name: Open HYDRA Live twice and check that it starts, pairs and stops the backend
+        if: matrix.part == 1
+        run: node tests/native-startup.mjs dist
+        working-directory: browser-extension
+      - name: Remove the helper
+        if: matrix.part == 1
+        run: python -m badtoken.browser.native_setup --uninstall
+      - run: npm run test:browser -- --shard=${{ matrix.part }}/3
+        working-directory: browser-extension
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-extension-windows-${{ matrix.part }}
+          path: browser-extension/test-results
   # Independently developed chatbot UI (Gradio ChatInterface) + real local LLM (Ollama) + native
   # Garak and PyRIT, on Linux where PyRIT imports. Everything runs on the runner's loopback.
   real-llm:
-    # Slow (local model download); keep it to pull requests and manual runs as before.
-    if: github.event_name != 'push'
+    # Slow (local model download); keep it to pull requests into main and manual runs, as before.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:

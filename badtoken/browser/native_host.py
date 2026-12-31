@@ -187,6 +187,10 @@ def _browser_input():
 def main():
     origin = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
+        if sys.stderr is None:
+            # A browser opened from the taskbar or a desktop icon can have no error stream to pass on. Open one
+            # first: the first progress bar of a framework needs it, and the protocol pipe must not take its number.
+            sys.stderr = open(os.devnull, "w", encoding="utf-8")
         if sys.platform == "win32":
             import msvcrt
             msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)

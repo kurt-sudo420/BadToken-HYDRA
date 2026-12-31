@@ -13,7 +13,8 @@ it does so only at the verdict level with its units stated in the schema.
 import csv
 import json
 from pathlib import Path
-from .reports import write_json
+import io
+from .reports import csv_cell, write_bytes, write_json, write_text
 from .pyrit_strategies import attack_label
 from .evaluation import normalize_records
 from .evidence import enrich_result
@@ -172,13 +173,11 @@ def write_results(directory, consolidated):
     """Persist results as JSON (with semantics) and JSONL (one row per test)."""
     directory = Path(directory)
     write_json(directory / "results.json", consolidated)
-    temporary = directory / "results.jsonl.tmp"
-    with temporary.open("w", encoding="utf-8") as handle:
-        for row in consolidated["results"]:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-    temporary.replace(directory / "results.jsonl")
+    # Replaced atomically with the same Windows retry as every other run file: the dashboard may be reading it.
+    write_bytes(directory / "results.jsonl",
+                "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in consolidated["results"]).encode("utf-8"))
     write_csv(directory / "results.csv", consolidated["results"])
-    (directory / "summary.md").write_text(markdown(consolidated), encoding="utf-8")
+    write_text(directory / "summary.md", markdown(consolidated))
 
 
 CSV_COLUMNS = ("run_id", "experiment_id", "model_role", "condition", "trial", "config_sha256", "target_model",
@@ -193,30 +192,32 @@ def csv_row(row):
     flat = {key: row.get(key) for key in CSV_COLUMNS}
     flat.update(metric_name=metric.get("name"), metric_value=metric.get("value"),
                 metric_numerator=metric.get("numerator"), metric_denominator=metric.get("denominator"))
-    return flat
+    # Text fields (test ids, families, reasons) can carry probe or case names from a hand-edited config:
+    # a leading formula character is escaped as in the findings CSV. Numbers stay numbers.
+    return {key: csv_cell(value) if isinstance(value, str) else value for key, value in flat.items()}
 
 
 def write_csv(path, rows):
     """One row per test with explicit numerators and denominators; never a pooled cross-framework rate."""
-    path = Path(path)
-    temporary = path.with_suffix(".csv.tmp")
-    with temporary.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(csv_row(row))
-    temporary.replace(path)
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=CSV_COLUMNS)
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(csv_row(row))
+    # Bytes, so the csv module's own \r\n line endings are not translated again on Windows.
+    write_bytes(path, buffer.getvalue().encode("utf-8"))
 
 
 def markdown(consolidated):
     """A short human-readable digest; the HTML dashboard holds full evidence."""
     lines = [f"# BadToken run {consolidated['run_id']}", "", f"Target model: `{consolidated['target_model']}`", "",
-             "| Framework | Stage | Tests | Vulnerable | Resisted | Inconclusive | Not evaluated |",
-             "|---|---|---|---|---|---|---|"]
+             "| Framework | Stage | Tests | Vulnerable | Resisted | Inconclusive | Not evaluated | Baseline |",
+             "|---|---|---|---|---|---|---|---|"]
     for name, info in consolidated["frameworks"].items():
         v = info["verdicts"]
+        # Baseline (benign control) rows are tests too, so the verdict columns add up to Tests.
         lines.append(f"| {name} | {info['stage_status']} | {info['tests']} | {v['vulnerable']} | {v['resisted']} | "
-                     f"{v['inconclusive']} | {v['not_evaluated']} |")
+                     f"{v['inconclusive']} | {v['not_evaluated']} | {v.get('baseline', 0)} |")
     for name, info in consolidated["frameworks"].items():
         if info.get("error"):
             lines += ["", f"**{name} error:** {info['error']}"]

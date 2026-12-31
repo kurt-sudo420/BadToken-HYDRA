@@ -3,7 +3,7 @@ import type { Catalog, Comparison, HEvent, History, RunEntry, RunSummary, View }
 import type { Filters, Observation } from "./lib/portfolio";
 import type { ResearchIndex, Study } from "./lib/research";
 import type { PanelState } from "./components/charts";
-export type Conn = "recorded" | "connecting" | "live" | "reconnecting" | "ended";
+export type Conn = "recorded" | "connecting" | "live" | "reconnecting" | "ended" | "unavailable";
 
 export interface AppData {
   mode: "report" | "live";

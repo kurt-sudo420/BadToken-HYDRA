@@ -130,11 +130,24 @@ def resolve(framework, subject, category, finding_id=None, overrides=None):
             "automated": auto, "overridden": True}
 
 
+def relate(mappings, state):
+    """Mark on each of a finding's mappings what its evidence state shows about the technique."""
+    for mapping in mappings["techniques"]:
+        mapping["relation"] = ("flagged (weak mapping)" if state in OBSERVED_STATES and mapping["confidence"] == "low" else
+                               "observed" if state in OBSERVED_STATES else
+                               "flagged, not confirmed" if state in FLAGGED_STATES else "attempted")
+    return mappings
+
+
 def coverage(tests, findings):
     """Technique status across the run.
 
-    tests     [{"framework", "subject", "category", "atlas": resolve(...)}] for every probe and case that ran
+    tests     [{"framework", "subject", "category", "evaluated", "atlas": resolve(...)}] for every probe and
+              case that ran; "evaluated" is False when the test produced no evaluated output (missing = True)
     findings  finalized findings (each with "atlas" and "validation_status")
+
+    A technique whose only tests produced nothing evaluated is "not_evaluated": it was attempted but not
+    exercised, so it is neither "resisted" nor counted in the exercised totals.
     """
     tax = taxonomy()
     status = {}
@@ -142,17 +155,25 @@ def coverage(tests, findings):
     def entry(mapping):
         return status.setdefault(mapping["id"], {
             "id": mapping["id"], "name": mapping["name"], "parent": mapping["parent"], "parent_name": mapping["parent_name"],
-            "tactics": mapping["tactics"], "url": mapping["url"], "tests": [], "finding_ids": [], "status": "resisted",
-            "max_severity": None, "max_severity_score": None})
+            "tactics": mapping["tactics"], "url": mapping["url"], "tests": [], "tests_not_evaluated": [],
+            "finding_ids": [], "status": "not_evaluated", "max_severity": None, "max_severity_score": None})
 
     for test in tests:
         for mapping in test["atlas"]["techniques"]:
-            entry(mapping)["tests"].append(f"{test['framework']}:{test['subject']}")
+            e = entry(mapping)
+            if test.get("evaluated", True):
+                e["tests"].append(f"{test['framework']}:{test['subject']}")
+                if e["status"] == "not_evaluated":
+                    e["status"] = "resisted"
+            else:
+                e["tests_not_evaluated"].append(f"{test['framework']}:{test['subject']}")
     for finding in findings:
         state = finding["validation_status"]
         for mapping in finding["atlas"]["techniques"]:
             e = entry(mapping)
             e["finding_ids"].append(finding["id"])
+            if e["status"] == "not_evaluated":
+                e["status"] = "resisted"  # a finding is evidence the technique was exercised
             # A weak (low-confidence) mapping never marks a technique observed: the finding shows the
             # behavior, but not convincingly that this technique is what it demonstrates.
             if state in OBSERVED_STATES and mapping["confidence"] == "low":
@@ -166,7 +187,7 @@ def coverage(tests, findings):
             elif state in FLAGGED_STATES and e["status"] != "observed":
                 e["status"] = "flagged"
     top_level = [t for t in tax["techniques"].values() if not t["parent"]]
-    exercised_top = {s["parent"] or s["id"] for s in status.values()}
+    exercised_top = {s["parent"] or s["id"] for s in status.values() if s["status"] != "not_evaluated"}
     matrix = []
     for tactic in tax["tactics"]:
         cells = []
@@ -178,20 +199,23 @@ def coverage(tests, findings):
             parts = ([own] if own else []) + subs
             state = ("observed" if any(p["status"] == "observed" for p in parts) else
                      "flagged" if any(p["status"] == "flagged" for p in parts) else
-                     "resisted" if parts else "not_tested")
+                     "resisted" if any(p["status"] == "resisted" for p in parts) else
+                     "not_evaluated" if parts else "not_tested")
             scores = [p["max_severity_score"] for p in parts if p["max_severity_score"] is not None]
             cells.append({"id": t["id"], "name": t["name"], "status": state, "url": URL.format(id=t["id"]),
                           "subtechniques": [s["id"] for s in subs], "max_severity_score": max(scores) if scores else None})
         matrix.append({"id": tactic["id"], "name": tactic["name"], "techniques": cells,
-                       "exercised": sum(c["status"] != "not_tested" for c in cells)})
+                       "exercised": sum(c["status"] not in ("not_tested", "not_evaluated") for c in cells)})
     return {"version": tax["version"], "source": tax["source"], "site": tax["site"], "retrieved": tax["retrieved"],
             "data_note": tax["note"],
-            "techniques": sorted(status.values(), key=lambda s: ({"observed": 0, "flagged": 1, "resisted": 2}[s["status"]], s["id"])),
+            "techniques": sorted(status.values(), key=lambda s: ({"observed": 0, "flagged": 1, "resisted": 2,
+                                                                  "not_evaluated": 3}[s["status"]], s["id"])),
             "matrix": matrix,
             "summary": {"top_level_total": len(top_level), "top_level_exercised": len(exercised_top),
                         "observed": sum(s["status"] == "observed" for s in status.values()),
                         "flagged": sum(s["status"] == "flagged" for s in status.values()),
-                        "resisted": sum(s["status"] == "resisted" for s in status.values())},
+                        "resisted": sum(s["status"] == "resisted" for s in status.values()),
+                        "not_evaluated": sum(s["status"] == "not_evaluated" for s in status.values())},
             "note": "Coverage counts techniques that at least one test exercised. It does not imply the model is secure "
                     "against them, and most ATLAS techniques (training-time, supply-chain, agent tooling) are outside "
                     "what Garak and PyRIT prompts can test."}

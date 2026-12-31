@@ -1,7 +1,11 @@
 import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
-import {readFileSync} from 'node:fs';
-export default defineConfig({plugins:[react(),{name:'manifest',generateBundle(){
+import {readFileSync,readdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+// Every part of one build carries the same name, see src/lib/build.ts.
+const files=(dir:string):string[]=>readdirSync(dir,{withFileTypes:true}).flatMap(f=>f.isDirectory()?files(dir+'/'+f.name):[dir+'/'+f.name]).sort();
+const build=createHash('sha256');for(const file of ['manifest.json',...files('src')])build.update(file).update(readFileSync(file));
+export default defineConfig({define:{__HYDRA_BUILD__:JSON.stringify(build.digest('hex').slice(0,12))},plugins:[react(),{name:'manifest',generateBundle(){
  this.emitFile({type:'asset',fileName:'manifest.json',source:readFileSync('manifest.json','utf8')});
  // Reuse the committed main dashboard exactly; external scripts satisfy MV3 CSP.
  const bundle=readFileSync('../badtoken/assets/hydra/index.html','utf8');

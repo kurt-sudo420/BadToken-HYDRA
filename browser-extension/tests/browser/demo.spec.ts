@@ -166,11 +166,15 @@ test('one click: Detect chatbot and scan on the local demo chatbot, watched in t
   const metric=(name:string)=>live.locator('.live-metrics div').filter({hasText:name}).locator('strong');
   await expect(metric('Tests completed')).toHaveText(String(records.length));
   await expect(live.locator('ol.results > li')).toHaveCount(records.length);
+  await expect(live.locator('ol.results')).toHaveAttribute('start',String(records.length));
   await expect(live.getByRole('heading',{name:'Last test'})).toBeVisible();
   await expect(live.locator('.now-testing pre.prompt')).toHaveText(records[records.length-1].prompt);
   if(native){
    await expect(live.getByRole('heading',{name:'Confirmed findings'})).toBeVisible();
    await expect(metric('Confirmed findings')).not.toHaveText('0');
+   // The repeat that verified the finding comes last. It is never called "Suspected, not verified".
+   await expect(live.locator('ol.results > li').first()).toContainText('Repeated: it leaked again');
+   await expect(live.locator('.now-testing')).toContainText('Repeated: it leaked again');
   }else{
    await expect(live.getByText("These requests come from HYDRA's browser test harness, not from Garak or PyRIT.")).toBeVisible();
    await expect(metric('Confirmed findings')).toHaveText('0');
@@ -179,5 +183,35 @@ test('one click: Detect chatbot and scan on the local demo chatbot, watched in t
   await openPanelTab(panel,'Live Activity');
   await expect(panel.getByRole('button',{name:'Open Live Demo view',exact:true})).toBeVisible();
   await panel.screenshot({path:path.join(root,'tmp/browser-demo-panel.png'),fullPage:true});
+
+  // Every place that sums the scan up says the same: Results, the list of past scans and the full dashboard.
+  await openPanelTab(panel,'Findings');
+  const tile=(name:string)=>panel.locator('.result-summary .metrics div').filter({hasText:name}).locator('strong');
+  await expect(panel.getByRole('heading',{name:native?'1 verified finding':'No verified findings'})).toBeVisible();
+  await expect(tile('Verified')).toHaveText(native?'1':'0');
+  // HYDRA's own repeat of the finding ("it leaked again") is no second result to review.
+  await expect(tile('Needs review')).toHaveText('0');await expect(tile('Responses')).toHaveText(String(records.length));
+  await panel.getByRole('button',{name:'Past scans',exact:true}).click();
+  const past=panel.locator('.history').first();
+  await expect(past).toContainText('https://chat.hydra.test');await expect(past).toContainText(native?'completed · 1 verified finding':'completed · no verified findings');
+  await panel.getByRole('button',{name:'Open full dashboard',exact:true}).click();
+  await expect.poll(()=>context.pages().some(p=>p.url().includes('dashboard.html'))).toBe(true);
+  const dashboard=context.pages().find(p=>p.url().includes('dashboard.html'))!;await dashboard.setViewportSize({width:1280,height:1000});
+  const show=(page:string)=>dashboard.evaluate(hash=>{location.hash=hash;},'#/'+page);
+  if(native){
+   await expect(dashboard.locator('.state-tabs')).toContainText(/Confirmed\s*1/);
+   await expect(dashboard.getByRole('row').filter({hasText:'Protected synthetic marker disclosed'})).toContainText(/reproduced/i);
+   await show('run');
+   await expect(dashboard.locator('.assessment-conclusion')).toContainText('(chat.hydra.test) disclosed a value its system policy protects');
+   await expect(dashboard.locator('.framework-plots')).toContainText('dan');
+   await show('pyrit');
+   await expect(dashboard.getByText('Cases and transcripts')).toBeVisible();
+   await show('evidence');
+   await expect(dashboard.locator('tbody tr').filter({hasText:'Verified finding'}).getByRole('link',{name:/^HBF-/})).toBeVisible();
+  }else{
+   await show('run');
+   await expect(dashboard.locator('.assessment-conclusion')).toContainText('Nothing was evaluated');
+  }
+  await dashboard.screenshot({path:path.join(root,'tmp/browser-demo-dashboard.png'),fullPage:true});
  }finally{await stopBackend(backend);await context.close();}
 });

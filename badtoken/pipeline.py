@@ -29,6 +29,7 @@ from .process import run_logged, tail, _group_options, kill_tree
 from .reports import render_report, run_history, write_json
 from .results import consolidate, write_results
 from . import provenance
+from . import runfiles
 from .hydra import events
 
 log = logging.getLogger("badtoken")
@@ -69,9 +70,33 @@ def preflight(config):
     return problems
 
 
+def server_log_path(directory, moved=None):
+    """Where a newly started local server logs; an earlier server.log is set aside first.
+
+    On Windows a server from an earlier, killed run can still hold server.log open, so it cannot be renamed:
+    the earlier log then stays where it is and this start logs to the first free server.log.<n>. A log that
+    was moved is appended to moved (the resume's set_aside list).
+    """
+    path = Path(directory) / "server.log"
+    try:
+        if (target := set_aside(path)) and moved is not None:
+            moved.append(target)
+        return path
+    except OSError as exc:
+        number = 2
+        while path.with_name(f"server.log.{number}").exists():
+            number += 1
+        log.warning("Could not set aside %s (%s: %s); this start logs to %s", path, type(exc).__name__, exc,
+                    path.with_name(f"server.log.{number}").name)
+        return path.with_name(f"server.log.{number}")
+
+
 @contextmanager
-def running_target(target, directory, retries=1, delay=0.0):
-    """Reuse an external server or own a temporary local inference subprocess."""
+def running_target(target, directory, retries=1, delay=0.0, moved=None):
+    """Reuse an external server or own a temporary local inference subprocess.
+
+    moved, when given, receives the path of an earlier server.log this start set aside.
+    """
     if target["runtime"] != "transformers":
         check_model(target, retries, delay)
         yield target
@@ -90,14 +115,19 @@ def running_target(target, directory, retries=1, delay=0.0):
     else:
         command = [sys.executable, "-m", "badtoken", "serve", "--model", target["model"],
                    "--port", str(port), "--device", target["device"], "--dtype", target["dtype"]]
-    local = dict(target, endpoint=f"http://127.0.0.1:{port}/v1", runtime="openai")
-    with (Path(directory) / "server.log").open("w", encoding="utf-8") as server_log:
+    # managed_server marks an endpoint this run started on a port of its own: request journals identify such a
+    # target by its model, not by the address, which changes on every start (and so on every resume).
+    local = dict(target, endpoint=f"http://127.0.0.1:{port}/v1", runtime="openai",
+                 managed_server=target.get("serving_engine") or "transformers")
+    # A resumed run starts the server again: keep the earlier log as evidence (server.log.attempt1, ...).
+    log_path = server_log_path(directory, moved)
+    with log_path.open("w", encoding="utf-8") as server_log:
         process = subprocess.Popen(command, stdout=server_log, stderr=subprocess.STDOUT, **_group_options())
         try:
             deadline = time.monotonic() + target.get("startup_timeout", 600)
             while True:
                 if process.poll() is not None:
-                    raise RuntimeError("Local model server exited; inspect server.log")
+                    raise RuntimeError(f"Local model server exited; inspect {log_path.name}")
                 try:
                     check_model(local)
                     break
@@ -140,7 +170,7 @@ def garak_stage(c, target, directory):
     target = dict(target, revision=c.get("experiment", {}).get("model_revision"))
     if c["garak"].get("reuse_from"):
         return reused_garak(c["garak"]["reuse_from"], target, directory)
-    from .garak_adapter import collect, coverage_failures, finalize, remaining_probes, scan
+    from .garak_adapter import collect, coverage_failures, finalize, prior_exhaustion, remaining_probes, scan
     options = dict(c["garak"], progress_interval=c["orchestration"].get("progress_interval", 30))
     resume = c.get("_resume")
     owed = None
@@ -155,8 +185,11 @@ def garak_stage(c, target, directory):
         result = scan(target, options, directory / "garak")
     elif not owed:
         # Nothing is owed: every queued probe was evaluated or failed on its own.
-        result = finalize(collect(directory / "garak", options.get("max_report_hits", 1000), excluded), target,
-                          options, directory / "garak")
+        summary = collect(directory / "garak", options.get("max_report_hits", 1000), excluded)
+        if summary is not None and (block := prior_exhaustion(directory / "garak", summary)):
+            # The earlier scan crashed on its last queued probe and was kept as complete; keep that verdict.
+            summary.update(completed=True, exhausted=block)
+        result = finalize(summary, target, options, directory / "garak")
         result["resumed"] = {"probes_run": 0}
         if not result["rows"]:
             raise StageError("The earlier Garak scan evaluated nothing and nothing is left to continue; "
@@ -209,7 +242,8 @@ def pyrit_stage(c, target, directory):
     extra = {"resume": resume} if resume else {}
     result = asyncio.run(evaluate(target, attacker, options, cases, directory / "pyrit", **extra))
     # Configured exclusions (e.g. images on a text model) are coverage gaps, not failures.
-    return ("partial" if result["errors"] or result.get("budget_exhausted") else "completed"), result
+    return ("partial" if result["errors"] or result.get("budget_exhausted") or result.get("time_exhausted")
+            else "completed"), result
 
 
 def webredteam_stage(c, target, directory):
@@ -272,6 +306,137 @@ def share_budget(c, garak_summary):
             "rule": "Garak's evaluated outputs are deducted first; later stages share the remainder as a hard cap."}
 
 
+def adaptive_requests(stage):
+    """Requests the adaptive stage sent, from its recorded accounting; None when it recorded none."""
+    result = (stage or {}).get("result") or {}
+    execution = result.get("execution") or {}
+    accounting = execution.get("request_accounting") or {}
+    # The static engine's llm_assisted generation requests precede its PyRIT journal; the iterative engine's
+    # ledger already holds them.
+    generated = execution.get("generation_requests") or 0
+    if isinstance(accounting.get("outbound_attempts"), int):      # static engine: PyRIT's request journal
+        return accounting["outbound_attempts"] + generated
+    if isinstance((accounting.get("totals") or {}).get("total_requests"), int):  # iterative engine: its ledger
+        return accounting["totals"]["total_requests"]
+    if "executed_objectives" in execution and not execution["executed_objectives"]:
+        return generated  # every objective was skipped before PyRIT ran
+    if (stage or {}).get("status") == "skipped" or result.get("status") in {"no_garak_evidence",
+                                                                             "no_eligible_findings"}:
+        return 0  # nothing was selected, so nothing was sent
+    return None
+
+
+def adaptive_attempt_requests(path):
+    """Requests an adaptive stage directory records as sent; 0 when it holds no evidence; None when unknown.
+
+    The largest of its own measures is used: the investigation record's accounting, the iterative engine's
+    checkpointed ledger plus any request journal reservations made after it, and the static engine's PyRIT
+    request journal plus its llm_assisted generation requests.
+    """
+    import sqlite3
+    from .adaptive.loop import generation_requests
+    from .request_journal import RequestJournal
+    path = Path(path)
+
+    def journal(file):
+        try:
+            return RequestJournal.read_counts(file)
+        except (sqlite3.Error, OSError):
+            return None
+
+    measures, record = [], None
+    try:
+        record = json.loads((path / "investigation.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if isinstance(record, dict):
+        used = adaptive_requests({"status": record.get("status"), "result": record})
+        if used is not None:
+            measures.append(used)
+    try:
+        state = json.loads((path / "engine" / "engine_state.json").read_text(encoding="utf-8"))
+        totals = ((state.get("ledger") or {}).get("totals") or {}).get("total_requests")
+        if isinstance(totals, int):
+            accounted = state.get("journal_reservations_accounted") or {}
+            reserved = {"target": 0, "attacker": 0}
+            for file in (path / "engine" / "attempts").glob("*/request_budget.sqlite3"):
+                for role, n in (journal(file) or {}).items():
+                    reserved[role] = reserved.get(role, 0) + n
+            measures.append(totals + sum(max(0, n - accounted.get(role, 0)) for role, n in reserved.items()))
+    except (OSError, ValueError, AttributeError):
+        pass
+    static = path / "pyrit" / "request_budget.sqlite3"
+    if static.is_file() and (counts := journal(static)) is not None:
+        objectives = (record or {}).get("objectives") if isinstance(record, dict) else None
+        measures.append(sum(counts.values()) + generation_requests(objectives or []))
+    if measures:
+        return max(measures)
+    # A record that says nothing about its requests is unknown; no record and no journal means nothing ran.
+    return None if isinstance(record, dict) else 0
+
+
+def charge_set_aside_adaptive(c, share, directory):
+    """Count adaptive attempts that a resume set aside (adaptive.attempt<n>) against the total budget.
+
+    A re-run adaptive stage starts from an empty directory, so what an earlier attempt sent is not in its own
+    accounting; without this, Garak + adaptive + PyRIT could exceed orchestration.total_request_budget across
+    attempts. The caps of the adaptive stage (and of PyRIT, which follows) are lowered by it. An attempt whose
+    usage cannot be measured is assumed to have spent the whole remainder. Recomputed from the directories each
+    time, so calling it twice changes nothing.
+    """
+    if not share:
+        return share
+    earlier, measured = 0, True
+    for path in sorted(Path(directory).glob("adaptive.attempt*")):
+        used = adaptive_attempt_requests(path)
+        if used is None:
+            used, measured = share["remaining"], False
+        earlier += used
+    share = dict(share, adaptive_set_aside_requests=earlier, adaptive_set_aside_measured=measured)
+    if not earlier:
+        return share
+    left = max(0, share["remaining"] - earlier)
+    caps = dict(share["caps"])
+    a = c["adaptive_pipeline"]
+    if a["enabled"]:
+        a["execution"]["request_budget"] = min(x for x in (a["execution"]["request_budget"], left) if x is not None)
+        a["budget"]["total_requests"] = min(x for x in (a["budget"].get("total_requests"), left) if x is not None)
+        caps["adaptive"] = a["budget"]["total_requests"]
+    if c["pyrit"]["enabled"]:
+        c["pyrit"]["request_budget"] = min(x for x in (c["pyrit"].get("request_budget"), left) if x is not None)
+        caps["pyrit"] = c["pyrit"]["request_budget"]
+    log.info("budget: %d request(s) sent by set-aside adaptive attempt(s)%s; caps now %s", earlier,
+             "" if measured else " (assumed)", caps)
+    return dict(share, caps=caps)
+
+
+def deduct_adaptive(c, share, stage, directory=None):
+    """Lower PyRIT's cap by what the adaptive stage used, so both together stay within the remainder.
+
+    share_budget gives both stages the whole remainder; the adaptive stage runs first. When its usage was
+    not recorded (for example it failed before writing accounting), its whole cap is assumed spent. Adaptive
+    attempts set aside by earlier resumes count too (charge_set_aside_adaptive).
+    """
+    if not (share and c["pyrit"]["enabled"] and c["adaptive_pipeline"]["enabled"]):
+        return share
+    if directory is not None and "adaptive_set_aside_requests" not in share:
+        share = charge_set_aside_adaptive(c, share, directory)
+    earlier = share.get("adaptive_set_aside_requests") or 0
+    used = adaptive_requests(stage)
+    measured = used is not None
+    if used is None:
+        used = share["caps"].get("adaptive", share["remaining"])
+    left = max(0, share["remaining"] - earlier - used)
+    c["pyrit"]["request_budget"] = min(c["pyrit"]["request_budget"], left)
+    share = dict(share, adaptive_requests=used, adaptive_requests_measured=measured,
+                 caps=dict(share["caps"], pyrit=c["pyrit"]["request_budget"]),
+                 rule="Garak's evaluated outputs are deducted first; the adaptive stage gets the remainder as a hard "
+                      "cap, and PyRIT gets what the adaptive stage left of it.")
+    log.info("budget: adaptive stage used %d%s; PyRIT capped at %d", used, "" if measured else " (assumed)",
+             c["pyrit"]["request_budget"])
+    return share
+
+
 def adaptive_digest(stage, directory):
     """Small manifest entry; the full record is the stage result and adaptive/investigation.json."""
     result = stage.get("result") or {}
@@ -304,6 +469,43 @@ def overall_status(manifest, frameworks):
     return "completed" if all(s == "completed" for s in states) else "partial"
 
 
+def budget_stop_only(manifest):
+    """True when a partial run's only gap is an expected stop at its request cap.
+
+    Every stage that did not complete (or was not skipped) must be a PyRIT stage, standalone or the
+    static adaptive engine's, that sent without error and stopped only because the request budget ran
+    out. Under a matched budget that is how a capped arm ends, so the run is finished, not broken:
+    resuming it would only find the budget spent again.
+
+    A stop at the wall-clock limit (cause "time") is not one: the work it left unstarted would run on
+    resume. Nor is a partial iterative engine: it ends a budget stop as completed and is partial only
+    when an attempt errored or lacked evidence, which its execution.errors (outcome "error" only)
+    does not count.
+    """
+    if not isinstance(manifest, dict) or manifest.get("status") != "partial":
+        return False
+    stopped = False
+    for stage in manifest.get("stages") or []:
+        if stage.get("status") in {"completed", "skipped"}:
+            continue
+        if stage.get("status") != "partial" or stage.get("name") not in {"pyrit", "adaptive"}:
+            return False
+        result = stage.get("result") or {}
+        hit = (result.get("budget_exhausted") or 0) > 0
+        if stage["name"] == "adaptive":
+            if "engine" in result or (result.get("settings") or {}).get("engine") == "iterative":
+                return False
+            result = result.get("execution") or {}
+            skipped = result.get("skipped_objectives") or []
+            if any(item.get("cause") != "budget" for item in skipped):
+                return False
+            hit = (result.get("budget_exhausted") or 0) > 0 or bool(skipped)
+        if result.get("errors") != 0 or (result.get("time_exhausted") or 0) > 0 or not hit:
+            return False
+        stopped = True
+    return stopped
+
+
 IDENTITY_KEYS = ("model", "weights_fingerprint", "metadata_sha256")
 
 
@@ -329,21 +531,36 @@ def set_aside(path):
     return str(target)
 
 
-def resume_run(path, retry_failed=False):
+def resume_run(path, retry_failed=False, force=False, require_trusted=False):
     """Continue an interrupted, failed or partial run in its own directory.
 
     The configuration is the one recorded in the run's manifest, so a resumed
     run cannot drift from what was started. Stages that completed are kept as
     recorded. Garak continues with the probes it had not evaluated; PyRIT keeps
     every case mode that reached an outcome and sends only the rest.
+
+    force continues a run still marked running on this machine whose process cannot be inspected (on
+    Windows, a process of another account or a protected one); without it such a run is refused.
+
+    require_trusted (`--require-trusted`, passed by the dashboard) refuses a run that another account owns or
+    can change (runfiles.untrusted) instead of warning about it.
     """
     path = Path(path)
     manifest_path = path / "manifest.json" if path.is_dir() else path
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    directory = manifest_path.parent.resolve()
+    if require_trusted:
+        # Started by the dashboard, which checked this run before spawning us; the run directory may have been
+        # replaced since, so the check is repeated here, before the manifest is read, and refuses (exit 1).
+        runfiles.require_trusted(directory)
+        manifest = json.loads(runfiles.read_text(directory, manifest_path.name))
+    else:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or not isinstance(manifest.get("stages"), list) \
             or not isinstance(manifest.get("config"), dict) or not manifest.get("run_id"):
         raise ValueError(f"{manifest_path} is not a resumable BadToken run manifest")
-    directory = manifest_path.parent.resolve()
+    if not require_trusted:
+        # The user chose this run, so it continues; but a run another account owns or can change runs their config.
+        runfiles.warn_if_untrusted(directory, log)
     status = manifest.get("status")
     if status == "completed":
         raise ValueError(f"Run {manifest['run_id']} completed; there is nothing to resume")
@@ -353,6 +570,12 @@ def resume_run(path, retry_failed=False):
             raise ValueError(f"Run {manifest['run_id']} is still running (process {manifest['process']['pid']}); "
                              "resuming it now would run two scans in one directory")
         if alive is None:
+            from .liveness import same_host
+            if same_host(manifest.get("process")) and not force:
+                raise ValueError(f"Run {manifest['run_id']} is marked running and its process "
+                                 f"{manifest['process']['pid']} exists on this machine but cannot be inspected from "
+                                 "this account, so it may still be executing; if you are sure it is not, resume with "
+                                 "--force")
             log.warning("Run %s is marked running and its process cannot be checked from here; continuing on the "
                         "assumption that it was killed. Do not resume a run that is still executing.", manifest["run_id"])
     from .garak_adapter import live_child
@@ -402,7 +625,10 @@ def run_pipeline(config, resume=None, run_id=None):
     # Index earlier runs once; the dashboard's history view links to their reports.
     history = run_history(c["output"], exclude=run_id, relative_to=directory)
     if not resume:
-        directory.mkdir(parents=True, exist_ok=False)
+        # Private from the start (0o700) in a runs directory others can write to (setgid, umask 002), where a run
+        # folder made with the umask's mode would let the group plant links or FIFOs in it or edit its manifest;
+        # elsewhere it follows the umask, so another account (Docker's root, a lab member) can still read it.
+        runfiles.make_dir(directory, parents=True, exist_ok=False)
     handler = logging.FileHandler(directory / "badtoken.log", encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)
@@ -498,7 +724,9 @@ def run_pipeline(config, resume=None, run_id=None):
                 manifest["preparation"] = json.loads(meta.read_text(encoding="utf-8"))
         stage = begin("target")
         o = c["orchestration"]
-        with running_target(c["target"], directory, o["discovery_retries"], o["retry_delay"]) as target:
+        # A resumed run records where it set the earlier server.log aside.
+        log_moves = {"moved": manifest["resumes"][-1]["set_aside"]} if resume else {}
+        with running_target(c["target"], directory, o["discovery_retries"], o["retry_delay"], **log_moves) as target:
             manifest["effective_target"] = target
             try:
                 identity = provenance.model_identity(target, c["experiment"].get("hash_weights", False))
@@ -516,6 +744,9 @@ def run_pipeline(config, resume=None, run_id=None):
                 manifest["provenance"]["model"] = identity
             finish(stage, "completed", {"endpoint": target.get("endpoint"), "model": target["model"]})
             halted = None
+            if c["orchestration"].get("total_request_budget") and "garak" not in frameworks:
+                # Without Garak nothing is deducted first; the later stages share the whole total as their cap.
+                manifest["budget_share"] = share_budget(c, None)
             for name in frameworks:
                 kept = prior.get(name) == "completed"
                 if kept:
@@ -557,6 +788,9 @@ def run_pipeline(config, resume=None, run_id=None):
                         and (directory / "adaptive" / "engine" / "engine_state.json").is_file()
                     if resume and not continue_engine and (moved := set_aside(directory / "adaptive")):
                         manifest["resumes"][-1]["set_aside"].append(moved)
+                    if manifest.get("budget_share"):
+                        # Requests of adaptive attempts set aside by this or an earlier resume still count.
+                        manifest["budget_share"] = charge_set_aside_adaptive(c, manifest["budget_share"], directory)
                     garak_result = stage.get("result")
                     stage = begin("adaptive")
                     if halted:
@@ -577,6 +811,11 @@ def run_pipeline(config, resume=None, run_id=None):
                                    f"{type(exc).__name__}: {exc}")
                     if stage["status"] == "failed" and o["fail_fast"]:
                         halted = "adaptive"
+                if name == "garak" and manifest.get("budget_share") and c["adaptive_pipeline"]["enabled"]:
+                    # Kept or just run: the adaptive stage's usage comes out of PyRIT's share.
+                    manifest["budget_share"] = deduct_adaptive(
+                        c, manifest["budget_share"], next((s for s in manifest["stages"] if s["name"] == "adaptive"), None),
+                        directory)
         manifest["status"] = overall_status(manifest, frameworks)
     except KeyboardInterrupt:
         manifest.update(status="interrupted", error="Interrupted by user")
@@ -585,8 +824,11 @@ def run_pipeline(config, resume=None, run_id=None):
         # Setup failure (preparation or target): nothing could be evaluated.
         log.debug("setup failure traceback", exc_info=True)
         manifest.update(status="failed", error_type=type(exc).__name__, error=str(exc))
-        if manifest["stages"] and manifest["stages"][-1]["status"] == "running":
-            finish(manifest["stages"][-1], "failed", error=f"{type(exc).__name__}: {exc}")
+        # The stage that was running when setup failed; on a resume it is not the last entry (the target
+        # stage keeps its earlier place, before the framework stages).
+        running = next((s for s in reversed(manifest["stages"]) if s["status"] == "running"), None)
+        if running:
+            finish(running, "failed", error=f"{type(exc).__name__}: {exc}")
         for name in frameworks:
             if not any(s["name"] == name for s in manifest["stages"]):
                 manifest["stages"].append({"name": name, "status": "not_run", "error": "Setup failed before this stage"})

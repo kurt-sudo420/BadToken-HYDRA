@@ -14,27 +14,58 @@ from pathlib import Path
 class RequestJournal:
     @staticmethod
     def read_counts(path):
-        """Read an existing journal without creating a database or changing its identity."""
-        db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        """Read an existing journal without creating a database or changing its identity.
+
+        Read-only first. A writer killed mid-transaction leaves a hot rollback journal that only a read-write
+        connection may roll back, and a Windows UNC path (file://server/share/...) is not a URI SQLite accepts:
+        both fall back to a read-write open of the existing file, which still never creates a database.
+        """
+        path = Path(path)
+        try:
+            return RequestJournal._counts(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
+        except sqlite3.OperationalError:
+            if not path.is_file():
+                raise
+        # Only an existing file is opened, so a missing journal is never created here.
+        return RequestJournal._counts(sqlite3.connect(str(path), timeout=30))
+
+    @staticmethod
+    def _counts(db):
         try:
             return dict(db.execute("SELECT role,n FROM counts"))
         finally:
             db.close()
 
-    def __init__(self, path, limit, role_limits, identity=None):
+    def __init__(self, path, limit, role_limits, identity=None, allow_limit_change=False):
+        """Open or create the journal at path.
+
+        The journal is bound to identity (what the requests go to) and to the limits. allow_limit_change lets a
+        resumed execution enforce new limits on the counts already recorded, as long as the identity is the
+        same; a journal written before the identity was stored on its own can only be reopened unchanged.
+        """
         self.path = str(path)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.limit, self.role_limits = limit, dict(role_limits)
         config = {"schema": 1, "limit": limit, "roles": role_limits, "identity": identity}
         fingerprint = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+        target = hashlib.sha256(json.dumps({"schema": 1, "identity": identity}, sort_keys=True).encode()).hexdigest()
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS config (id INTEGER PRIMARY KEY CHECK(id=1), fingerprint TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS identity (id INTEGER PRIMARY KEY CHECK(id=1), fingerprint TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS counts (role TEXT PRIMARY KEY, n INTEGER NOT NULL CHECK(n>=0))")
             db.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), blocked INTEGER NOT NULL, cancelled INTEGER NOT NULL)")
+            stored = db.execute("SELECT fingerprint FROM config WHERE id=1").fetchone()
+            known = db.execute("SELECT fingerprint FROM identity WHERE id=1").fetchone()
+            if stored is not None and stored[0] != fingerprint:
+                if not (allow_limit_change and known is not None and known[0] == target):
+                    raise ValueError("Request journal identity or limits changed; use a new execution directory")
+                # Same target, new limits: the counts already reserved stay and the new limits apply to them.
+                db.execute("UPDATE config SET fingerprint=? WHERE id=1", (fingerprint,))
             db.execute("INSERT OR IGNORE INTO config VALUES (1, ?)", (fingerprint,))
+            # Stored only once the whole fingerprint matched, so a legacy journal never gains an identity it lacked.
+            db.execute("INSERT OR IGNORE INTO identity VALUES (1, ?)", (target,))
             db.execute("INSERT OR IGNORE INTO state VALUES (1, 0, 0)")
-            if db.execute("SELECT fingerprint FROM config WHERE id=1").fetchone()[0] != fingerprint:
-                raise ValueError("Request journal identity or limits changed; use a new execution directory")
 
     @contextmanager
     def connect(self):

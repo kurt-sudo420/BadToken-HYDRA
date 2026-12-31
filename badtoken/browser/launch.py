@@ -339,14 +339,15 @@ def next_steps(port, demo):
     target = (f"Open {DEMO_URL} in a normal Chrome tab (the synthetic demo chatbot)."
               if demo else "Open the chatbot you own or are authorized to test, in a normal Chrome tab.")
     connect = ("It connects to the automatically started backend." if port is None else
-               f"If it shows Connect backend, choose port {port},\n     paste the token (Ctrl+V) and click Connect.")
+               f"If it shows Connect backend, click it, choose port {port}, paste the token\n     (Ctrl+V) and click Connect.")
     return f"""
 Next steps
   1. {target}
-  2. Click the HYDRA Live toolbar icon to open the side panel. {connect}
+  2. With that page in front, click the HYDRA Live toolbar icon, then "Go to website scans".
+     {connect}
   3. Tick "I own this chatbot or have permission to test it" (and the marker policy box if the
      chatbot's instructions protect HYDRA_CANARY, as the demo chatbot's do).
-  4. Click "Detect chatbot and scan".
+  4. Click "Detect chatbot and scan" and allow access to the page.
   5. Watch it live: Activity -> "Open Live Demo view" opens the live view beside the chatbot.
 Press Ctrl+C to stop""" + (" the demo chatbot." if port is None else
         " the backend. Unfinished scans become 'interrupted'; nothing is replayed.")

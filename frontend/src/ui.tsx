@@ -63,8 +63,12 @@ export function State({ state }: { state: string }) {
   return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] ${tone}`}><span aria-hidden className="w-3 text-center font-bold">{icon}</span>{cap(words(state))}</span>;
 }
 
-const VERDICT: Record<string, string> = { vulnerable: "text-crit-ink", resisted: "text-good-ink", inconclusive: "text-warn", not_evaluated: "text-ink-3", baseline: "text-ink-3", completed: "text-good-ink", partial: "text-warn", failed: "text-crit-ink", running: "text-accent-ink", error: "text-crit-ink", skipped: "text-ink-3" };
-const VICON: Record<string, string> = { vulnerable: "▲", resisted: "✓", inconclusive: "?", not_evaluated: "∅", baseline: "·", completed: "✓", partial: "!", failed: "×", running: "▸", error: "×", skipped: "∅" };
+const VERDICT: Record<string, string> = { vulnerable: "text-crit-ink", resisted: "text-good-ink", inconclusive: "text-warn", not_evaluated: "text-ink-3", baseline: "text-ink-3", completed: "text-good-ink", partial: "text-warn", failed: "text-crit-ink", running: "text-accent-ink", error: "text-crit-ink", skipped: "text-ink-3",
+  // Run and scan lifecycle states: a dead run reads interrupted; setup failures leave later stages not_run;
+  // browser scans end stopped (operator) or paused; engine runs end cancelled.
+  interrupted: "text-warn", not_run: "text-ink-3", stopped: "text-warn", cancelled: "text-ink-3", paused: "text-warn" };
+const VICON: Record<string, string> = { vulnerable: "▲", resisted: "✓", inconclusive: "?", not_evaluated: "∅", baseline: "·", completed: "✓", partial: "!", failed: "×", running: "▸", error: "×", skipped: "∅",
+  interrupted: "‖", not_run: "∅", stopped: "■", cancelled: "⊘", paused: "‖" };
 export function Verdict({ value }: { value: string | null }) {
   const v = value ?? "not_evaluated";
   return <span className={`inline-flex items-center gap-1 whitespace-nowrap text-[13px] ${VERDICT[v] ?? "text-ink-2"}`}><span aria-hidden>{VICON[v] ?? "·"}</span>{cap(words(v))}</span>;
@@ -111,9 +115,9 @@ export const outcomeSegments = (o: { successes: number; resisted: number; inconc
 ];
 
 /** Untrusted text. Rendered as a text node inside <pre>; never as markup. */
-export function Text({ label, children, tone, max = 260 }: { label: string; children: string; tone?: "bad"; max?: number }) {
+export function Text({ label, children, tone, max = 260, empty = "(empty string)" }: { label: string; children: string; tone?: "bad"; max?: number; empty?: string }) {
   const [open, setOpen] = useState(false);
-  const empty = !children || !children.trim();
+  const blank = !children || !children.trim();
   const long = children && children.length > 700;
   return (
     <div className="evidence-block" data-tone={tone}>
@@ -121,7 +125,7 @@ export function Text({ label, children, tone, max = 260 }: { label: string; chil
         <span>{label}</span>
         {long && <button aria-expanded={open} className="rounded border border-line-strong bg-transparent px-1.5 text-[12px] text-ink-2" onClick={() => setOpen(!open)}>{open ? "Collapse" : "Show all"}</button>}
       </div>
-      {empty ? <p className="m-0 px-3 py-2 text-[13px] italic text-ink-3">(empty string)</p>
+      {blank ? <p className="m-0 px-3 py-2 text-[13px] italic text-ink-3">{empty}</p>
         : <pre className="evidence overflow-auto px-3 py-2" style={{ maxHeight: open || !long ? undefined : max }}>{children}</pre>}
     </div>
   );

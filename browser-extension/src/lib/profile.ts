@@ -1,9 +1,12 @@
 // Website adapter profiles: origin-bound, versioned, importable, never silently reused elsewhere.
 import {normalizeAdapter,type Adapter} from './adapter-config.ts';
 import {fail} from './diagnostics.ts';
+import {head} from './text.ts';
 
 export const PROFILE_SCHEMA='hydra.adapter-profile/v2';
 export const BUNDLE_SCHEMA='hydra.adapter-profiles/v2';
+/** The name of every website set up in one click. It says nothing about the website, so lists show the address. */
+export const DEFAULT_NAME='Authorized chatbot';
 
 export type CheckStatus='passed'|'warning'|'failed'|'unsupported'|'unverified';
 export type Validation={at:string;status:CheckStatus;summary:string;fingerprint?:string};
@@ -36,10 +39,10 @@ export function migrate(origin:string,raw:any):Profile {
  if(raw.schema===PROFILE_SCHEMA){
   if(canonicalOrigin(raw.origin)!==canonical)fail('ADAPTER_INCOMPATIBLE','Profile origin does not match its key');
   const adapter=bindAdapter(raw.adapter,canonical);
-  return {...raw,origin:canonical,adapter,name:String(raw.name||'Authorized chatbot').slice(0,100)};
+  return {...raw,origin:canonical,adapter,name:head(String(raw.name||DEFAULT_NAME),100)};
  }
  const adapter=bindAdapter({...(raw.adapter??{}),origin:''},canonical);
- return {schema:PROFILE_SCHEMA,name:String(raw.name||'Authorized chatbot').slice(0,100),origin:canonical,adapter,
+ return {schema:PROFILE_SCHEMA,name:head(String(raw.name||DEFAULT_NAME),100),origin:canonical,adapter,
   authorization:{authorized:raw.authorized===true,approved_at:raw.approved_at??null,policy_confirmed:raw.policy===true,
    policy_marker:String(raw.policy_marker??''),source:'local'},
   validation:null,created_at:raw.approved_at??now(),updated_at:raw.approved_at??now()};
@@ -53,7 +56,7 @@ export function loadAll(stored:Record<string,unknown>|undefined):{profiles:Recor
  return {profiles,rejected};
 }
 
-function sameAdapter(a:Adapter,b:Adapter){
+export function sameAdapter(a:Adapter,b:Adapter){
  const strip=(x:Adapter)=>JSON.stringify({...x,version:0});
  return strip(a)===strip(b);
 }
@@ -64,7 +67,7 @@ export function upsert(existing:Profile|undefined,next:{name:string;origin:strin
  const adapter=bindAdapter(next.adapter,origin);
  const changed=!existing||!sameAdapter(existing.adapter,adapter);
  const version=existing?(changed?existing.adapter.version+1:existing.adapter.version):1;
- return {schema:PROFILE_SCHEMA,name:next.name.slice(0,100)||'Authorized chatbot',origin,adapter:{...adapter,version},
+ return {schema:PROFILE_SCHEMA,name:head(next.name,100)||DEFAULT_NAME,origin,adapter:{...adapter,version},
   authorization:{authorized:false,approved_at:null,policy_confirmed:false,policy_marker:'',source:'local',
    ...(existing?.authorization??{}),...(next.authorization??{})},
   validation:next.validation!==undefined?next.validation:(changed?null:existing?.validation??null),
@@ -92,6 +95,8 @@ export function importBundle(text:string):{profiles:Profile[];rejected:string[]}
  for(const raw of list){
   try{
    const p=migrate(raw?.origin,{...raw,schema:PROFILE_SCHEMA});
+   // Leave to delete a site's saved data is given on this computer, for this site; a file cannot bring it along.
+   if(p.adapter.reset_by==='visitor')p.adapter={...p.adapter,reset_by:'reload'};
    profiles.push({...p,authorization:{authorized:false,approved_at:null,policy_confirmed:false,policy_marker:'',source:'imported'},
     validation:null,updated_at:now()});
   }catch(e){rejected.push(String(raw?.origin??'unknown')+': '+String((e as Error).message));}

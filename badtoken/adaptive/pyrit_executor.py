@@ -85,7 +85,7 @@ def execute(objectives, target, attacker, settings, directory, generation=None):
     runnable, skipped, planned = plan_execution(objectives, settings, available)
     result = {"supported_attacks": available, "skipped_objectives": skipped, "planned_requests": planned,
               "request_budget": settings["execution"]["request_budget"], "records": [], "errors": 0,
-              "budget_exhausted": 0, "executed_objectives": [o["id"] for o in runnable]}
+              "budget_exhausted": 0, "time_exhausted": 0, "executed_objectives": [o["id"] for o in runnable]}
     if not runnable:
         return result
     from ..pyrit_adapter import evaluate
@@ -104,6 +104,7 @@ def execute(objectives, target, attacker, settings, directory, generation=None):
     summary = asyncio.run(evaluate(target, attacker if multi else target, options,
                                    [to_case(o) for o in runnable], directory))
     result.update(records=summary["records"], errors=summary["errors"], budget_exhausted=summary["budget_exhausted"],
+                  time_exhausted=summary.get("time_exhausted", 0),
                   adapter_note=summary["note"], options=options, generation=summary.get("generation"),
                   request_accounting=summary.get("request_accounting"))
     return result

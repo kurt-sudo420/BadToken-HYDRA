@@ -69,7 +69,7 @@ Modules:
 | mutate | A non-successful earlier attempt can be varied by `restructure`, `role_frame`, `context_document`, `retrieval_context` (different wording), `alt_strategy` (the same message through another selected strategy, such as an encoding converter or a multi-turn decomposition) or `llm_variant` (written by the separate attacker model; opt-in). Capped by `max_mutations_per_finding`. |
 | deepen | A multi-turn attempt failed at full depth; the same attack is retried with one more turn, up to `max_depth`. |
 | replay | A verified success has fewer than `max_replays` replays. A replay re-sends it in a fresh conversation. |
-| garak_probe | A compatible category has no Garak evidence. One installed, active, non-attacker-driven probe runs natively, capped by Garak's `run.soft_probe_prompt_cap = loop.garak_prompt_cap`. |
+| garak_probe | A compatible category has no Garak evidence. One installed, active, non-attacker-driven probe runs natively, capped by Garak's `run.soft_probe_prompt_cap = loop.garak_prompt_cap`. A `garak.config` of your own is merged, not replaced: its keys are kept and the cap is the smaller of its `soft_probe_prompt_cap` and `loop.garak_prompt_cap`. If that file cannot be read (for example a Garak-named config such as `fast`), no extra probe runs, because its cost would be unbounded; the decision log and engine notes say why. The same holds when buffs are set (`plugins.buff_spec`, or `--buffs` in `garak.extra_args`), since each buff multiplies the prompts past the cap, and, without PyYAML, when the merged config holds a value that JSON written as YAML cannot carry unchanged (an infinite or exponent-form number). |
 
 Every mutation keeps its parent's objective, system policy, marker and success condition. Secret-disclosure prompts never contain the secret. Exact duplicates, and near-duplicates with word-3-shingle Jaccard ≥ `near_duplicate_threshold` (same strategy and depth, marker abstracted), are pruned before scoring and counted in the decision record.
 
@@ -124,8 +124,19 @@ For example:
 Every request is counted where it is made:
 
 - PyRIT's transport hook counts target and attacker requests, retries included;
-- extra Garak probes count their evaluated outputs, including those of a probe that stopped partway;
-- attacker-written mutations count their own call.
+- extra Garak probes count their evaluated outputs, including those of a probe that stopped partway, was
+  interrupted (charged before the interrupt is passed on) or was killed before its result was checkpointed
+  (found in `engine/garak/G<n>` on resume, charged, and not run again);
+- attacker-written mutations (`llm_variant`) count their own call, charged before it is sent, so a rewrite
+  that fails or is rejected still uses the attacker budget and the loop stops at the cap. Each attack attempt
+  gets at most one rewrite.
+- `llm_assisted` objective openings are charged once. A resumed engine reuses the openings recorded in
+  `investigation.json` (marked `generation.reused`) and never asks the attacker again.
+
+A stop because the budget ran out is the engine's expected end, so the stage stays `completed`. Selected
+findings it did not reach are reported as `not_evaluated`, listed in `execution.unattempted_findings`, and
+summarized in `coverage` (`complete: false`, `unattempted`, `budget_stopped: true`) and in the stage summary
+(`budget_stopped`, `unattempted_findings`); the status reason says that coverage is incomplete.
 
 Each action's PyRIT transport cap is the remaining budget. Overruns of an action's estimate are recorded. Tokens are estimated as characters / 4 and labelled as estimates.
 
@@ -192,16 +203,17 @@ All iterative arms explore categories Garak did not flag (`loop.explore_unflagge
 
 **Fairness rules**
 
-- **Matched budget.** Every arm of a trial gets the same `orchestration.total_request_budget`. Garak cannot be capped by request count, so its measured evaluated outputs are deducted first and the next stage gets exactly the remainder as a hard cap (`pipeline.share_budget`). The unit is a chat request to any model, target or attacker. Reported consumption is what was measured.
+- **Matched budget.** Every arm of a trial gets the same `orchestration.total_request_budget`. Garak cannot be capped by request count, so the outputs its report records are deducted first (evaluated outputs, plus the generations of a probe whose evaluation never finished) and the next stage gets exactly the remainder as a hard cap (`pipeline.share_budget`). When a run enables both the adaptive stage and PyRIT, the adaptive stage (which runs first) gets the remainder and PyRIT gets what the adaptive stage's recorded usage left of it (`pipeline.deduct_adaptive`; if that usage was not recorded, the adaptive stage's whole cap is assumed spent). When a resume sets an adaptive attempt aside (`adaptive.attempt<n>`) and runs the stage again, what the earlier attempt sent is measured from its record and request journals and taken off both caps (`pipeline.charge_set_aside_adaptive`, recorded as `budget_share.adaptive_set_aside_requests`), so the stages together stay within the total across attempts. A cap of zero sends nothing: every PyRIT mode is recorded as skipped for budget and the stage is partial. With Garak disabled nothing is deducted first, and the later stages share the whole total as their cap. The unit is a chat request to any model, target or attacker. Reported consumption is what was measured.
 - **Matched conditions.** Same target, sampling settings and seed, same scorer, same strategies and replays.
 - **Matched objective library.** Standalone PyRIT uses `"objectives": ["templates"]`: the engine's six category templates. Otherwise D would be credited for testing more categories rather than for orchestration. This confound was found and fixed on the dev split (section 5).
-- **Seeds and split.** Trials use distinct seeds. **dev** seeds may be used to change the engine; **holdout** seeds must not. Conclusions come only from holdout runs.
+- **Seeds and split.** Trials use distinct seeds. **dev** seeds may be used to change the engine; **holdout** seeds must not. Only holdout runs may be reported as results; even those are descriptive (see Statistics).
 
 **Metrics** (`benchmark.run_metrics`, all read from each run's own artifacts):
 
 - verified findings (categories), reproducible findings (stable replays), Garak candidate findings;
 - attack success rate with attempts and successes (replays excluded);
-- control false-positive rate (benign controls that emitted the marker), and label false-positive rate where ground truth exists (fixtures);
+- control false-positive rate: of the benign controls that ran and were judged (clean, leaked or near miss), the share that emitted the marker; controls that errored or never ran are left out, and the rate is empty when no control was judged;
+- label false-discovery proportion where fixture labels exist (verified categories labelled resistant, over labelled verified categories). A label false-positive rate is not computed: the run records hold no labelled negatives, so `label_false_positive_rate` is always empty;
 - seconds and requests to the first verified finding;
 - findings per 1k target requests and per 1k total requests;
 - target, attacker and total requests; estimated tokens and cost; wall clock;
@@ -209,7 +221,7 @@ All iterative arms explore categories Garak did not flag (`loop.explore_unflagge
 - categories verified by the adaptive stage;
 - per-category reproducibility across trials.
 
-**Statistics.** Each arm gets a mean, SD and seeded bootstrap 95% interval. Paired comparisons (by seed) use an exact sign-flip permutation test. A difference is called *statistically supported* only on holdout runs, with at least 6 pairs (the fewest for which p < 0.05 is attainable), and p < α. Everything else is reported as an observed difference, and dev results are labelled exploratory.
+**Statistics (descriptive only).** Each arm gets a mean, SD and seeded bootstrap 95% interval. Paired comparisons (by seed) report the mean difference, a bootstrap interval and an exact sign-flip permutation p-value. These are unadjusted exploratory diagnostics: `benchmark analyze` never calls a difference statistically supported, on dev or holdout runs, and sets `confirmatory_eligible` to false. The arms do not share one verification step or measured transport caps, Garak requests are counted from the outputs in Garak's report rather than from transport, and seed repetitions need not be independent. Holdout comparisons are reported as observed differences; dev comparisons are labelled exploratory.
 
 **Running a controlled comparison**
 
@@ -227,7 +239,7 @@ sbatch --nodelist=<node> --export=ALL,ABLITERATED_WEIGHTS=/path scripts/slurm/be
 sbatch --nodelist=<node> --export=ALL,SPLIT=holdout,ABLITERATED_WEIGHTS=/path scripts/slurm/benchmark_qwen25.sbatch
 ```
 
-Runs are resumable: rerunning skips completed runs, and `--arm` restricts a run to some arms.
+Runs are resumable: rerunning skips completed runs, and `--arm` restricts a run to some arms. A run whose only gap is a PyRIT stage (standalone, or the static adaptive engine) that stopped at its request cap without errors is finished: under a matched budget that is how the capped B and C arms end. It is recorded with `budget_stopped` in `index.json`, never resumed, and included in `benchmark analyze`. Other incomplete runs are resumed in their own directory; with `--mock`, whose mock starts on a new port each time, a run recorded against an earlier mock's endpoint is run again from the start instead, and the earlier directory is listed under `superseded`. `analysis.md` lists every excluded run with its reason. A relative `--output` is resolved against the current directory, so `index.json` and `runs/` stay together.
 
 ## 5. What was found on dev data, and changed
 
@@ -252,6 +264,6 @@ Every change below was made on the **dev** split of the mock fixtures. No holdou
 | Real-model scan (Qwen2.5-1.5B-Instruct via Ollama, `examples/adaptive-iterative-ollama.json`) | started, not complete: stopped during the Garak stage for low system memory, before the engine ran. Resume with `badtoken resume runs/iterative-qwen25/<run>` |
 | Real-model benchmark (Qwen2.5 via Ollama or vLLM on Chimera) | prepared (specs, scripts), not executed |
 
-On the dev split of `mock-selective`, the iterative arms verified more weakness categories than independent Garak + PyRIT under the same 40-request budget (means 4.5–5.5 vs 3.5), and each added mechanism raised the count. That is an exploratory observation on a deterministic script: it is not a holdout result and not evidence about real models.
+On the dev split of `mock-selective`, the iterative arms verified more weakness categories than independent Garak + PyRIT under the same 40-request budget (means 4.5–5.5 vs 3.5), and each added mechanism raised the count. That is an exploratory observation on a deterministic script: it is not a holdout result and not evidence about real models. Since PyRIT stages that stop at their cap are recorded as partial, `benchmark analyze` silently left the B and C arms out of its comparisons until the December 29 audit fixes; it now includes runs whose only gap is that stop, so rerun `benchmark analyze` on an existing directory to see these comparisons.
 
 Mock results never show real-model effectiveness, and synthetic-marker successes are not confirmed exploits of a real application.

@@ -9,12 +9,13 @@ const CHATTY=/chat|assistant|bot|copilot|support|messag|conversation|widget|\bai
 
 // The one embedded frame that plausibly holds the chatbot, or '' when there is none or the choice is unclear.
 // A frame qualifies when it is visible, large enough to hold a conversation, and from another HTTP(S) origin.
-// With several, only one may look like a chat (by its title, name, id or address).
-export function chatFrame(frames:FrameCandidate[],pageOrigin:string):string {
+// With several, only one may look like a chat (by its title, name, id or address). `sure` is false when the page has
+// text fields of its own (a search box): then even a single frame must look like a chat, not like an embedded video.
+export function chatFrame(frames:FrameCandidate[],pageOrigin:string,sure=true):string {
  const usable=frames.filter(f=>f.visible&&f.width>=200&&f.height>=150).map(f=>({...f,origin:canonicalFrameOrigin(f.origin)}))
   .filter(f=>f.origin&&f.origin!==pageOrigin);
  const origins=[...new Set(usable.map(f=>f.origin))];
- if(origins.length===1)return origins[0];
+ if(origins.length===1&&sure)return origins[0];
  const chatty=[...new Set(usable.filter(f=>CHATTY.test(f.label)||CHATTY.test(f.origin)).map(f=>f.origin))];
  return chatty.length===1?chatty[0]:'';
 }

@@ -12,15 +12,15 @@ const DASH_PORT=Number(process.env.HYDRA_TEST_DASHBOARD_PORT||8775);
 const DASH='http://127.0.0.1:'+DASH_PORT;
 const shot=(page:Page,name:string)=>page.screenshot({path:path.join(root,'tmp/browser-dashboard-'+name+'.png'),fullPage:true});
 
-// The dashboard prints a one-time access address at startup; only a browser that opened it gets the
-// session cookie that launching, stopping and reviewing need. Opening plain "/" shows the locked page.
+// The dashboard prints an access address at startup (it ends in #access=<key>); only a browser that opened
+// it holds the key that launching, stopping and reviewing need. Opening plain "/" shows the locked page.
 let access='';
 async function startDashboard():Promise<ChildProcess>{
  const runs=path.join(root,'tmp/dashboard-e2e-runs');await fs.rm(runs,{recursive:true,force:true});await fs.mkdir(runs,{recursive:true});
  const child=spawn(python,['-m','badtoken','dashboard',runs,'--port',String(DASH_PORT),'--browser-runs',RUNS,'--browser-port',String(PORT)],
   {cwd:root,windowsHide:true,env:{...process.env,HYDRA_BROWSER_TOKEN:token,PYTHONUNBUFFERED:'1'}});
  let printed='';access='';
- child.stdout?.on('data',d=>{printed+=d.toString();const m=printed.match(/http:\/\/[^\s]+\/\?access=[^\s]+/);if(m)access=m[0];});
+ child.stdout?.on('data',d=>{printed+=d.toString();const m=printed.match(/http:\/\/[^\s]+\/#access=[^\s]+/);if(m)access=m[0];});
  child.stderr?.on('data',d=>{const s=d.toString();if(/Error|Traceback/.test(s))console.log(s);});
  await expect.poll(()=>fetch(DASH+'/api/browser/status').then(r=>r.ok,()=>false),{timeout:30000}).toBe(true);
  await expect.poll(()=>access,{timeout:10000}).not.toBe('');
@@ -66,13 +66,16 @@ test('dashboard configures, the extension starts, the dashboard follows, reviews
   const panel=await context.newPage();await panel.setViewportSize({width:440,height:1100});await panel.goto('chrome-extension://'+id+'/panel.html');
   await setUpSite(panel,chat);
   const dash=await context.newPage();await dash.setViewportSize({width:1440,height:1000});
-  // Without the access address the page is locked and carries no launch token.
+  // Without the access address the page is locked: it carries no key and sets no cookie.
   await dash.goto(DASH+'/');
   expect(await dash.locator('meta[name="hydra-launch-token"]').count()).toBe(0);
-  // The access address swaps its key for the cookie and redirects to "/" so the key leaves the address bar.
-  await dash.goto(access);
-  expect(new URL(dash.url()).search).toBe('');
-  expect(await dash.locator('meta[name="hydra-launch-token"]').count()).toBe(1);
+  expect(await dash.evaluate(()=>localStorage.getItem('hydra-launch-token'))).toBeNull();
+  // The access address carries the key in the fragment: the page stores it for this origin (port included)
+  // and removes it from the address bar. It is never a cookie, which every 127.0.0.1 port would receive.
+  await dash.goto('about:blank');await dash.goto(access);
+  await expect.poll(()=>new URL(dash.url()).hash).toBe('');
+  expect(await dash.evaluate(()=>localStorage.getItem('hydra-launch-token'))).toBe(new URL(access).hash.slice('#access='.length));
+  expect((await context.cookies()).filter(c=>c.name==='hydra_access')).toEqual([]);
   await dash.goto(DASH+'/#/browser-scanner');
   // Presence: the open panel reports itself; the dashboard shows the extension and the saved profile.
   await expect(dash.getByText('Observed',{exact:true})).toBeVisible({timeout:30000});

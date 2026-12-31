@@ -152,6 +152,33 @@ with (patch.object(host.launch, 'token_directory', return_value=Path(sys.argv[2]
             self.assertEqual(receive(proc.stdout), {"ok": False, "error": "BACKEND_UNAVAILABLE"})
             self.assertEqual(proc.stdout.read(), b"")
 
+    def test_a_browser_without_an_error_stream_can_start_it(self):
+        # Chrome opened from the Windows taskbar has none to pass on; Python then sets sys.stderr to None.
+        child = """
+import os, sys
+os.close(2)
+sys.stderr = None
+from pathlib import Path
+from unittest.mock import patch
+from badtoken.browser import native_host as host
+
+def serve(extension_id, directory, sock, source, sink):
+    print('stray output')
+    print('a progress bar', file=sys.stderr, flush=True)
+    os.write(2, b'a warning from a C library')
+    host._reply(sink, ok=True)
+
+with (patch.object(host.launch, 'token_directory', return_value=Path(sys.argv[2])),
+      patch.object(host, 'PORTS', (0,)), patch.object(host, '_serve', serve)):
+    sys.exit(host.main())
+"""
+        done = subprocess.run([sys.executable, "-c", child, ORIGIN, str(self.root.parent)], input=ENSURE,
+                              stdout=subprocess.PIPE, timeout=60)
+        self.assertEqual(done.returncode, 0)
+        out = io.BytesIO(done.stdout)
+        self.assertEqual(receive(out), {"ok": True})
+        self.assertEqual(out.read(), b"")
+
     @unittest.skipUnless(HAS_API, "browser backend dependencies required")
     def test_loopback_authentication_reuse_and_browser_disconnect(self):
         # An ephemeral test socket avoids touching any operator's backend.

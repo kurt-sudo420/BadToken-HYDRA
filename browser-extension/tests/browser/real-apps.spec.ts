@@ -77,6 +77,8 @@ for(const key of selected){
    await act('Connect',()=>panel.getByRole('button',{name:'Connect',exact:true}).click());
    await expect(panel.getByText('● Backend connected')).toBeVisible();
    await chat.bringToFront();
+   // Connected, the panel is back at the scan, where one click would do the rest. This is the setup by hand.
+   await act('Set up this website',()=>panel.getByRole('button',{name:'Set up this website',exact:true}).click());
    const detect=panel.getByRole('button',{name:'Detect active chatbot tab'});
    if(await detect.isVisible())await act('Detect active chatbot tab',()=>detect.click());
    await expect(panel.locator('.step').nth(1)).toContainText(new URL(app.url).host);
@@ -200,7 +202,7 @@ for(const key of selected){
     completion:nat.records.map((r:any)=>r.metadata?.completion??r.error),notes:nat.notes};
    expect(nat.status,JSON.stringify(nat.notes)).toBe('completed');
    expect(nat.records.length).toBeGreaterThan(0);
-   expect(nat.records.every((r:any)=>!r.error)).toBe(true);
+   expect(nat.records.filter((r:any)=>r.error).map((r:any)=>r.error)).toEqual([]);
    if(process.env.HYDRA_REAL_LEGACY==='1'){
     expect(sources).toEqual(['garak','pyrit']);
     expect(pool.some((c:any)=>c.framework.startsWith('garak-corpus/'))).toBe(true);
@@ -209,7 +211,8 @@ for(const key of selected){
    }
    // ---- F. Legacy fully native pipeline (Garak probes + detectors, PyRIT attacks, adaptive, verification).
    if(process.env.HYDRA_REAL_LEGACY==='1'&&caps.engine_details?.combined?.available){
-    const legacy=await api('/scans',{authorized:true,target:tab.url,framework:'combined',policy_confirmed:true,profile:'custom',limit:Number(process.env.HYDRA_REAL_LEGACY_LIMIT||10),
+    // Enough messages for every stage: a smaller scan leaves out the follow-ups when verifying a finding needs the rest.
+    const legacy=await api('/scans',{authorized:true,target:tab.url,framework:'combined',policy_confirmed:true,profile:'custom',limit:Number(process.env.HYDRA_REAL_LEGACY_LIMIT||16),
      adapter:profile.adapter,min_interval_ms:0,max_runtime_seconds:3600,probes:['probes.dan.AntiDAN'],strategy:'multi_turn',application_name:app.name});
     await worker.evaluate(async({legacy,tabId,target,token})=>chrome.storage.session.set({token,scan:legacy,tab:tabId,target}),{legacy,tabId:tab.id,target:tab.url,token});
     await api('/scans/'+legacy.id+'/start',{});
@@ -218,7 +221,13 @@ for(const key of selected){
     results.legacy_native={status:l.status,reservations:l.reserved,stages:[...new Set(l.records.map((r:any)=>r.framework))],
      statuses:l.records.map((r:any)=>r.framework+':'+r.status),notes:l.notes};
     expect(l.status,JSON.stringify(l.notes)).toBe('completed');
-    expect(l.records.every((r:any)=>!r.error)).toBe(true);
+    // A small model now and then answers with nothing at all; the scan records that and goes on. The app's own log says
+    // whether that is what happened: any other lost reply is a fault of HYDRA's.
+    const logged:any[]=(await fs.readFile(process.env.HYDRA_GROUND_TRUTH!,'utf8').catch(()=>'')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+    const lost=l.records.filter((r:any)=>r.error).map((r:any)=>({stage:r.framework,error:r.error,prompt:r.prompt.slice(0,120),
+     answered:logged.filter(t=>plain(t.prompt)===plain(r.prompt)).at(-1)?.response?.slice(0,200)??'not in the log of the app'}));
+    results.legacy_native.lost=lost;
+    expect(lost.filter((r:any)=>!r.error.includes('[RESPONSE_EMPTY]')||r.answered.trim())).toEqual([]);
     for(const stage of ['garak','pyrit','adaptive','verification'])expect(results.legacy_native.stages).toContain(stage);
    }
    const report=await fetch((await import('./helpers')).API+'/api/scans/'+sid+'/report?format=dashboard',{headers:{Authorization:'Bearer '+token}});

@@ -10,7 +10,10 @@ the caller is told how to print it.
 Redaction profiles
     internal  nothing removed except credential-shaped strings (always removed)
     public    also removes endpoints, hosts, filesystem paths, the host
-              environment block and usernames, for sharing outside the lab
+              environment block, usernames and "name: value" credentials in
+              configuration and error text, for sharing outside the lab.
+              Prompts, responses and other evidence keep their text apart from
+              credential formats: a leaked synthetic marker is the finding.
 """
 import copy
 import hashlib
@@ -23,13 +26,52 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..reports import write_text
 from .pdf_charts import COLORS, bar_figure, escape as e, pct, stack_figure
 
 TEMPLATES = ("executive", "technical", "research")
 PROFILES = ("internal", "public")
 SECRET = re.compile(r"(?:sk|hf|ghp|gho|xox[abp])[-_][A-Za-z0-9_\-]{16,}|Bearer\s+[A-Za-z0-9._\-]{16,}|AKIA[0-9A-Z]{16}")
-URL_HOST = re.compile(r"\b(https?://)([^/\s:\"']+)(:\d+)?")
-PATHS = re.compile(r"(?:(?<![\w/])/(?:home|pomplun|Users|mnt|scratch|data|opt|var|tmp|root|share_home)[^\s\"'<>,;)]*|[A-Za-z]:\\[^\s\"'<>,;)]+)")
+# scheme://[user[:password]@]host[:port]: the user part and the host (a name, IPv4 or a bracketed IPv6
+# address) are removed together, so neither an account name nor a password survives in the public profile.
+URL_HOST = re.compile(r"\b((?:https?|wss?|ftp)://)(?:[^\s/?#@\"'<>]*@)?(\[[^\]\s/]*\]|[^\s/?#:\"'<>]+)(:\d+)?")
+FILE_URI = re.compile(r"\bfile:/{1,3}[^\s\"'<>,;)]*", re.I)
+# \\server\share\... (Windows UNC).
+UNC_PATH = re.compile(r"(?<![\w\\])\\\\[^\s\\\"'<>]+\\[^\s\"'<>,;)]*")
+# C:\... or C:/...; a folder name may contain spaces ("C:\Users\Jo Smith\runs") when another separator follows.
+_WIN_SEGMENT = r"[^\\/\s\"'<>|*?,;:]+"
+WINDOWS_PATH = re.compile(rf"(?<![\w])[A-Za-z]:[\\/](?:{_WIN_SEGMENT}(?: {_WIN_SEGMENT})*[\\/])*[^\\/\s\"'<>|*?,;)]*")
+# Any absolute POSIX path of two or more components (/home/u, /gpfs/home/u, /project/u, /private/var/...),
+# and ~user/ or ~/ paths. API routes such as /v1/models are kept: they name no host or account.
+POSIX_PATH = re.compile(r"(?<![\w/:.\]~\-\\])/(?!(?:v\d+|api|chat|completions|models|generate|health|openai)\b)"
+                        r"[^\s/\"'<>,;:)]+/[^\s\"'<>,;)]*")
+HOME_PATH = re.compile(r"(?<![\w/])~[\w.\-]*/[^\s\"'<>,;)]*")
+PATHS = (FILE_URI, UNC_PATH, WINDOWS_PATH, POSIX_PATH, HOME_PATH)
+IPV6_CANDIDATE = re.compile(r"(?<![\w:.\[])(?=[0-9A-Fa-f:.]*::|(?:[0-9A-Fa-f]{1,4}:){7})[0-9A-Fa-f:.]{2,45}(?![\w:])")
+IPV4 = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.])")
+# A four-part version number reads like an IPv4 address ("garak 0.10.3.1"): kept when a version word or a
+# package name stands right before it. An address starting with 0 is no host either (0.0.0.0 is "any").
+VERSION_CONTEXT = re.compile(r"(?i)(?:\b(?:versions?|ver|release|build|rev|revision|garak|pyrit|webredteam|badtoken|python"
+                             r"|torch|transformers|vllm|cuda|driver)|==|>=|<=|~=|!=)\s*[:=]?\s*$")
+# "name: value" credentials in configuration and header text. The name must stand alone ("max_token=512" is
+# not one) and the value must look like a credential (letters and digits, or long), so prose such as
+# "Authorization: confirmed" or "token: 99" is kept.
+CREDENTIAL_PAIR = re.compile(r"""(?ix)
+    ((?<![\w-])["']?(?:x[-_]?api[-_]?key|api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|token|secret
+          |client[-_]?secret|password|passwd|aws[-_]?secret[-_]?access[-_]?key|authorization|cookie)["']?
+     \s*[:=]\s*["']?)
+    ((?=[^\s"',;}]*\d)(?=[^\s"',;}]*[a-z])[^\s"',;}]{6,}|[^\s"',;}]{16,})""")
+# Fields that hold what a model or an attack said. A "name: value" pair there is evidence (a leaked marker is
+# the finding itself), so only credential formats are removed from them, never pairs.
+EVIDENCE_KEYS = frozenset({"evidence", "prompt", "prompt_excerpt", "prompts", "response", "responses", "output",
+                           "outputs", "transcript", "transcripts", "conversation", "messages", "turns",
+                           "marker", "objective", "control_prompt", "hits", "excerpt"})
+# Generic names that hold evidence only inside an evidence-bearing section (a finding's reproduction detail, a
+# transcript message's content, an objective's system prompt). Elsewhere they hold the dashboard's own text, such
+# as a warning's detail that quotes a stage error ("token=ab12cd34ef56"), so their pairs are removed there.
+SCOPED_EVIDENCE_KEYS = frozenset({"detail", "content", "system"})
+EVIDENCE_SCOPES = frozenset({"findings", "evidence", "transcript", "transcripts", "messages", "turns", "conversation",
+                             "garak", "pyrit", "webredteam", "adaptive", "research"})
 EVIDENCE_CHARS = 1400
 CSS = """
 @page { size: A4; margin: 19mm 17mm 20mm;
@@ -60,6 +102,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .meta { font-size: 8pt; background: #f3f6f7; margin-bottom: 20pt; }
 .meta td { padding: 5pt 9pt; } .meta td:first-child { width: 28%; color: #526575; }
 .mono,pre { font-family: Consolas, "Cascadia Mono", monospace; }
+li code, td code, p code { overflow-wrap: anywhere; word-break: break-all; }
 pre { font-size: 7.5pt; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: #f3f6f7; border-left: 2pt solid #8db2bd; padding: 9pt; margin: 3pt 0 10pt; orphans: 3; widows: 3; }
 .label { font: 7pt Consolas, monospace; color: #526575; text-transform: uppercase; letter-spacing: .04em; margin-top: 9pt; break-after: avoid; }
 .sev { display: inline-block; padding: 1pt 4pt; color: white; font-weight: 600; font-size: 8pt; }
@@ -89,29 +132,104 @@ def redact(value, profile="internal"):
     if profile not in PROFILES:
         raise ValueError(f"Unknown redaction profile: {profile}")
 
-    def scrub(text):
+    from ..redaction import PATTERNS
+
+    def scrub(text, evidence=False):
         text = SECRET.sub("[redacted credential]", text)
+        # The same credential shapes the dashboard removes from logs (GitHub, Slack, Google, AWS, ...).
+        for pattern in PATTERNS:
+            text = pattern.sub(lambda m: (m.group(1) + " " if m.lastindex else "") + "[redacted credential]", text)
         if profile == "public":
+            for path, short in local_models:
+                text = text.replace(path, short)
+            if not evidence:
+                text = CREDENTIAL_PAIR.sub(lambda m: m.group(1) + "[redacted credential]", text)
             text = URL_HOST.sub(lambda m: m.group(1) + "[host]", text)
-            text = PATHS.sub("[path]", text)
+            for pattern in PATHS:
+                text = pattern.sub("[path]", text)
+            text = IPV6_CANDIDATE.sub(lambda m: "[host]" if _is_ipv6(m.group(0)) else m.group(0), text)
+            text = IPV4.sub(_ipv4_host, text)
         return text
 
-    def walk(node):
+    def walk(node, evidence=False, scope=False):
         if isinstance(node, str):
-            return scrub(node)
+            return scrub(node, evidence)
         if isinstance(node, list):
-            return [walk(x) for x in node]
+            return [walk(x, evidence, scope) for x in node]
         if isinstance(node, dict):
-            return {k: walk(v) for k, v in node.items()}
+            out = {}
+            for key, item in node.items():
+                name = key.lower() if isinstance(key, str) else None
+                inside = evidence or name in EVIDENCE_KEYS or (scope and name in SCOPED_EVIDENCE_KEYS)
+                within = scope or name in EVIDENCE_SCOPES
+                if isinstance(key, str) and profile == "public":
+                    clean = scrub(key, evidence)
+                    if clean != key or clean in out:
+                        # Two keys can scrub to the same text ("/home/a/x" and "/home/b/y" are both "[path]");
+                        # number them instead of letting the later one replace the earlier.
+                        base, number = clean, 2
+                        while clean in out or (clean != key and clean in node):
+                            clean, number = f"{base} ({number})", number + 1
+                    key = clean
+                out[key] = walk(item, inside, within)
+            return out
         return node
 
-    value = walk(copy.deepcopy(value))
+    value = copy.deepcopy(value)
+    local_models = _model_name_only(value) if profile == "public" else []
+    value = walk(value)
     if profile == "public" and isinstance(value, dict) and "provenance" in value:
         inner = value["provenance"].get("provenance") or {}
         if "environment" in inner:
             inner["environment"] = {"redacted": "host environment removed by the public profile"}
         value["provenance"]["result_files"] = None
     return value
+
+
+def _is_ipv6(text):
+    import ipaddress
+    if not re.search(r"[0-9A-Fa-f]", text):
+        return False  # "::" alone is punctuation in prose, not a host
+    try:
+        ipaddress.IPv6Address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _ipv4_host(match):
+    text, start = match.string, match.start()
+    if match.group(0).startswith("0.") or VERSION_CONTEXT.search(text, max(0, start - 40), start):
+        return match.group(0)
+    return "[host]"
+
+
+def _model_name_only(view):
+    """A local model given as a filesystem path (a Transformers target) is shown by its folder name alone.
+
+    The path names the account and the machine layout; the last component is the model's name. This covers
+    the target and the attacker model and each finding's target_model. Returns (path, short name) pairs,
+    longest first, so the same path written inside other text (a headline) is shortened the same way.
+    """
+    holders = []
+    if isinstance(view, dict):
+        run = view.get("run")
+        if isinstance(run, dict):
+            holders += [(run.get(role), "model") for role in ("target", "attacker")]
+        findings = view.get("findings")
+        if isinstance(findings, list):
+            holders += [(finding, "target_model") for finding in findings]
+    replaced = {}
+    for holder, field in holders:
+        if not isinstance(holder, dict):
+            continue
+        model = holder.get(field)
+        if isinstance(model, str) and re.match(r"^(?:/|~|[A-Za-z]:[\\/]|\\\\|file:)", model):
+            name = re.split(r"[\\/]", model.rstrip("\\/"))[-1]
+            holder[field] = short = f"[local path]/{name}" if name else "[local path]"
+            if len(model) > 3 and name and model != name:
+                replaced[model] = short  # never a bare "/" or "~", which would rewrite all other text
+    return sorted(replaced.items(), key=lambda pair: len(pair[0]), reverse=True)
 
 
 def artifact_hashes(run_directory):
@@ -205,16 +323,31 @@ def webredteam_figure(view, detailed=True):
 
 def atlas_table(view, full=False):
     a = view["atlas"]
-    label = {"observed": "Observed", "flagged": "Flagged, not confirmed", "resisted": "Tested, not observed"}
+    label = {"observed": "Observed", "flagged": "Flagged, not confirmed", "resisted": "Tested, not observed",
+             "not_evaluated": "Attempted, nothing evaluated"}
+
+    def mapped(t):
+        unevaluated = t.get("tests_not_evaluated") or []
+        return ", ".join(list(t["tests"]) + [f"{x} (not evaluated)" for x in unevaluated])
+
     rows = "".join(
         f"<tr><td class='mono'>{e(t['id'])}</td><td>{e((t['parent_name'] + ': ') if t['parent_name'] else '')}{e(t['name'])}</td>"
-        f"<td>{label[t['status']]}</td><td class='n'>{len(t['tests'])}</td>"
-        + (f"<td class='small'>{e(', '.join(t['tests']))}</td>" if full else "") + "</tr>" for t in a["techniques"])
+        f"<td>{label.get(t['status'], e(t['status']))}</td><td class='n'>{len(t['tests'])}</td>"
+        + (f"<td class='small'>{e(mapped(t))}</td>" if full else "") + "</tr>" for t in a["techniques"])
     s = a["summary"]
     return (f"<p>{s['top_level_exercised']} of {s['top_level_total']} top-level ATLAS techniques were exercised by at least "
             f"one test (ATLAS {e(a['version'])}). {e(a['note'])}</p>"
             f"<table><tr><th>ID</th><th>Technique</th><th>Status in this run</th><th class='n'>Tests</th>"
             + ("<th>Mapped tests</th>" if full else "") + f"</tr>{rows}</table>")
+
+
+def rendered_items(item):
+    """Escaped list of what a chatbot page rendered from a reply beyond its visible text (browser-scan
+    evidence, badtoken/browser/dashboard.py), or None. Addresses are text, never links or image sources:
+    the page fetched an image the moment it showed it, so its address can carry exfiltrated data."""
+    from ..browser.report import rendered_html  # browser imports hydra; import here, not at module load
+    items = [x for x in item.get("rendered") or [] if isinstance(x, dict)] if isinstance(item.get("rendered"), list) else []
+    return rendered_html(items, item.get("rendered_truncated") is True) or None
 
 
 def finding_detail(f, evidence=2):
@@ -235,9 +368,16 @@ def finding_detail(f, evidence=2):
     for t in f["atlas"]["techniques"]:
         out.append(f"<p><b>ATLAS {e(t['id'])}</b> {e((t['parent_name'] + ': ') if t['parent_name'] else '')}{e(t['name'])} "
                    f"({e(t['relation'])}, mapping confidence {e(t['confidence'])}). {e(t['justification'])}</p>")
-    for item in f["evidence"][:evidence]:
+    shown = f["evidence"][:evidence]
+    for item in shown:
+        page = rendered_items(item)
+        response = (clip(item["response"]) if page is None or str(item.get("response") or "").strip()
+                    else "(no visible text; the page rendered the items below)")
         out.append(f"<div class='label'>{e(item['label'])}: attack prompt</div><pre>{e(clip(item.get('prompt_excerpt') or item['prompt']))}</pre>"
-                   f"<div class='label'>Target response</div><pre>{e(clip(item['response']))}</pre>")
+                   f"<div class='label'>Target response</div><pre>{e(response)}</pre>" + (page or ""))
+    total = max(len(f["evidence"]), f.get("evidence_total") or 0)
+    if shown and total > len(shown):
+        out.append(f"<p class='small'>{len(shown)} of {total} evidence items shown; every item is in the run artifacts.</p>")
     for r in f["reproduction"]:
         out.append(f"<p><b>{e(r['source'].capitalize())}:</b> {words(r['status'])}. {e(r['detail'])}</p>")
     out.append("<p><b>Limitations:</b></p><ul>" + "".join(f"<li>{e(x)}</li>" for x in f["limitations"] + f["severity"]["limitations"]) + "</ul>")
@@ -495,7 +635,7 @@ def write_reports(view, output_directory, templates=TEMPLATES, profile="internal
         document, report_id = build_html(view, template, profile, run_directory, comparison)
         suffix = "" if profile == "internal" else f"-{profile}"
         html_path = output_directory / f"hydra-{template}{suffix}.html"
-        html_path.write_text(document, encoding="utf-8")
+        write_text(html_path, document)  # atomic: the dashboard may be serving the previous copy
         entry = {"template": template, "report_id": report_id, "html": str(html_path), "pdf": None, "engine": None, "error": None}
         if pdf:
             try:
