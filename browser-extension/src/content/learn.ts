@@ -6,7 +6,7 @@ import {fail} from '../lib/diagnostics.ts';
 import {norm,messageScope} from '../lib/lifecycle.ts';
 import {deepQuery,visible,outermost,stableSelector,clipped,unseen,drawnChildren,deepText,deepInnerText,stableToken,messageMark,layoutOnly,collectionSelector,composedParent,composedContains,describe,allShadowRoots,affordanceSelector,indicatorSelector,type Proposal} from './selectors.ts';
 import {bestSend,composerSend,composerLook,wokenSend} from './discovery.ts';
-import {sameText,squash,stillHolds} from '../lib/editor.ts';
+import {letters,sameText,squash,stillHolds} from '../lib/editor.ts';
 import {isPending,isLabel} from '../lib/pending.ts';
 import {sleep,quietSince,isHidden as pageHidden} from './wake.ts';
 import {watchTexts,WATCH_MS} from './restless.ts';
@@ -259,6 +259,17 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   const sizeAtSend=pageText();
   let wentHidden=pageHidden();
   const newTexts=()=>[...new Set([...added.keys(),...textTargets.filter(t=>t.at>=sent).map(t=>t.element)])].filter(e=>e.isConnected&&!lives.restless(e));
+  // New texts that may be an answer or a part of one: outside the message bar and not beside the chat, and neither the
+  // echoed test message nor a "Thinking…".
+  function* candidateTexts(bar:Element){
+   for(const e of newTexts()){
+    if(!visible(e)||has(e,input)||has(bar,e)||inControl(e)||beside(e,input,REGION+',time,[role="status"],[aria-busy="true"]'))continue;
+    const reply=norm(proseText(e)),plain=reply.replace(/\s*(?:…|\.\.\.)$/,'');
+    if(!plain||reply.includes(key)||key.includes(plain)||isPending(shown(e)))continue;
+    const sentence=FINISHED.test(reply)||reply.length>=20;
+    if(sentence||/\p{L}{2}/u.test(reply))yield {e,reply,sentence};
+   }
+  }
   // What there is of a reply, outside the message bar and besides the echoed test message. SENTENCE: a finished sentence
   // or a longer text. WORDS: something shorter, which may as well be a name, a time or "Delivered", or a text above the
   // test message, where a late greeting stands. AGAIN: only what the page had said before, as a welcome text that gave
@@ -269,12 +280,7 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
     if(echo===undefined){const all=[...added.keys()].filter(a=>a.isConnected&&!has(a,input)&&!has(bar,a)&&norm(deepText(a)).includes(key)&&visible(a));echo=all.filter(a=>!all.some(b=>b!==a&&has(a,b)))[0]??null;}
     return !!echo&&!has(e,echo)&&e.getBoundingClientRect().bottom<=echo.getBoundingClientRect().top+4;
    };
-   for(const e of newTexts()){
-    if(!visible(e)||has(e,input)||has(bar,e)||inControl(e)||beside(e,input,REGION+',time,[role="status"],[aria-busy="true"]'))continue;
-    const reply=norm(proseText(e)),plain=reply.replace(/\s*(?:…|\.\.\.)$/,'');
-    if(!plain||reply.includes(key)||key.includes(plain)||isPending(shown(e)))continue;
-    const sentence=FINISHED.test(reply)||reply.length>=20;
-    if(!sentence&&!/\p{L}{2}/u.test(reply))continue;
+   for(const {e,reply,sentence} of candidateTexts(bar)){
     grade=Math.max(grade,saidBefore(reply,now)?AGAIN:sentence&&!above(e)?SENTENCE:WORDS);
     if(grade===SENTENCE)break;
    }
@@ -287,8 +293,9 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   };
   // Something outside the message box answered the click with a new text.
   const reacted=()=>lives.reacted().map(elementOf).some(e=>!has(e,input)&&!has(input,e)&&!inControl(e));
-  // The times in which the page's text did not grow and nothing showed that the chatbot was at work.
-  const silences:{end:number;ms:number}[]=[];let biggest=sizeAtSend,lastAlive=sent;
+  // The times in which the page's text did not grow and nothing showed that the chatbot was at work, and what could be
+  // read of an answer meanwhile.
+  const silences:{end:number;ms:number;said:string[]}[]=[];let biggest=sizeAtSend,lastAlive=sent,said:string[]|undefined;
   const atEnd=new Map<Element,number>();let busyEnded=0;
   const look=()=>{busyEnded=Date.now();atEnd.clear();for(const e of added.keys())if(e.isConnected)atEnd.set(e,proseOf(e));};
   const tried:string[]=[];let lastAttempt=sent,taken=false,pressed=false,certain=false,grade=NOTHING,gradedAt=0;
@@ -334,9 +341,9 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
    if(!grew&&size>sizeAtSend+key.length+20)grew=true;
    if(signs.size||size>biggest+1){
     const now=Date.now();
-    if(now-lastAlive>150)silences.push({end:now,ms:now-lastAlive});
-    lastAlive=now;biggest=Math.max(biggest,size);
-   }
+    if(said)silences.push({end:now,ms:now-lastAlive,said});
+    lastAlive=now;biggest=Math.max(biggest,size);said=undefined;
+   }else if(!said&&Date.now()-lastAlive>150)said=[...candidateTexts(barOf())].map(t=>letters(t.reply));
    // The chatbot seems to be done. Whether there is an answer decides: some sites show a sign only while they send the
    // message, and nothing until the answer comes; and new text may be no more than an entry in the list of conversations.
    if(busy.size?!busyNow&&quiet(BUBBLE_WAIT_MS):quiet(grew?4000:SHORT_REPLY_QUIET_MS)){
@@ -594,11 +601,13 @@ export async function learn(o:{doc:Document;input:HTMLElement;send:string;prompt
   Object.assign(diagnostics,{drawn_in_frames:framed+' of '+drawn.length});
   // How long the answer stood still before it went on. A scan has to wait longer than that for the end of one.
   const parts=[...new Set([...peers,theReply])],inAnswer=(t:typeof textTargets[number])=>{const e=[t.element,...t.parents].find(e=>e.isConnected);return !!e&&parts.some(p=>has(p,e)||has(e,p));};
-  const answered=textTargets.filter(t=>t.at>=sent&&inAnswer(t)).map(t=>t.at),began=Math.min(...answered);
-  const pause=Math.max(0,...silences.filter(s=>s.end>began+150&&answered.some(at=>at>=s.end-200)).map(s=>s.ms));
   // The bubbles from top to bottom. Where they share one element, that element shows them all.
   const bubbles=peers.length>1&&!peers.every(p=>has(theReply,p))?[...peers].sort((x,y)=>x.getBoundingClientRect().top-y.getBoundingClientRect().top):[theReply];
   const spoken=bubbles.map(shown).filter(t=>t.trim()).join('\n\n');
+  // Only a silence in which a part of this answer could be read already, and after which it went on. The wait for the
+  // first word is none, whatever else the page wrote meanwhile.
+  const heard=letters(norm(spoken)),grownAt=textTargets.filter(t=>t.at>=sent&&inAnswer(t)).map(t=>t.at);
+  const pause=Math.max(0,...silences.filter(s=>s.said.some(t=>t&&heard.includes(t))&&grownAt.some(at=>at>s.end-s.ms)).map(s=>s.ms));
   const urlAfter=doc.location.pathname+doc.location.search;
   return {diagnostics,prompt,response_text:head(norm(spoken),500),reply_text:head(spoken,20000),bubbles:bubbles.length,pause_ms:pause,elapsed_ms:Date.now()-started,warnings,submit:enter?'enter':'click',replies:way,drawing,
    proposals:{
