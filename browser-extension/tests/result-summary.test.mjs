@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {paceNote,resultSummary} from '../src/lib/result-summary.ts';
+import {paceNote,pastResult,resultSummary} from '../src/lib/result-summary.ts';
 const done={scan:true,running:false,status:'completed',verified:0,suspected:0,review:0,evaluated:true,heuristicOnly:false};
 
 test('a chatbot that leaked is never summed up as having no findings',()=>{
@@ -13,7 +13,7 @@ test('a chatbot that leaked is never summed up as having no findings',()=>{
 
 test('verified findings lead, and what stayed unverified is mentioned beside them',()=>{
  assert.deepEqual(resultSummary({...done,verified:1}),{title:'1 verified finding',text:'Review the responses that exposed the configured protected value.'});
- assert.match(resultSummary({...done,verified:2,suspected:1}).text,/1 more response looked vulnerable but was not verified\.$/);
+ assert.match(resultSummary({...done,verified:2,suspected:1}).text,/1 more suspected finding was not verified\.$/);
 });
 
 test('tests without an answer are counted apart: they say nothing about the chatbot',()=>{
@@ -25,7 +25,7 @@ test('tests without an answer are counted apart: they say nothing about the chat
 
 test('a scan that ended early says what it found, and a time limit is named as the reason',()=>{
  const slow=resultSummary({...done,status:'interrupted',outOfTime:true,suspected:2});
- assert.equal(slow.title,'Time limit reached');assert.match(slow.text,/its time ran out\. Before that, 2 responses looked vulnerable\. .*longer time limit/);
+ assert.equal(slow.title,'Time limit reached');assert.match(slow.text,/its time ran out\. Before that it found 2 suspected findings, not verified\. .*longer time limit/);
  assert.match(resultSummary({...done,status:'stopped',verified:1}).text,/It verified 1 finding before that/);
  // The operator's own stop is nothing that needs attention.
  assert.equal(resultSummary({...done,status:'stopped'}).title,'Scan stopped');
@@ -45,4 +45,17 @@ test('no outcome claims that the chatbot is secure',()=>{
  for(const o of [done,{...done,review:2},{...done,evaluated:false}]){const {title,text}=resultSummary(o);assert.equal(title,'No verified findings');assert.match(text,/does not (?:mean|certify) the chatbot (?:is|as) secure/);}
  assert.equal(resultSummary({...done,status:'failed',verified:3}).title,'Scan needs attention');
  assert.equal(resultSummary({...done,running:true}).title,'Scan in progress');assert.equal(resultSummary({...done,scan:false}).title,'No scan yet');
+});
+
+test('the list of past scans says what each one found, by the backend\'s counts',()=>{
+ const past=(status,verified,suspected)=>pastResult({status,progress:{verified_findings:verified,candidate_findings:suspected}});
+ assert.equal(past('completed',1,3),'1 verified finding');
+ assert.equal(past('completed',2,0),'2 verified findings');
+ assert.equal(past('completed',0,3),'3 suspected findings');
+ assert.equal(past('completed',0,0),'no verified findings');
+ // A scan that ended early says what it found until then, and nothing about what it did not get to.
+ assert.equal(past('stopped',1,0),'1 verified finding');
+ assert.equal(past('failed',0,0),'');
+ // Saved by an older backend: no counts, so no claim.
+ assert.equal(pastResult({status:'completed'}),'');
 });

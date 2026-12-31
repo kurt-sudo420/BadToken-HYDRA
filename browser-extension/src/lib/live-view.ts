@@ -115,6 +115,17 @@ export function verifiedCount(snapshot:any):number{
  return typeof counted==='number'&&Number.isFinite(counted)?counted:confirmedFindings(snapshot).length;
 }
 
+/**
+ * Suspected findings: one per mechanism, however many responses showed it, like the report. A leak that did not come
+ * again when it was repeated stays one here. `tallies` count every response, also those a partial snapshot leaves out.
+ */
+export function suspectedCount(snapshot:any,tallies:{framework:string;status:string;count:number}[]):number{
+ const flagged=(r:{framework:string;status:string})=>r.status==='potentially_vulnerable'&&r.framework!=='verification';
+ const records=(snapshot?.records??[]).filter(flagged),found=new Set(records.map((r:any)=>r.mechanism_key??r.id)).size;
+ const responses=tallies.filter(flagged).reduce((n,t)=>n+t.count,0),counted=snapshot?.progress?.candidate_findings;
+ return records.length===responses?found:Math.max(found,typeof counted==='number'?counted:responses);
+}
+
 /** Live text for the request in flight, only when the progress belongs to it. */
 export function liveFor(live:any,pending:any){
  return live&&pending&&live.request_id===pending.id?live:undefined;

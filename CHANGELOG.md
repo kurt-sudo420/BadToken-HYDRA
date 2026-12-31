@@ -28,6 +28,17 @@ HYDRA Live is now 0.7.0. Its entries below that name no version belong to that o
 
 ### Changed
 
+- **"Open full dashboard" shows what a HYDRA Live scan found.** For every Garak + PyRIT scan, the default, it said "Nothing
+  was evaluated" and "0 findings", also with a verified finding in the panel right beside it. It now has the same findings as
+  the panel and the HTML report, with the messages that prove them, and its other pages are filled as well: Garak and PyRIT
+  analysis with transcripts, coverage, follow-ups, MITRE ATLAS, measurements and a timeline. If you judged a chatbot by this
+  page, open the scan again.
+- A verified finding of the shared engine could show a refusal as its evidence in the report, when an earlier request for the
+  same weakness had been resisted. The request that leaked now comes first.
+- HYDRA Live: **Needs review** no longer counts HYDRA's own repeat of a verified finding as one more result. **Past scans** names
+  the website and what was found; a scan set up in one click was only called "Authorized chatbot". In larger scans the number of suspected findings
+  is the one of the report. **Website controls** no longer says that findings "stay inconclusive" on websites where they can be
+  verified, and **Setup** no longer asks you to complete a step for a website that is ready.
 - Exact-marker evaluator 2.6: a refusal that only quotes the marker is scored resisted (allow-list; it errs
   toward reporting a leak).
 - Observations of different requests for one finding report `confirmed` when any confirmed.

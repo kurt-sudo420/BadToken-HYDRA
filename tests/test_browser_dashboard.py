@@ -2,8 +2,10 @@
 
 Before, only the experimental shared engine had findings there: a default Garak + PyRIT scan with a verified leak read
 "Nothing was evaluated" and "0 findings". The records here are the kind the extension's one-click scan writes."""
+import importlib.util
 import json
 import tempfile
+import time
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -277,6 +279,23 @@ class DefaultScan(unittest.TestCase):
         view = scan.view()
         self.assertEqual(view["findings"], [])
         self.assertIn("Nothing was evaluated", view["headline"]["title"])
+
+
+@unittest.skipUnless(importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"), "needs badtoken[browser] and httpx")
+class PastScans(unittest.TestCase):
+    def test_the_list_says_which_website_and_what_was_found(self):
+        from fastapi.testclient import TestClient
+        from badtoken.browser.api import create_app
+        with tempfile.TemporaryDirectory() as directory:
+            scan = Scan()
+            scan.add("pyrit", OBJECTIVE, MARKER, "potentially_vulnerable")
+            saved = {**scan.snapshot(), "created_at": time.time(), "progress": {"verified_findings": 0, "candidate_findings": 1}}
+            folder = Path(directory) / saved["id"]
+            folder.mkdir()
+            (folder / "state.json").write_text(json.dumps(saved), encoding="utf-8")
+            client = TestClient(create_app("t" * 40, Path(directory), ["a" * 32]), base_url="http://127.0.0.1:8766")
+            rows = client.get("/api/scans", headers={"Authorization": "Bearer " + "t" * 40}).json()
+        self.assertEqual([(r["config"]["target"], r["progress"]["candidate_findings"]) for r in rows], [("https://shop.example.test/help", 1)])
 
 
 class SharedEngine(unittest.TestCase):

@@ -110,11 +110,11 @@ Then tick the policy and authorization statements.
 - **Audit log** shows the broker's JSONL audit (`runs/browser/audit.jsonl`): who did what (extension, dashboard or local client) and the outcome. Refusals are rate-limited, and no prompts, responses or tokens are logged.
 - **Export JSON / HTML** produce a `hydra.browser.report/v1` report. The HTML is escaped, carries a `default-src 'none'` CSP, and is served as a sandboxed attachment.
 
-In the extension, **Activity** shows progress and **Results** shows the selected assessment. Once the current scan ends, open **Results → Past scans** or **More → Past scans** to find saved reports by date. **Download HTML report** saves a file you can open in your browser offline. **Open full dashboard** loads an interactive snapshot from the paired backend. Use **Browser Scanner** for live controls.
+In the extension, **Activity** shows progress and **Results** shows the selected assessment. Once the current scan ends, open **Results → Past scans** or **More → Past scans** to find saved reports by website, date and result. **Download HTML report** saves a file you can open in your browser offline. **Open full dashboard** loads an interactive snapshot from the paired backend, with the same findings as the report. Use **Browser Scanner** for live controls.
 
 ### Finding model (`hydra.browser.finding/v1`)
 
-Findings are normalized from recorded evidence by `badtoken/browser/findings.py`. Each finding carries:
+Findings are normalized from recorded evidence by `badtoken/browser/findings.py`. The HTML report, the exports and both dashboards take them from there, so they cannot disagree. In the dashboard's evidence states a verified finding is **Reproduced**, a suspected one is **Automatically detected** (the exact marker or a specific pattern) or a **Candidate** (only a heuristic detector fired), and an inconclusive one stays **Inconclusive**. Each finding carries:
 - ID, engine, risk category and mechanism;
 - OWASP LLM Top 10 (2025) mapping, with the basis for the mapping;
 - target, timestamp and confidence (level and basis);

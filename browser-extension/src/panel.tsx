@@ -8,7 +8,7 @@ import {ReplyScan} from './panel/reply-scan.tsx';
 import {DEFAULT_ADAPTER,reloads,type Adapter} from './lib/adapter-config.ts';
 import {HydraError,classify,type Diagnostic} from './lib/diagnostics.ts';
 import {PORTS,validPort,httpBase} from './lib/connection.ts';
-import {bindAdapter,exportBundle,importBundle,loadAll,policyConfirmed,upsert,type Profile,type CheckStatus} from './lib/profile.ts';
+import {bindAdapter,exportBundle,importBundle,loadAll,policyConfirmed,sameAdapter,upsert,DEFAULT_NAME,type Profile,type CheckStatus} from './lib/profile.ts';
 import {budgetChecks,capabilityChecks,summarize,type Check} from './lib/preflight.ts';
 import {backend,page,diagnosticOf,setFrameRoute,frameRoute,cancelPage,pageCancelled,resumePage,stillWanted} from './panel/client.ts';
 import {chatFrame} from './lib/frames.ts';
@@ -18,10 +18,11 @@ import {LEARN_PROMPT,MEMORY_QUESTION,learnPrompt,referenceWord,remembers,narrowH
 import {Chip,DiagnosticView,Checks} from './panel/ui.tsx';
 import {HandoffList,type Handoff} from './panel/handoff.tsx';
 import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
-import {paceNote,resultSummary} from './lib/result-summary.ts';
+import {paceNote,pastResult,resultSummary} from './lib/result-summary.ts';
+import {reviewTotal} from './lib/passive.ts';
 import {OPERATOR_STOP,scanFailures} from './lib/failures.ts';
 import {BUILD} from './lib/build.ts';
-import {PHASES,describeTest,liveFor,tileWindows,verifiedCount,replyText,resultLabel,engineName,byUrgency} from './lib/live-view.ts';
+import {PHASES,describeTest,liveFor,tileWindows,suspectedCount,verifiedCount,replyText,resultLabel,engineName,byUrgency} from './lib/live-view.ts';
 import {RenderedList} from './panel/rendered-list.tsx';
 import {effectiveSnapshot,pairingBlocked,restorePlan} from './lib/session.ts';
 import {completionOf,isPartial,observations,recordTotal,withDetail} from './lib/stored-snapshot.ts';
@@ -29,7 +30,8 @@ import {detailLoader} from './lib/detail-loader.ts';
 
 const TABS=['Passive','Reply','Scanner','Setup','Target','Preflight','Live Activity','Findings','Evidence','History','Settings'] as const;
 type Tab=typeof TABS[number];
-type HistoryRow={id:string;status:string;created_at?:number;expires_at?:number;reserved:number;limit:number;config?:{application_name?:string}};
+type HistoryRow={id:string;status:string;created_at?:number;expires_at?:number;reserved:number;limit:number;config?:{application_name?:string;target?:string};
+ progress?:{verified_findings?:number;candidate_findings?:number}};
 const MAIN_TABS:[Tab,string][]=[['Passive','Scan'],['Live Activity','Activity'],['Findings','Results']];
 const MORE_TABS:[Tab,string][]=[['Reply','Reply check'],['Scanner','Website scans'],['Setup','Setup'],['Target','Website controls'],['Preflight','Connection checks'],['Evidence','Evidence'],['History','Past scans'],['Settings','Settings']];
 type RoleKey='input'|'send'|'response'|'user'|'reset'|'confirm'|'busy'|'container'|'frame';
@@ -99,7 +101,7 @@ function App(){
  const discoveryGeneration=useRef(0),startLock=useRef(false),candidateRef=useRef<chrome.tabs.Tab>(),detecting=useRef(false);
  const [restoring,setRestoring]=useState(true);
  const connectionGeneration=useRef(0);
- const [name,setName]=useState('Authorized chatbot'),[target,setTarget]=useState(''),[tab,setTab]=useState<number>();
+ const [name,setName]=useState(DEFAULT_NAME),[target,setTarget]=useState(''),[tab,setTab]=useState<number>();
  const [authorized,setAuthorized]=useState(false),[policy,setPolicy]=useState(false),[compat,setCompat]=useState('Not validated');
  const [adapter,setAdapter]=useState<Adapter>(DEFAULT_ADAPTER),[manual,setManual]=useState(false),[profiles,setProfiles]=useState<Record<string,Profile>>({});
  const profilesRef=useRef<Record<string,Profile>>({});
@@ -963,9 +965,9 @@ function App(){
   preflight.push({id:'engine',label:'Selected engine',component:'backend',...engineNotice(caps,engine),
    status:engineStatus(caps,engine)==='checking'?'unverified':'unsupported'});
  }
- const reviewCount=groups.length?groups.filter((g:any)=>g.status==='inconclusive').length:tallies.filter(t=>['inconclusive','potentially_vulnerable','infrastructure_failure'].includes(t.status)).reduce((n,t)=>n+t.count,0);
+ const reviewCount=groups.length?groups.filter((g:any)=>g.status==='inconclusive').length:reviewTotal(tallies);
  const hasEvaluatedFindings=groups.length>0||tallies.some(t=>t.status!=='not_evaluated'&&t.count>0);
- const suspected=groups.length?0:tallies.filter(t=>t.status==='potentially_vulnerable'&&t.framework!=='verification').reduce((n,t)=>n+t.count,0);
+ const suspected=groups.length?0:suspectedCount(view,tallies);
  const answered=rows.filter((r:any)=>!r.error);
  const {title:resultTitle,text:resultDescription}=resultSummary({scan:!!scan,running:!!running,status:scan?.status??'',verified,suspected,review:reviewCount,evaluated:hasEvaluatedFindings,
   outOfTime:(view?.notes??[]).some((n:any)=>n?.runtime_limit),
@@ -1007,6 +1009,8 @@ function App(){
   const accessChecked=detected&&(!!discovery||!!saved?.validation&&saved.authorization.authorized&&saved.authorization.source==='local');
   const steps=[connected,!!candidate,accessChecked&&(authorized||!!saved?.authorization.authorized&&saved.authorization.source==='local'),controlsOk,!!calibration||(byReload?!!saved?.validation&&reloads(saved.adapter):adapter.greeting!=='allowed'),setupReady];
   const current=steps.findIndex(x=>!x);
+  // Saved, scanned perhaps, and nothing changed since: the last step is an offer, not something left to do.
+  const ready=current===5&&savedReady&&!!saved&&sameAdapter(adapter,saved.adapter);
   // A render helper, not a component: a component defined here would remount (and drop input focus) on every render.
   const summaries=['Connected on port '+port,(candidate?.url??'')+(saved&&adapter.origin===saved.origin&&adapter.version===saved.adapter.version?' · using saved setup “'+saved.name+'” v'+saved.adapter.version:''),adapter.origin===candidateOrigin?'Controls detected on '+candidateOrigin:'',
    'Message box, send button and replies confirmed'+(byReload?' · new conversations start by reloading the page':', New chat confirmed')+(learned?' · test reply seen: “'+String(learned.response_text).slice(0,80)+'”':''),{none:'No automatic greeting; HYDRA stops if one ever appears',expected:'Greets every new conversation; HYDRA waits for the greeting and keeps it out of the evidence',
@@ -1016,7 +1020,7 @@ function App(){
    {steps[n]&&n!==current&&summaries[n]&&<p className="step-summary">{summaries[n]}</p>}
    {(n===current||setupEdit===n||(n===5&&setupReady))&&<>{children}{n===(setupEdit??(current<0?5:current))&&setupProgress}</>}</section>;
   return <>
-  <div className="setup-intro"><h2>Set up this website once</h2><p className="muted">{current<0?'Setup saved. You can scan or edit a completed step.':'Step '+(current+1)+' of 6. Complete the highlighted step to continue.'} Your choices are saved for this website.</p></div>
+  <div className="setup-intro"><h2>Set up this website once</h2><p className="muted">{current<0||ready?'Setup saved. You can scan or edit a completed step.':'Step '+(current+1)+' of 6. Complete the highlighted step to continue.'} Your choices are saved for this website.</p></div>
   {step(0,'Connect to the HYDRA backend',<><p className="muted">Start the backend on this computer first (scripts\windows\hydra-live.cmd). It copies a pairing token to your clipboard.</p>
    <div className="buttons"><button disabled={busy} onClick={()=>guarded(findBackend)}>Find backend</button></div>{portNote&&<p className="explain">{portNote}</p>}
    <div className="grid"><label>Backend port<select disabled={!!running} value={port} onChange={e=>{manualEdit();if(managed)setToken('');setPort(Number(e.target.value));}}>{PORTS.map(p=><option key={p} value={p}>{p}</option>)}</select></label>
@@ -1199,8 +1203,9 @@ function App(){
       }
       setScan(selected);navigate('Findings');
      })}>
-     <b>{h.config?.application_name||'Browser assessment'}</b>
-     <span>{h.created_at&&new Date(h.created_at*1000).toLocaleString()}{h.created_at?' · ':''}{h.status}</span>
+     <b>{originOf(h.config?.target)||'Browser assessment'}</b>
+     {h.config?.application_name&&h.config.application_name!==DEFAULT_NAME&&<span>{h.config.application_name}</span>}
+     <span>{h.created_at&&new Date(h.created_at*1000).toLocaleString()}{h.created_at?' · ':''}{h.status}{pastResult(h)&&' · '+pastResult(h)}</span>
      <small>{h.reserved}/{h.limit} requests · {h.id.slice(0,12)}{h.expires_at?' · expires '+new Date(h.expires_at*1000).toLocaleDateString():''}</small>
     </button>)}</>}
  </section>}

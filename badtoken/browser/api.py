@@ -572,7 +572,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             when = expiry(row)
             if when is not None and when <= now and file.parent.name not in scans:
                 continue  # expired; the sweep deletes it
-            result.append({k: row.get(k) for k in ["id", "status", "created_at", "expires_at", "reserved", "limit", "config"]})
+            result.append({k: row.get(k) for k in ["id", "status", "created_at", "expires_at", "reserved", "limit", "config", "progress"]})
 
         def created(row):
             value = row.get("created_at")

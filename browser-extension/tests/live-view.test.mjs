@@ -1,7 +1,7 @@
 // The Live Demo view describes only what the scan recorded (pure logic; the page itself runs in Playwright).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {describeTest,decisions,confirmedFindings,liveFor,verdict,mechanismKeys,verifiedCount,replyText,byUrgency,resultLabel,engineName} from '../src/lib/live-view.ts';
+import {describeTest,decisions,confirmedFindings,liveFor,verdict,mechanismKeys,suspectedCount,verifiedCount,replyText,byUrgency,resultLabel,engineName} from '../src/lib/live-view.ts';
 import {readFileSync} from 'node:fs';
 
 test('each request is labelled from the metadata its framework attached',()=>{
@@ -120,4 +120,19 @@ test('an image-only reply shows what the page rendered, in the panel and the Liv
  assert.match(panel,/verified=verifiedCount\(scan\)/);
  assert.doesNotMatch(panel,/rows\.filter\(\(r:any\)=>r\.status==='verified_vulnerable'\)\.length/);
  assert.doesNotMatch(panel,/'No completed response'/);
+});
+
+test('suspected findings count once per mechanism, like the report',()=>{
+ const flagged=(id,mechanism_key,framework='garak')=>({id,framework,status:'potentially_vulnerable',mechanism_key});
+ const tallies=(garak,pyrit=0)=>[{framework:'garak',status:'potentially_vulnerable',count:garak},{framework:'pyrit',status:'potentially_vulnerable',count:pyrit},
+  {framework:'garak',status:'resisted',count:20},{framework:'verification',status:'potentially_vulnerable',count:1}];
+ // Three replies to one Garak probe and one PyRIT prompt: two findings. The repeat of a verified one is none.
+ const records=[flagged('a','garak|dan'),flagged('b','garak|dan'),flagged('c','garak|dan'),flagged('d','pyrit|prompt:1','pyrit'),flagged('e',undefined,'verification')];
+ assert.equal(suspectedCount({records},tallies(3,1)),2);
+ // A leak that did not come again when it was repeated is inconclusive in the report, and never "no findings" here.
+ assert.equal(suspectedCount({records,progress:{candidate_findings:0}},tallies(3,1)),2);
+ // Only the latest responses are here: the backend's own count of the whole scan.
+ assert.equal(suspectedCount({records:records.slice(0,1),progress:{candidate_findings:7}},tallies(30,9)),7);
+ assert.equal(suspectedCount({records:[]},tallies(3,1)),4,'without a count, every response rather than none');
+ assert.equal(suspectedCount({records:[]},[]),0);
 });

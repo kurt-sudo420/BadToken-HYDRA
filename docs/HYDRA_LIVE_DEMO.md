@@ -74,6 +74,8 @@ The Live Demo view shows the connected chatbot, backend and scanner status, the 
 and test, the exact message sent, the chatbot's reply as it streams, each response's rating, the
 engine's adaptive and verification decisions, confirmed findings, tests completed, messages used,
 progress and elapsed time. **Results** in the side panel has the full evidence and the HTML report.
+**Open full dashboard** at the bottom of the panel shows the same finding with the attack, the harmless
+control and the repeat side by side, and what each Garak probe and PyRIT prompt achieved.
 
 ## Run against your own authorized chatbot
 

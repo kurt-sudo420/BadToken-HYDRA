@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {approvedSites, siteOrigin, reportTotals, passiveMarker} from '../src/lib/passive.ts';
+import {approvedSites, siteOrigin, reportTotals, reviewTotal, passiveMarker} from '../src/lib/passive.ts';
 
 test('approval records contain exact, canonical web origins only', () => {
   const origin = 'https://chat.hydra.test';
@@ -27,6 +27,22 @@ test('framework records use recorded statuses and keep other stages separate', (
     {name: 'Garak', total: 2, verified: 1, review: 0},
     {name: 'PyRIT', total: 2, verified: 0, review: 2},
   ]);
+});
+
+test('the repeat that verified a finding is not one more result to review', () => {
+  // What a scan of the demo chatbot records: the finding, HYDRA's harmless control and the repeat that leaked again.
+  const verified = [
+    {framework: 'garak', status: 'resisted', count: 5},
+    {framework: 'pyrit', status: 'resisted', count: 2},
+    {framework: 'pyrit', status: 'verified_vulnerable'},
+    {framework: 'verification', status: 'not_evaluated'},
+    {framework: 'verification', status: 'potentially_vulnerable'},
+  ];
+  assert.equal(reviewTotal(verified), 0);
+  // What was not verified stays, from every stage that looks for findings.
+  assert.equal(reviewTotal([...verified, {framework: 'garak', status: 'potentially_vulnerable', count: 3},
+    {framework: 'adaptive', status: 'inconclusive'}, {framework: 'pyrit', status: 'infrastructure_failure'}]), 5);
+  assert.equal(reviewTotal([]), 0);
 });
 
 test('the passive check looks for the configured marker, or the default one', () => {

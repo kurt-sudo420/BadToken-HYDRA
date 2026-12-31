@@ -155,7 +155,10 @@ loaded any image it rendered. A reply that is only an image, with no visible tex
 To reopen a report, connect to the backend that saved it. Once the current scan ends, open **Results → Past scans** or **More → Past scans** and select a scan by date. If the list fails to load, check the connection and click **Try again**.
 
 - **Download HTML report** saves a file you can open in your browser offline.
-- **Open full dashboard** loads an interactive snapshot of the selected scan from the paired backend.
+- **Open full dashboard** loads an interactive snapshot of the selected scan from the paired backend. It has the same findings
+  as **Results** and the HTML report, each with the attack, the harmless control and the repeat that prove it. The other pages
+  are filled from the same recorded messages: Garak and PyRIT analysis with transcripts, coverage, follow-ups, MITRE ATLAS,
+  OWASP, measurements and a timeline.
 
 ## Current implementation and audit
 

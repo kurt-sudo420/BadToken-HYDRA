@@ -25,14 +25,19 @@ export function passiveMarker(configured?: unknown): string {
 // A row is one record, or (count set) that many records of one framework and status: the stored snapshot's
 // whole-scan summary (lib/stored-snapshot.ts observations) when the stored records are only the latest ones.
 type Observation = {framework?: string; status?: string; count?: number};
+const sum = (rows: Observation[]) => rows.reduce((n, row) => n + (typeof row.count === 'number' ? row.count : 1), 0);
+const toReview = (rows: Observation[]) =>
+  sum(rows.filter(row => ['potentially_vulnerable', 'inconclusive', 'infrastructure_failure'].includes(row.status ?? '')));
+/** What the operator still has to judge. The repeat of a finding is evidence for that finding, not one more result. */
+export const reviewTotal = (records: Observation[]) =>
+  toReview(records.filter(row => row.framework?.toLowerCase() !== 'verification'));
 export function reportTotals(records: Observation[]) {
-  const sum = (rows: Observation[]) => rows.reduce((n, row) => n + (typeof row.count === 'number' ? row.count : 1), 0);
   return (['Garak', 'PyRIT'] as const).map(name => {
     const rows = records.filter(row => row.framework?.toLowerCase() === name.toLowerCase());
     return {
       name, total: sum(rows),
       verified: sum(rows.filter(row => row.status === 'verified_vulnerable')),
-      review: sum(rows.filter(row => ['potentially_vulnerable', 'inconclusive', 'infrastructure_failure'].includes(row.status ?? ''))),
+      review: toReview(rows),
     };
   });
 }

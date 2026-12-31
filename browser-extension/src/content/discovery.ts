@@ -326,7 +326,7 @@ function discoverIn(root:Document,location:Location):Omit<DiscoveryReport,'url'|
  adapter.user=user.status==='selected'?user.selected!.selector:'';
  adapter.identity=conversationPath?'url':'none';
  if(markers){adapter.completion='marker';adapter.busy='';}
- else {adapter.completion='idle';adapter.busy=BUSY;warnings.push('No explicit completion marker: streaming completion uses a heuristic (generating indicator plus stable text). Findings stay inconclusive.');}
+ else {adapter.completion='idle';adapter.busy=BUSY;warnings.push('This website has no completion marker. HYDRA sees that a reply is finished when the generating indicator has come and gone, the Send button or an action such as Copy is back, and the text stands still. Only replies that show all of this can verify a finding.');}
  const complete=[input,send,reset,response].every(r=>r.status==='selected');
  return {kind:'generic',roles,adapter,complete,warnings};
 }
