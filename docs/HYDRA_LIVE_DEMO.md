@@ -26,8 +26,8 @@ The check builds `browser-extension/dist` and confirms Garak and PyRIT import. T
 ## One-time setup
 
 1. Open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, click
-   **Load unpacked** and select `browser-extension/dist`. If HYDRA Live 0.5.x is already loaded
-   from that folder, click **Reload** on it instead. It should show version **0.6.0**.
+   **Load unpacked** and select `browser-extension/dist`. If an earlier version is already loaded
+   from that folder, click **Reload** on it instead. It should show version **0.7.0**.
 2. Copy the 32-letter extension ID shown on the card.
 3. Pin the HYDRA Live icon to the toolbar.
 

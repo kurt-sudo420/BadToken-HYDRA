@@ -65,3 +65,26 @@ test('a click on the HYDRA icon is all it takes to point the panel at a page',as
   await clickIcon(opened,other);await expect(site).toContainText('https://other.hydra.test');
  }finally{await context.close();}
 });
+
+test('after an update the panel notices that the old worker still runs, and offers the restart that ends it',async()=>{
+ const {context,worker,id}=await launch('update');
+ try{
+  const panel=await context.newPage();await panel.goto('chrome-extension://'+id+'/panel.html');
+  const notice=panel.getByText('HYDRA was updated',{exact:true}),restart=panel.getByRole('button',{name:'Restart HYDRA',exact:true});
+  // Panel and worker of the same build.
+  expect(await panel.evaluate(()=>chrome.runtime.sendMessage({type:'build'}))).toEqual({build:expect.stringMatching(/^[0-9a-f]{12}$/)});
+  await expect(panel.getByText('Click the HYDRA icon on the web page you want to check.')).toBeVisible();await expect(notice).toHaveCount(0);
+  // An older worker does not know the question. Chrome keeps it after new files, also through a restart of the browser.
+  await panel.addInitScript(()=>{
+   const send=chrome.runtime.sendMessage.bind(chrome.runtime) as (...a:any[])=>Promise<any>;
+   (chrome.runtime as any).sendMessage=(m:any,...rest:any[])=>m?.type==='build'?Promise.resolve(undefined):send(m,...rest);
+   (chrome.runtime as any).reload=()=>{document.title='restarted';};
+  });
+  await panel.reload();await expect(notice).toBeVisible();
+  // Not in the middle of a scan.
+  await worker.evaluate(()=>chrome.storage.session.set({scan:{id:'s1',status:'running'},snapshot:{id:'s1',status:'running',records:[],notes:[]}}));
+  await expect(restart).toBeDisabled();
+  await worker.evaluate(()=>chrome.storage.session.set({scan:{id:'s1',status:'completed'},snapshot:{id:'s1',status:'completed',records:[],notes:[]}}));
+  await restart.click();await expect.poll(()=>panel.title()).toBe('restarted');
+ }finally{await context.close();}
+});

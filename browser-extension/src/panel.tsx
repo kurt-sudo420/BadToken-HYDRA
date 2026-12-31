@@ -20,6 +20,7 @@ import {HandoffList,type Handoff} from './panel/handoff.tsx';
 import {CONTRACT,presenceBody,PRESENCE_INTERVAL_MS} from './lib/presence.ts';
 import {paceNote,resultSummary} from './lib/result-summary.ts';
 import {OPERATOR_STOP,scanFailures} from './lib/failures.ts';
+import {BUILD} from './lib/build.ts';
 import {PHASES,describeTest,liveFor,tileWindows,verifiedCount,replyText,resultLabel,engineName,byUrgency} from './lib/live-view.ts';
 import {RenderedList} from './panel/rendered-list.tsx';
 import {effectiveSnapshot,pairingBlocked,restorePlan} from './lib/session.ts';
@@ -129,6 +130,9 @@ function App(){
  const [activeOk,setActiveOk]=useState(false),[notes,setNotes]=useState<Record<string,string>>({}),[importNote,setImportNote]=useState('');
  const [timeLimit,setTimeLimit]=useState(TIME_LIMITS[0]);
  const [quickStep,setQuickStep]=useState(''),[setupNote,setSetupNote]=useState(''),[liveProgress,setLiveProgress]=useState<any>(),[realEnter,setRealEnter]=useState(false);
+ const [outdated,setOutdated]=useState(false);
+ // A worker of an earlier version does not even know the question.
+ useEffect(()=>{void chrome.runtime.sendMessage({type:'build'}).catch(()=>undefined).then(r=>setOutdated(r?.build!==BUILD));},[]);
  useEffect(()=>{void chrome.permissions.contains({permissions:['debugger']}).then(setRealEnter).catch(()=>{});},[]);
  const [learned,setLearned]=useState<any>(),[learnOk,setLearnOk]=useState(false),[portNote,setPortNote]=useState(''),[setupReady,setSetupReady]=useState(false);
  const running=scan&&!terminal(scan.status);
@@ -981,6 +985,7 @@ function App(){
    <button className="estop" onClick={()=>guarded(emergencyStop)}>{page_==='Live Activity'?'Stop scan':'Emergency stop'}</button></div>
   <progress aria-label="Live request budget" value={scan.reserved??0} max={scan.limit||1}/>
  </div>}
+ {outdated&&<section className="notice" role="status"><b>HYDRA was updated</b><p>The browser still runs a part of the old version. Restart HYDRA{running?' once the scan has ended':''}, then open it again with its icon.</p><button disabled={!!running||busy} onClick={()=>chrome.runtime.reload()}>Restart HYDRA</button></section>}
  {error&&<DiagnosticView d={error} onDismiss={()=>setError(null)}/>}{recovery&&<div className="notice">{recovery}</div>}
  {outOfView&&<div className="notice" role="status"><p>{waitsForView?'This chatbot finishes its replies only while its tab is in view. The scan is paused and goes on by itself once you show the tab.':'The chatbot’s tab is hidden. Chrome slows hidden pages down, and some chatbots do not finish their replies there.'}</p><div className="buttons"><button onClick={()=>guarded(showChat)}>Show the chatbot</button></div></div>}
  {picking&&<div className="notice picking">Selecting <b>{ROLES.find(r=>r[0]===picking)?.[1]}</b> in the page. Hover to highlight, click to choose, ↑ selects the parent, Esc cancels. Clicks never reach the site. <button className="link" onClick={()=>guarded(cancelPick)}>Cancel</button></div>}

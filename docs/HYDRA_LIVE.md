@@ -75,7 +75,7 @@ python -m badtoken.browser.native_setup --extension-dir browser-extension/dist
 
 Open the extension. **Backend connected** means the panel has authenticated with the local server. A saved manual session takes priority. No console window or clipboard token is needed for automatic startup, and opening the panel sends no test messages. Closing the panel keeps the backend available. Fully exiting the browser stops it. The next time you open HYDRA, it starts again.
 
-**Upgrading to 0.6.0** — Update the Python checkout and extension together. If the registered environment and folder are unchanged, fully exit the browser to stop the previous helper, reopen it, and select **Reload** on HYDRA Live at `chrome://extensions`. Your saved website setup stays with that extension ID.
+**Updating** — Update the Python checkout and extension together. If the registered environment and folder are unchanged, fully exit the browser to stop the previous helper, reopen it, and select **Reload** on HYDRA Live at `chrome://extensions`. Without the Reload, the browser goes on running a part of the old version, even after a restart: the panel then says **HYDRA was updated** and offers **Restart HYDRA**, which does the same. Your saved website setup stays with that extension ID.
 
 **Wait for both framework checks.** Garak and PyRIT load in the background. On a cold start the panel may show **checking** for a minute or more. It refreshes automatically. When both version badges show ready and the authorized site has a saved setup, click **Scan with Garak + PyRIT** once. The combined button stays disabled if either engine cannot load.
 

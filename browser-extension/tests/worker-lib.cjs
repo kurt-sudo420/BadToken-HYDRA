@@ -12,6 +12,6 @@ function load(name){
  vm.runInThisContext('(function(exports,require){'+source+'\n})')(exports,dep=>load(path.basename(dep,'.ts')));
  return exports;
 }
-const REAL=['stored-snapshot','adapter-config','failures'];
+const REAL=['stored-snapshot','adapter-config','failures','build'];
 /** The real module when it is a pure one, otherwise nothing: the harness then uses its own stub. */
 module.exports={storedLib:name=>{const real=REAL.find(r=>String(name).includes(r));return real&&load(real);}};

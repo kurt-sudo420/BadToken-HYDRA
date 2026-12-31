@@ -233,6 +233,11 @@ test('a click on the icon reaches the extension, which opens the panel in that w
  assert.deepEqual(calls,[false,3]);
 });
 
+test('the worker names its build to the panel, which finds out that way that an old one still runs',async()=>{
+ const w=worker({tabStatus:()=>'complete',sendMessage:()=>({}),fetch:async()=>({ok:true,json:async()=>({})})});
+ assert.equal((await w.panel({type:'build'})).build,''); // built files carry a real name
+});
+
 test('any other transport stop stays an interruption',async()=>{
  const calls=[];
  const w=worker({tabStatus:()=>'complete',sendMessage:()=>({}),

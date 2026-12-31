@@ -8,7 +8,7 @@ Each run produces a **BadToken HYDRA** assessment report: one self-contained HTM
 
 | | |
 | --- | --- |
-| Package | `badtoken` 0.2.0 (Python), HYDRA dashboard 2.0.0, HYDRA Live extension 0.6.0 |
+| Package | `badtoken` 0.2.0 (Python), HYDRA dashboard 2.0.0, HYDRA Live extension 0.7.0 |
 | Python | 3.10–3.14, tested in CI on Linux and Windows ([compatibility](docs/engineering/COMPATIBILITY.md)) |
 | Releases | Built from one Git revision by `scripts/build_release.py` ([releasing](docs/engineering/RELEASING.md)) |
 | Health | Current measured state: [repository health](docs/engineering/REPOSITORY_HEALTH.md) |

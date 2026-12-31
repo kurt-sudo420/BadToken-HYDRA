@@ -77,6 +77,8 @@ for(const key of selected){
    await act('Connect',()=>panel.getByRole('button',{name:'Connect',exact:true}).click());
    await expect(panel.getByText('● Backend connected')).toBeVisible();
    await chat.bringToFront();
+   // Connected, the panel is back at the scan, where one click would do the rest. This is the setup by hand.
+   await act('Set up this website',()=>panel.getByRole('button',{name:'Set up this website',exact:true}).click());
    const detect=panel.getByRole('button',{name:'Detect active chatbot tab'});
    if(await detect.isVisible())await act('Detect active chatbot tab',()=>detect.click());
    await expect(panel.locator('.step').nth(1)).toContainText(new URL(app.url).host);

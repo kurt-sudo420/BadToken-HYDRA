@@ -10,6 +10,8 @@ starts with the repository stabilization work.
 
 ## Unreleased
 
+HYDRA Live is now 0.7.0. Its entries below that name no version belong to that one.
+
 ### Security
 
 - `badtoken dashboard` prints an access address (`#access=...`). Only a browser that opened it can launch,
@@ -178,6 +180,7 @@ starts with the repository stabilization work.
 - HYDRA Live: websites that recognise a returning visitor can be scanned as a new visitor each time. This deletes what
   the website saved in this browser, so HYDRA offers it only when nothing else works and asks for each site.
 - HYDRA Live: **Cancel setup** ends a running setup at any step. A slow chatbot can keep it busy for minutes.
+- HYDRA Live notices after an update that the browser still runs a part of the old version, and offers **Restart HYDRA**.
 - HYDRA Live says when the chatbot's tab is hidden and brings it back with **Show the chatbot**.
 - HYDRA Live: the time limit of the combined scan is chosen next to its button: 10 minutes as before, or 20, 40 or 60 for
   a slow chatbot. The panel says so while a scan is too slow to finish in time.

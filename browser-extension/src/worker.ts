@@ -4,6 +4,7 @@ import {enterChat,pageIdentity,reloadChat,type ChatPlace} from './lib/reopen.ts'
 import {reloads} from './lib/adapter-config.ts';
 import {storedSnapshot,storedEvent} from './lib/stored-snapshot.ts';
 import {OPERATOR_STOP} from './lib/failures.ts';
+import {BUILD} from './lib/build.ts';
 // frameId/frameOrigin: a chat embedded from another site is driven inside that one frame, never the whole tab.
 type Binding={id:string;tab:number;target:string;pageId?:string;frameId?:number;frameOrigin?:string;pinned?:boolean;answersHidden?:boolean};
 // Messages for the bound chat go only to its frame (the page itself when the chat is not embedded).
@@ -385,6 +386,7 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL('panel.html'))return;
   void ensureBackend().then(respond);return true;
  }
+ if(message?.type==='build'&&sender.id===chrome.runtime.id){respond({build:BUILD});return;}
  // Webpage/content scripts must never gain access to worker control or the token.
  if(sender.id!==chrome.runtime.id||sender.tab||!sender.url?.startsWith(chrome.runtime.getURL('')))return;
  if(message.type==='transport-stop'){void interrupt(String(message.reason||'Stopped from HYDRA Live'),undefined,message.action==='stop'?'stop':'interrupt').then(()=>respond({ok:true}));return true;}
