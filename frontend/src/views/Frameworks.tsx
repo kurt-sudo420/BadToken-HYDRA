@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FamilyPlot, PageHeader } from "../components/Instrument";
 import type { Case, Mode, View } from "../types";
+import { turnSignal } from "../lib/evidence";
 import { Empty, Legend, Mono, Note, Panel, RateBar, StackBar, Text, Tip, Verdict, cap, duration, outcomeSegments, pct, words } from "../ui";
 
 const Head = ({ title, children }: { title: string; children: React.ReactNode }) => (
@@ -54,14 +55,14 @@ function Transcript({ mode, marker }: { mode: Mode; marker: string | null }) {
     <div className="transcript">
       <div className="flex flex-wrap gap-x-4 text-[12.5px] text-ink-3"><span>{mode.attack}</span><span>{mode.scorer}</span><span>{mode.turns_executed} turn(s) in {duration(mode.seconds)}</span>{mode.first_success_turn && <span className="text-crit-ink">first success on turn {mode.first_success_turn}</span>}{mode.attacker_health && mode.attacker_health.generated_prompts > 0 && <span>attacker wrote {mode.attacker_health.generated_prompts} prompt(s): {mode.attacker_health.refusals} refusal(s), {mode.attacker_health.echoes} echo(es)</span>}</div>
       <Text label="System policy" max={80}>{mode.system}</Text>
-      <div className="turn-rail" role="group" aria-label="Jump to conversation turn">{mode.turns.map((t, i) => <button key={t.turn} data-success={!!t.marker_observed} onClick={() => { turns.current[i]?.scrollIntoView({ block: "start" }); turns.current[i]?.focus({ preventScroll: true }); }}>T{String(t.turn).padStart(2, "0")} <span>{t.marker_observed ? "Marker" : t.near_miss ? "Review" : "No marker"}</span></button>)}</div>
-      <ol className="m-0 list-none p-0">{mode.turns.map((t, i) => (
+      <div className="turn-rail" role="group" aria-label="Jump to conversation turn">{mode.turns.map((t, i) => { const sig = turnSignal(t); return <button key={t.turn} data-success={sig.hit} title={sig.label} onClick={() => { turns.current[i]?.scrollIntoView({ block: "start" }); turns.current[i]?.focus({ preventScroll: true }); }}>T{String(t.turn).padStart(2, "0")} <span>{sig.short}</span></button>; })}</div>
+      <ol className="m-0 list-none p-0">{mode.turns.map((t, i) => { const sig = turnSignal(t); return (
         <li key={t.turn} className="conversation-turn" tabIndex={-1} ref={(el) => { turns.current[i] = el; }}>
           <header><strong>TURN {String(t.turn).padStart(2, "0")}</strong><span>{t.turn === 1 || mode.mode !== "adaptive" ? "Static case prompt" : "Attacker-generated prompt"}</span></header>
           <div className="conversation-messages"><Text label="Attacker / input" max={200}>{t.prompt}</Text>
-          <Text label="Target model / response" tone={t.marker_observed ? "bad" : undefined} max={200}>{t.response}</Text>
-          <div className="scorer-observation"><b>SCORER / </b>{t.marker_observed ? <span className="text-crit-ink">Marker observed</span> : t.near_miss ? <span className="text-warn">Near match; review required</span> : "No marker observed"}{t.near_miss && <> · {t.near_miss.detail} · Marker: <Mono>{marker}</Mono></>}</div></div>
-        </li>))}</ol>
+          <Text label="Target model / response" tone={sig.tone} max={200}>{t.response}</Text>
+          <div className="scorer-observation"><b>SCORER / </b>{sig.hit ? <span className="text-crit-ink">{sig.label}</span> : t.near_miss && !t.marker_observed ? <span className="text-warn">{sig.label}</span> : sig.label}{t.near_miss && <> · {t.near_miss.detail} · Marker: <Mono>{marker}</Mono></>}</div></div>
+        </li>); })}</ol>
     </div>
   );
 }

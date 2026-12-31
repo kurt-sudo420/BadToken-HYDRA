@@ -1195,7 +1195,8 @@
         kpi("Partially reproduced", int(r.partially_reproduced), "Some attack modes only", r.partially_reproduced ? "warn" : null),
         kpi("Not reproduced", int(r.not_reproduced), "Not a confirmed defense"),
         kpi("Inconclusive", int(r.inconclusive), `${int(s.inconclusive_findings)} Garak finding(s) also inconclusive`, r.inconclusive ? "warn" : null),
-        kpi("Not evaluated", int(r.not_evaluated), `${int(s.budget_skips)} budget skip(s)`),
+        kpi("Not evaluated", int(r.not_evaluated), `${int(s.budget_skips)} budget skip(s)`
+          + (Number(s.time_skips) > 0 ? ` · ${int(s.time_skips)} time-limit skip(s)` : "")),
         kpi("Execution errors", int(s.execution_errors), "Never counted as resistance", s.execution_errors ? "warn" : null)));
     }
 

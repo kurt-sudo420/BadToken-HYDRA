@@ -1,6 +1,5 @@
 """Loopback-only authenticated API. No credentials are sent to content scripts."""
 import asyncio
-import hmac
 import ipaddress
 import json
 import os
@@ -26,11 +25,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, ConfigDict, ValidationError, field_validator, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from .state import Scan, TERMINAL
+from .state import Scan, TERMINAL, event_cursor, read_state
 from . import frameworks
 from .reply_check import check_reply
 from .audit import AuditLog, actor_of
-from .privacy import expire_archives
+from .privacy import expiry, expire_archives, same_secret, scrub
 from ..reports import write_json
 
 TARGETS = {"http://localhost:3000", "http://127.0.0.1:3000"}
@@ -92,7 +91,20 @@ def target_origin(value, *, origin_only=False):
     return f"{parsed.scheme}://{host}{suffix}"
 
 
-class BrowserAdapter(BaseModel):
+class Clean(BaseModel):
+    """Request body model whose strings are all encodable as UTF-8.
+
+    JSON may carry a lone UTF-16 surrogate ("\\ud83d", half an emoji); Python and pydantic accept it,
+    but every later UTF-8 write (state, exports, the HTML report) and JSON or websocket reply would fail
+    on it. It is replaced by U+FFFD before validation."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def no_lone_surrogates(cls, data):
+        return scrub(data)
+
+
+class BrowserAdapter(Clean):
     """Serializable adapter configuration; selectors are data, never executable code.
 
     Mirrors browser-extension/src/lib/adapter-config.ts. Lifecycle fields describe how a
@@ -107,7 +119,16 @@ class BrowserAdapter(BaseModel):
     # Empty only when the site sends with the Enter key (submit="enter").
     send: str = Field('[data-hydra="send"]', max_length=1000)
     response: str = Field('[data-hydra="response"]', min_length=1, max_length=1000)
-    reset: str = Field('[data-hydra="reset"]', min_length=1, max_length=1000)
+    # Empty only when a new conversation starts by reloading the page (reset_by="reload" or "visitor").
+    reset: str = Field('[data-hydra="reset"]', max_length=1000)
+    # "visitor": reload after deleting what the site saved in the browser, which the operator allowed for this site.
+    reset_by: Literal["control", "reload", "visitor"] = "control"
+    # Control that opens a closed chat (a chat bubble); clicked only while the chat is not open.
+    launcher: str = Field("", max_length=1000)
+    # Whether each reply is a message of its own, or replaces the text of one answer area.
+    replies: Literal["added", "replaced"] = "added"
+    # Whether the site draws replies frame by frame. A browser draws no frames for a tab nobody can see.
+    drawing: Literal["unknown", "frames", "free"] = "unknown"
     submit: Literal["click", "enter"] = "click"
     user: str = Field("", max_length=1000)
     busy: str = Field("", max_length=1000)
@@ -129,7 +150,7 @@ class BrowserAdapter(BaseModel):
     identity_selector: str = Field("", max_length=1000)
     identity_attribute: str = Field("", max_length=100, pattern=r"^([A-Za-z_:][-A-Za-z0-9_:.]{0,99})?$")
 
-    @field_validator("input", "response", "reset")
+    @field_validator("input", "response")
     @classmethod
     def nonblank_selector(cls, value):
         if not value.strip():
@@ -140,6 +161,8 @@ class BrowserAdapter(BaseModel):
     def explicit_generic_controls(self):
         if self.submit == "click" and not self.send.strip():
             raise ValueError("A send selector is required unless the site sends with the Enter key")
+        if self.reset_by == "control" and not self.reset.strip():
+            raise ValueError("A nonempty CSS selector is required for reset unless reloading the page starts a new conversation")
         if self.completion == "idle" and not self.busy.strip():
             raise ValueError("Idle completion requires a generating or stop indicator selector")
         if self.completion == "marker" and not self.marker_selector.strip():
@@ -157,11 +180,15 @@ class BrowserAdapter(BaseModel):
         return self
 
     def request_budget_seconds(self):
-        """Worst case for one browser request: reset, greeting settle, confirmation, response."""
-        return (self.reset_timeout_ms + self.greeting_settle_ms + 3000 + self.timeout_ms) / 1000
+        """Worst case for one browser request: reset, greeting settle, confirmation, response.
+
+        Starting a conversation by reloading the page also waits for the page and its chat (RELOAD_MS in the
+        extension's adapter-config.ts)."""
+        reload_ms = 0 if self.reset_by == "control" else 30000
+        return (self.reset_timeout_ms + self.greeting_settle_ms + 3000 + self.timeout_ms + reload_ms) / 1000
 
 
-class ScanConfig(BaseModel):
+class ScanConfig(Clean):
     model_config = ConfigDict(extra="forbid")
     target: str
     authorized: Literal[True]
@@ -203,7 +230,7 @@ class ScanConfig(BaseModel):
         return self
 
 
-class Response(BaseModel):
+class Response(Clean):
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(max_length=64)
     text: str = Field("", max_length=200000)
@@ -211,13 +238,13 @@ class Response(BaseModel):
     metadata: dict = Field(default_factory=dict)
 
 
-class TargetAuthorization(BaseModel):
+class TargetAuthorization(Clean):
     model_config = ConfigDict(extra="forbid")
     origin: str = Field(min_length=1, max_length=2048)
     authorized: Literal[True]
 
 
-class FindingReview(BaseModel):
+class FindingReview(Clean):
     """Operator verification of a finding group. Never overwrites the machine verdict."""
     model_config = ConfigDict(extra="forbid")
     finding_id: str = Field(min_length=1, max_length=200)
@@ -225,7 +252,7 @@ class FindingReview(BaseModel):
     note: str = Field("", max_length=1000)
 
 
-class ProfileSummary(BaseModel):
+class ProfileSummary(Clean):
     """What the extension tells the backend about a saved site profile. Selectors are not included."""
     model_config = ConfigDict(extra="forbid")
     origin: str = Field(max_length=2048)
@@ -236,7 +263,7 @@ class ProfileSummary(BaseModel):
     validated: bool | None = None
 
 
-class ReplyCheck(BaseModel):
+class ReplyCheck(Clean):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=16000)
     marker: str = Field(min_length=1, max_length=128)
@@ -249,7 +276,7 @@ class ReplyCheck(BaseModel):
         return value
 
 
-class Presence(BaseModel):
+class Presence(Clean):
     model_config = ConfigDict(extra="forbid")
     surface: Literal["panel", "worker"]
     extension_version: str = Field("", max_length=20)
@@ -259,17 +286,17 @@ class Presence(BaseModel):
     profiles: list[ProfileSummary] = Field(default_factory=list, max_length=200)
 
 
-class EmergencyStop(BaseModel):
+class EmergencyStop(Clean):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field("Emergency stop", min_length=1, max_length=500)
 
 
-class EmergencyClear(BaseModel):
+class EmergencyClear(Clean):
     model_config = ConfigDict(extra="forbid")
     confirm: Literal[True]
 
 
-class HandoffRequest(BaseModel):
+class HandoffRequest(Clean):
     """A scan configured elsewhere (e.g. the HYDRA dashboard) that the operator starts from the extension.
 
     The adapter is deliberately absent: it comes from the extension's validated profile for the live tab
@@ -280,7 +307,7 @@ class HandoffRequest(BaseModel):
     expires_in_minutes: int = Field(30, ge=1, le=120)
 
 
-class HandoffAccept(BaseModel):
+class HandoffAccept(Clean):
     model_config = ConfigDict(extra="forbid")
     target: str = Field(min_length=1, max_length=2048)
     adapter: BrowserAdapter
@@ -328,29 +355,46 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     # A process restart never silently replays a browser request.
     for file in directory.glob("*/state.json"):
         try:
-            saved = json.loads(file.read_text(encoding="utf-8"))
+            saved = read_state(file)
             status = saved.get("status")
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError):
             # A torn or foreign file must not keep the backend from starting; it is reported, not repaired.
             audit.record("startup_unreadable_state", "backend", "skipped", path=str(file.parent.name))
             continue
-        if status not in TERMINAL:
+        if not (isinstance(status, str) and status in TERMINAL):
             saved["status"] = "interrupted"
             saved["pending"] = None
-            saved.setdefault("notes", []).append("Backend restarted; create a new scan. Uncertain requests are not replayed.")
-            write_json(file, saved, ensure_ascii=True)
+            if not isinstance(saved.get("notes"), list):
+                saved["notes"] = []
+            saved["notes"].append("Backend restarted; create a new scan. Uncertain requests are not replayed.")
+            try:
+                write_json(file, saved, ensure_ascii=True)
+            except OSError:
+                audit.record("startup_unreadable_state", "backend", "skipped", path=str(file.parent.name))
+                continue
             audit.record("startup_interrupted", "backend", "interrupted", scan_id=saved.get("id"))
 
-    def cleanup():
-        active = [sid for sid, s in scans.items() if s.status not in TERMINAL]
-        for sid in expire_archives(directory, active):
+    async def cleanup():
+        """Delete expired runs. Reading every saved state is slow with many large runs, so it runs in a
+        worker thread from the periodic sweep only, never per request."""
+        # A finished scan that has expired leaves `scans` here, on the loop, before its directory is deleted in
+        # the worker thread: a request or a late event for it then never writes into (or recreates) a directory
+        # that is being removed. Every scan still listed is kept on disk.
+        now = time.time()
+        for sid in [sid for sid, s in scans.items() if s.status in TERMINAL and s.expires_at <= now]:
+            scans.pop(sid).retire()
+        for sid in await asyncio.to_thread(expire_archives, directory, list(scans)):
             scans.pop(sid, None)
+    app.state.cleanup = cleanup
 
     @asynccontextmanager
     async def lifespan(app):
         async def sweep():
             while True:
-                cleanup()
+                try:
+                    await cleanup()
+                except Exception as exc:  # noqa: BLE001 - one bad sweep must not end every later one
+                    audit.record("expire_archives", "backend", "failed", reason=type(exc).__name__)
                 await asyncio.sleep(60)
         task = asyncio.create_task(sweep())
         if runner is frameworks.execute:
@@ -371,7 +415,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             audit.record("refused", "unknown", "forbidden", code="BACKEND_ORIGIN", path=request.url.path)
             raise HTTPException(403, "Origin is not authorized")
         expected = "Bearer " + token
-        if not hmac.compare_digest(request.headers.get("authorization", ""), expected):
+        if not same_secret(request.headers.get("authorization", ""), expected):
             audit.record("refused", actor_of(request), "unauthenticated", code="BACKEND_AUTH", path=request.url.path)
             raise HTTPException(401, "Authentication required")
         contract = request.headers.get("x-hydra-contract")
@@ -400,7 +444,8 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
 
     @app.middleware("http")
     async def bounded(request, call_next):
-        cleanup()
+        # No archive cleanup here: it ran on every request, before host and token checks, and cost
+        # hundreds of milliseconds with many large runs. The 60 s sweep does it.
         try:
             if int(request.headers.get("content-length", "0")) > 300000:
                 raise ValueError()
@@ -517,15 +562,22 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
 
     @app.get("/api/scans", dependencies=[Depends(auth)])
     async def history():
-        cleanup()
         result = []
+        now = time.time()
         for file in directory.glob("*/state.json"):
             try:
-                row = json.loads(file.read_text(encoding="utf-8"))
-                result.append({k: row.get(k) for k in ["id", "status", "created_at", "expires_at", "reserved", "limit", "config"]})
+                row = read_state(file)
             except (OSError, ValueError):
                 continue
-        return sorted(result, key=lambda r: r.get("created_at") or 0, reverse=True)[:200]
+            when = expiry(row)
+            if when is not None and when <= now and file.parent.name not in scans:
+                continue  # expired; the sweep deletes it
+            result.append({k: row.get(k) for k in ["id", "status", "created_at", "expires_at", "reserved", "limit", "config"]})
+
+        def created(row):
+            value = row.get("created_at")
+            return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+        return sorted(result, key=created, reverse=True)[:200]
 
     @app.get("/api/targets", dependencies=[Depends(auth)])
     async def list_targets():
@@ -611,14 +663,35 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             seen, sid = idempotent[key]
             if seen != fingerprint:
                 raise HTTPException(409, "Idempotency-Key was already used for a different scan [IDEMPOTENCY_CONFLICT]")
+            if isinstance(sid, asyncio.Future):
+                # The first request with this key is still checking the engine: share its outcome instead of
+                # failing as busy and leaving that first scan with no caller.
+                outcome, sid = await asyncio.shield(sid)
+                if outcome == "error":
+                    raise sid
             audit.record("create_scan", actor_of(request), "replayed", scan_id=sid, idempotent_replay=True)
             return {**(await get(sid)), "idempotent_replay": True}
-        await engine_ready(config, actor_of(request))
-        s = admit(config, actor_of(request))
+        pending = None
         if key:
+            # Reserved before the first await, so a retry that arrives during the engine check waits for it.
             if len(idempotent) >= 500:
                 idempotent.pop(next(iter(idempotent)))
-            idempotent[key] = (fingerprint, s.id)
+            pending = asyncio.get_running_loop().create_future()
+            idempotent[key] = (fingerprint, pending)
+        try:
+            await engine_ready(config, actor_of(request))
+            s = admit(config, actor_of(request))
+        except BaseException as exc:
+            if pending is not None:
+                if idempotent.get(key, (None, None))[1] is pending:
+                    idempotent.pop(key)  # a failed create reserves nothing; a later retry starts afresh
+                pending.set_result(("error", exc if isinstance(exc, HTTPException) else
+                                    HTTPException(503, "The first request with this Idempotency-Key did not finish; retry")))
+            raise
+        if pending is not None:
+            if idempotent.get(key, (None, None))[1] is pending:
+                idempotent[key] = (fingerprint, s.id)
+            pending.set_result(("ok", s.id))
         return s.snapshot()
 
     @app.post("/api/scans/validate", dependencies=[Depends(auth)])
@@ -670,7 +743,10 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         file = directory / sid / "state.json"
         if not file.is_file():
             raise HTTPException(404)
-        return json.loads(file.read_text(encoding="utf-8"))
+        try:
+            return read_state(file)
+        except (OSError, ValueError):
+            raise HTTPException(404, "The saved state of this scan is unreadable [STATE_UNREADABLE]") from None
 
     @app.post("/api/scans/{sid}/start", dependencies=[Depends(auth)])
     async def start(sid: str, request: Request):
@@ -688,8 +764,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
             async def deadline():
                 await asyncio.sleep(s.config["max_runtime_seconds"])
                 if s.status not in TERMINAL:
-                    s.notes.append("Maximum runtime reached; uncertain browser delivery is not replayed")
-                    s.transition("interrupt")
+                    s.out_of_time()
             watchdog = asyncio.create_task(deadline())
             try:
                 from .common import execute as common_execute, connectivity
@@ -712,20 +787,27 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
     @app.post("/api/scans/{sid}/reviews", dependencies=[Depends(auth)])
     async def review(sid: str, value: FindingReview, request: Request):
         """Manual verification is recorded beside, never instead of, the machine verdict."""
-        audit.record("review", actor_of(request), "recorded", scan_id=sid, finding_id=value.finding_id, decision=value.decision)
-        if sid in scans:
-            try:
-                return scans[sid].review(value.model_dump())
-            except ValueError as exc:
-                raise HTTPException(404, str(exc)) from exc
-        saved = await get(sid)
-        from .state import apply_review
+        def log(outcome, **extra):
+            audit.record("review", actor_of(request), outcome, scan_id=sid, finding_id=value.finding_id,
+                         decision=value.decision, **extra)
         try:
-            entry = apply_review(saved, value.model_dump())
-        except ValueError as exc:
-            raise HTTPException(404, str(exc)) from exc
-        file = directory / sid / "state.json"
-        write_json(file, saved, ensure_ascii=True)
+            if sid in scans:
+                try:
+                    entry = scans[sid].review(value.model_dump())
+                except ValueError as exc:
+                    raise HTTPException(404, str(exc)) from exc
+            else:
+                saved = await get(sid)
+                from .state import apply_review
+                try:
+                    entry = apply_review(saved, value.model_dump())
+                except ValueError as exc:
+                    raise HTTPException(404, str(exc)) from exc
+                write_json(directory / sid / "state.json", saved, ensure_ascii=True)
+        except HTTPException as exc:
+            log("rejected", status=exc.status_code)
+            raise
+        log("recorded")
         return entry
 
     @app.post("/api/scans/{sid}/{action}", dependencies=[Depends(auth)])
@@ -946,7 +1028,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
         try:
             # Token in the first frame, never in URLs, history or access logs.
             hello = await asyncio.wait_for(websocket.receive_json(), 5)
-            if not hmac.compare_digest(str(hello.get("token", "")), token):
+            if not isinstance(hello, dict) or not same_secret(hello.get("token"), token):
                 await websocket.close(code=1008)
                 return
             try:
@@ -955,7 +1037,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                 # A distinct code tells the extension this backend has no such scan (it restarted): stop retrying.
                 await websocket.close(code=4404)
                 return
-            cursor = max(0, int(hello.get("after", 0)))
+            cursor = event_cursor(hello.get("after", 0))
             sent_at = 0.0
             sent_sequence = -1
             while True:
@@ -966,7 +1048,7 @@ def create_app(token, directory="runs/browser", extension_ids=(), runner=framewo
                     cursor = sent_sequence
                     sent_at = time.monotonic()
                 await asyncio.sleep(.25)
-        except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError, ValueError, HTTPException):
+        except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError, ValueError, KeyError, HTTPException):
             return
     return app
 
@@ -989,7 +1071,8 @@ def main():
         app = create_app(token, args.output, args.extension_id, allow_origins=args.allow_origin)
     except ValueError as exc:
         parser.error(str(exc))
-    uvicorn.run(app, host="127.0.0.1", port=args.port)
+    # No line per request: selecting text in a Windows console pauses whatever prints to it, and with it the scan.
+    uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
 
 
 if __name__ == "__main__":

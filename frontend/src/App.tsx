@@ -6,6 +6,7 @@ import { filterRuns, observations, parseFilters, serializeFilters, summarizeView
 import type { ResearchIndex, Study } from "./lib/research";
 import type { PanelState } from "./components/charts";
 import { usePrefs } from "./lib/prefs";
+import { RUN_POLL_RETRIES, eventStreamUrl, newestOnly, pollRetry, runRetryDelay, runsFrom } from "./lib/requests";
 import { RunWorkspace, RUN_TABS } from "./pages/RunWorkspace";
 import { Overview } from "./pages/Overview";
 import { Assessments } from "./pages/Assessments";
@@ -83,26 +84,56 @@ export default function App() {
   const [streamKey, setStreamKey] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const lastSeq = useRef(0);
+  // Only the newest view request may answer: a slow view for run A never replaces run B's.
+  const viewRequest = useRef(newestOnly());
+  // Retries for a run whose manifest or event log does not exist yet (just launched): per selected run.
+  const retry = useRef<{ run: string | null; view: number; stream: number; poll: number; viewMissing: boolean; streamClosed: boolean; timers: ReturnType<typeof setTimeout>[] }>(
+    { run: null, view: 0, stream: 0, poll: 0, viewMissing: false, streamClosed: false, timers: [] });
 
   useEffect(() => { const d = document.documentElement.dataset; d.theme = prefs.theme; d.density = prefs.density; d.motion = prefs.reducedMotion ? "reduced" : "full"; }, [prefs.theme, prefs.density, prefs.reducedMotion]);
   useEffect(() => { setMenuOpen(false); mainRef.current?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, [path]);
   useEffect(() => { document.title = `${navLabel(section) ?? (RUN_SECTIONS.has(section) ? "Assessment" : "HYDRA")} · BadToken HYDRA`; }, [section]);
 
   const loadView = useCallback(async (id: string) => {
+    const newest = viewRequest.current();
     try {
       const r = await fetch(`/api/runs/${encodeURIComponent(id)}/view`);
-      if (!r.ok) throw new Error(`The server returned ${r.status} for this run.`);
-      setView(await r.json()); setViewError(null);
-    } catch (e) { setViewError(e instanceof Error ? e.message : String(e)); }
+      if (!r.ok) {
+        const state = retry.current;
+        if (r.status === 404 && newest() && state.run === id) {
+          state.viewMissing = true;
+          const delay = runRetryDelay(r.status, state.view);
+          // Just launched: the run is listed before its manifest is written. Keep "Loading" and try again.
+          if (delay != null) { state.view += 1; state.timers.push(setTimeout(() => { if (retry.current.run === id) loadView(id); }, delay)); return; }
+        }
+        throw new Error(`The server returned ${r.status} for this run.`);
+      }
+      const body: View = await r.json();
+      if (newest()) { setView(body); setViewError(null); if (retry.current.run === id) retry.current.viewMissing = false; }
+    } catch (e) { if (newest()) setViewError(e instanceof Error ? e.message : String(e)); }
   }, []);
   const loadRuns = useCallback(async () => {
     try {
-      const r = await fetch("/api/runs"); const body = await r.json();
-      setRuns(body.runs); setBackend("connected");
-      setRunId((current) => current ?? body.runs[0]?.run_id ?? null);
-      if (!body.runs.length) setViewError("No assessments in this runs directory yet. Start one with New scan, or with: badtoken run <config>");
+      const r = await fetch("/api/runs"); const listed = runsFrom(r.ok, r.status, await r.json().catch(() => null));
+      // The server answered, so it is reachable; a list it could not produce is reported, never rendered.
+      setBackend("connected");
+      if ("error" in listed) { setViewError(listed.error); return; }
+      const list = listed.runs;
+      setRuns(list);
+      // A run whose view or stream was not found yet, and whose backoff is spent: retry while the list still has it,
+      // and say the stream is unavailable once the run drops out of the list or every retry is spent.
+      const state = retry.current;
+      const next = state.run ? pollRetry(state, list.some((r) => r.run_id === state.run)) : null;
+      if (next === "unavailable") setConn("unavailable");
+      else if (next && state.run) {
+        state.poll += 1;
+        if (next === "stream") setStreamKey((k) => k + 1);  // reopens the stream and reloads the view
+        else loadView(state.run);
+      }
+      setRunId((current) => current ?? list[0]?.run_id ?? null);
+      if (!list.length) setViewError("No assessments in this runs directory yet. Start one with New scan, or with: badtoken run <config>");
     } catch { setBackend("unreachable"); setViewError("Cannot reach the dashboard server. Is `badtoken dashboard` still running?"); }
-  }, []);
+  }, [loadView]);
   const loadHistory = useCallback(async () => {
     try {
       const r = await fetch("/api/history");
@@ -143,12 +174,34 @@ export default function App() {
 
   useEffect(() => {
     if (report || !runId) return;
-    setEvents([]); setView(null); lastSeq.current = 0; setConn("connecting");
+    const state = retry.current;
+    // A newly selected run starts from nothing. A reopen of the same run's stream (a streamKey bump) keeps the view
+    // and the events already shown, so the monitor does not flash back to Loading on every retry; the reopened
+    // stream sends only later events (eventStreamUrl), and the seq check below drops any it sends twice.
+    if (state.run !== runId) {
+      Object.assign(state, { run: runId, view: 0, stream: 0, poll: 0 });
+      setEvents([]); setView(null); setViewError(null); lastSeq.current = 0;
+    }
+    // Every open, a reopen included, starts as connecting: a reopen after Resume or a retry must not keep the last
+    // stream's "Scan finished" or "Event stream unavailable" (Live treats anything but "ended" as running).
+    setConn("connecting");
+    state.viewMissing = false; state.streamClosed = false;
     loadView(runId);
     // EventSource reconnects by itself and resends Last-Event-ID, so progress history survives a dropped tunnel.
-    const source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);
-    source.addEventListener("open", () => setConn("live"));
-    source.addEventListener("error", () => setConn((c) => (c === "ended" ? c : "reconnecting")));
+    // It gives up for good after a non-200 answer (a run listed before its event log exists answers 404):
+    // then this effect reopens it with a bounded backoff, and later only from the run-list poll.
+    const source = new EventSource(eventStreamUrl(runId, lastSeq.current));
+    source.addEventListener("open", () => { setConn("live"); state.streamClosed = false; });
+    // "ended" is this stream's own end, never an earlier stream's: an error on a reopened stream reads as reconnecting.
+    let ended = false;
+    source.addEventListener("error", () => {
+      if (!ended) setConn("reconnecting");
+      if (source.readyState !== EventSource.CLOSED || state.run !== runId) return;
+      state.streamClosed = true;
+      const delay = runRetryDelay(404, state.stream);
+      if (delay != null) { state.stream += 1; state.timers.push(setTimeout(() => { if (retry.current.run === runId) setStreamKey((k) => k + 1); }, delay)); }
+      else if (state.poll >= RUN_POLL_RETRIES) setConn("unavailable");  // every retry spent: say so, never "reconnecting" forever
+    });
     source.addEventListener("hydra", (message) => {
       const event: HEvent = JSON.parse((message as MessageEvent).data);
       if (event.seq <= lastSeq.current) return;
@@ -156,8 +209,8 @@ export default function App() {
       setEvents((all) => [...all, event]);
       if (event.type === "stage_finished" || event.type === "run_finished") loadView(runId);
     });
-    source.addEventListener("end", () => { setConn("ended"); source.close(); loadView(runId); });
-    return () => source.close();
+    source.addEventListener("end", () => { ended = true; setConn("ended"); source.close(); loadView(runId); });
+    return () => { source.close(); state.timers.forEach(clearTimeout); state.timers = []; };
   }, [report, runId, loadView, streamKey]);
 
   const refresh = useCallback(async () => {

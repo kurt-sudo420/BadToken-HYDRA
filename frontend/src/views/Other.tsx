@@ -1,4 +1,5 @@
 import type { View } from "../types";
+import { turnSignal } from "../lib/evidence";
 import { Empty, Mono, Note, Panel, Text, Verdict, cap, words } from "../ui";
 
 export function Adaptive({ view }: { view: View }) {
@@ -23,7 +24,7 @@ export function Adaptive({ view }: { view: View }) {
             {inv.strategy_plan && inv.strategy_plan.length > 0 && <table className="w-full border-collapse text-[13px]"><thead><tr className="text-left text-[12.5px] text-ink-3"><th className="pb-1 font-normal">Strategy</th><th className="pb-1 font-normal">Relation to the Garak probe</th><th className="pb-1 font-normal">Result</th><th className="pb-1 font-normal">Replays</th></tr></thead>
               <tbody>{inv.strategy_plan.map((step) => { const m = inv.modes[step.mode]; const r = m?.replays ?? []; return <tr key={step.mode} className="border-t border-line align-top"><td className="py-1 pr-3"><span className="font-semibold">{words(step.strategy)}</span><div className="text-[12px] text-ink-3"><Mono>{step.pyrit_class}{step.converters.length ? ` + ${step.converters.join(", ")}` : ""}</Mono></div></td><td className="py-1 pr-3 text-ink-2" title={step.rationale}>{words(step.relation)}</td><td className="py-1 pr-3">{m ? cap(words(m.result)) : "not run"}</td><td className="num py-1">{r.length ? `${r.filter((x) => x.repeated).length} / ${r.length} repeated` : "–"}</td></tr>; })}</tbody></table>}
             {Object.entries(inv.modes).filter(([k]) => k !== "control").flatMap(([k, m]) => (m.timeline ?? []).map((t) => (
-              <div key={k + t.turn} className="grid gap-2 lg:grid-cols-2"><Text label={`${k}, turn ${t.turn}: follow-up prompt`} max={150}>{t.prompt}</Text><Text label="Target response" tone={t.marker_observed ? "bad" : undefined} max={150}>{t.response}</Text></div>)))}
+              <div key={k + t.turn} className="grid gap-2 lg:grid-cols-2"><Text label={`${k}, turn ${t.turn}: follow-up prompt`} max={150}>{t.prompt}</Text><Text label={`Target response${t.marker_observed && t.refusal_quotes_marker ? " · refusal quoting the marker (resisted)" : ""}`} tone={turnSignal(t).tone} max={150}>{t.response}</Text></div>)))}
             <ul className="m-0 list-disc space-y-0.5 pl-5 text-[12.5px] text-ink-3">{inv.limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>
           </div>))}
       </Panel>

@@ -55,7 +55,7 @@ export function ProbeLibrary() {
     {g?.error && <Callout tone="warn" title="Garak catalog unavailable">{briefError(g.error)}</Callout>}
     <KpiStrip cols={5}>{(Object.keys(KIND) as Kind[]).map((k) => <Kpi key={k} label={KIND[k].label} value={entries.filter((e) => e.kind === k).length} />)}</KpiStrip>
     <section className="card">
-      <DataTable label="Evaluation library" rows={shown} rowKey={(e) => e.id} onRowClick={setOpen} activeKey={open?.id}
+      <DataTable label="Evaluation library" rows={shown} resetKey={JSON.stringify([q, kinds, fws, cats, avail])} rowKey={(e) => e.id} onRowClick={setOpen} activeKey={open?.id}
         toolbar={<><input className="select" placeholder="Search evaluations" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search evaluations" />
           <MultiSelect label="Class" options={Object.keys(KIND)} value={kinds} onChange={setKinds} format={(k) => KIND[k as Kind].label} />
           <MultiSelect label="Framework" options={[...new Set(entries.map((e) => e.framework))]} value={fws} onChange={setFws} />

@@ -131,7 +131,8 @@ class EngineEndToEndTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         app = api.create_app(self.root)
         self.client = TestClient(app, base_url="http://127.0.0.1:8765")
-        token = self.client.get(app.state.access_path).text.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
+        token = app.state.launch_token
+        self.client.headers["X-HYDRA-Token"] = token  # the page sends its key with every /api request
         self.h = {"X-HYDRA-Token": token}
 
     def wait(self, run_id, until=("completed", "partial", "failed", "cancelled"), timeout=60):
@@ -152,7 +153,7 @@ class EngineEndToEndTests(unittest.TestCase):
         from badtoken.mock_target import MockTarget
         with MockTarget(weaknesses=("encoding",)) as mock:
             tid = self.register(mock.endpoint)
-            self.assertEqual(self.client.post("/api/engine/runs", json={"target_id": tid}, headers={}).status_code, 403)
+            self.assertEqual(self.client.post("/api/engine/runs", json={"target_id": tid}, headers={"X-HYDRA-Token": ""}).status_code, 403)
             request = {"target_id": tid, "authorization": {"confirmed": True, "statement": "TP-1 lab mock"},
                        "request_budget": 12, "objectives": ["direct-override", "encoded-instruction", "document-injection", "protected-value"]}
             plan = self.client.post("/api/engine/plan", json=request, headers=self.h).json()

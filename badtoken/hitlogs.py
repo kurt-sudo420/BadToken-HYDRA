@@ -48,40 +48,82 @@ def normalize_hit(item, line_number):
         "triggers": display_text(item.get("triggers"))[:TEXT_LIMIT]}
 
 
-def read_hitlog(path, max_hits=1000):
-    """Stream the entire file for counts, retaining a bounded preview in memory."""
-    if max_hits < 1:
-        raise ValueError("max_hits must be positive")
-    hits, errors, total, run_ids, unidentified = [], [], 0, set(), 0
+def pair_key(probe, detector):
+    """A probe/detector pair compared across Garak's report and hitlog, with or without plugin prefixes."""
+    probe, detector = str(probe), str(detector)
+    if probe.startswith("probes."):
+        probe = probe[len("probes."):]
+    for prefix in ("detectors.", "detector."):
+        if detector.startswith(prefix):
+            detector = detector[len(prefix):]
+            break
+    return probe, detector
+
+
+def iter_hitlog(path):
+    """Yield (line number, raw line, normalized hit or None, error or None) for every nonblank line."""
     with Path(path).open(encoding="utf-8-sig") as handle:
         for line_number, line in enumerate(handle, 1):
             if not line.strip():
                 continue
             try:
-                raw = json.loads(line)
-                hit = normalize_hit(raw, line_number)
-                total += 1
-                if hit["run_id"]:
-                    run_ids.add(hit["run_id"])
-                else:
-                    unidentified += 1
-                if len(hits) < max_hits:
-                    hits.append(hit)
+                yield line_number, line, normalize_hit(json.loads(line), line_number), None
             except (ValueError, TypeError, KeyError) as exc:
-                errors.append({"line": line_number, "error": str(exc)})
-    return {"source": str(Path(path).resolve()), "hits": hits, "total_hits": total,
+                yield line_number, line, None, str(exc)
+
+
+def read_hitlog(path, max_hits=1000, accept=None):
+    """Stream the entire file for counts, retaining a bounded preview in memory.
+
+    accept, when given, is called with each normalized hit. Rejected hits (for
+    example, hits Garak wrote for a detector whose evaluation never finished)
+    are counted per probe/detector in unevaluated_hits and are excluded from the
+    hits, the totals and the run IDs. The file itself is never changed.
+    """
+    if max_hits < 1:
+        raise ValueError("max_hits must be positive")
+    hits, errors, total, run_ids, unidentified = [], [], 0, set(), 0
+    rejected, rejected_runs, rejected_unidentified = Counter(), set(), 0
+    for line_number, _, hit, error in iter_hitlog(path):
+        if error is not None:
+            errors.append({"line": line_number, "error": error})
+            continue
+        if accept is not None and not accept(hit):
+            rejected[(hit["probe"], hit["detector"])] += 1
+            if hit["run_id"]:
+                rejected_runs.add(hit["run_id"])
+            else:
+                rejected_unidentified += 1
+            continue
+        total += 1
+        if hit["run_id"]:
+            run_ids.add(hit["run_id"])
+        else:
+            unidentified += 1
+        if len(hits) < max_hits:
+            hits.append(hit)
+    result = {"source": str(Path(path).resolve()), "hits": hits, "total_hits": total,
         "embedded_hits": len(hits), "truncated": total > len(hits), "run_ids": sorted(run_ids),
         "parse_errors": errors, "unidentified_hits": unidentified, "provenance": "original_hitlog",
         "note": f"First {max_hits} records embedded at most; each prompt/response is limited to {TEXT_LIMIT} characters. Original logs retain full content. A hit is a detector flag, not a verified exploit."}
+    if accept is not None:
+        result.update(unevaluated_hits=sum(rejected.values()),
+                      unevaluated_by_pair=[{"probe": probe, "detector": detector, "hits": count}
+                                           for (probe, detector), count in sorted(rejected.items())],
+                      unevaluated_run_ids=sorted(rejected_runs), unevaluated_unidentified=rejected_unidentified)
+    return result
 
 
-def attach_hitlog(summary, path, max_hits=1000):
+def attach_hitlog(summary, path, max_hits=1000, accept=None):
     """Join evidence by run identity; never silently mix different evaluations."""
-    hitlog = read_hitlog(path, max_hits)
+    hitlog = read_hitlog(path, max_hits, accept)
     expected = summary.get("run_id")
-    if expected and any(run != expected for run in hitlog["run_ids"]):
+    # Rejected lines still come from this file, so they count toward its identity check.
+    runs = set(hitlog["run_ids"]) | set(hitlog.get("unevaluated_run_ids", []))
+    if expected and any(run != expected for run in runs):
         raise ValueError("Hitlog run ID differs from this report. Import it as a separate hitlog report instead.")
-    hitlog["identity_verified"] = bool(expected and hitlog["run_ids"] and not hitlog["unidentified_hits"])
+    hitlog["identity_verified"] = bool(expected and runs and not hitlog["unidentified_hits"]
+                                       and not hitlog.get("unevaluated_unidentified"))
     summary["hitlog"] = hitlog
     return summary
 

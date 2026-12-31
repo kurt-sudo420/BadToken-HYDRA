@@ -20,7 +20,7 @@ export function Page({ title, crumbs, description, actions, children, wide }: { 
   </div>;
 }
 
-export function Kpi({ label, value, unit, sub, tone, definition, href, delta }: { label: string; value: ReactNode; unit?: string; sub?: ReactNode; tone?: "crit" | "accent" | "violet" | "muted"; definition?: string; href?: string; delta?: ReactNode }) {
+export function Kpi({ label, value, unit, sub, tone, definition, href, delta }: { label: string; value: ReactNode; unit?: string; sub?: ReactNode; tone?: "crit" | "accent" | "violet" | "muted" | "warn"; definition?: string; href?: string; delta?: ReactNode }) {
   const body = <>
     <div className="kpi-label">{definition ? <Tip text={definition}>{label}</Tip> : label}</div>
     <div className={`kpi-value num ${tone ? `tone-${tone}` : ""}`}>{value}{unit && <span className="kpi-unit">{unit}</span>}</div>

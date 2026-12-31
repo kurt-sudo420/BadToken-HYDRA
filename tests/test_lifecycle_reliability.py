@@ -6,6 +6,7 @@ import _thread
 import json
 import os
 import subprocess
+import signal
 import sys
 import tempfile
 import textwrap
@@ -13,6 +14,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 from unittest.mock import Mock
 
 from badtoken import liveness
@@ -87,6 +89,11 @@ class ProcessTreeTests(unittest.TestCase):
 
     def test_a_wait_without_progress_can_be_interrupted(self):
         """The prepare stage waits without a progress callback; a stop request must still land promptly."""
+        # interrupt_main runs whatever SIGINT handler is installed; an earlier test or an imported library
+        # may have replaced Python's default one, which made this test wait out the child on Windows.
+        previous = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
         with tempfile.TemporaryDirectory() as directory:
             started = []
             timer = threading.Timer(1.0, _thread.interrupt_main)
@@ -97,8 +104,20 @@ class ProcessTreeTests(unittest.TestCase):
                     run_logged(SLEEPER, Path(directory) / "log.txt", timeout=120, on_start=started.append)
             finally:
                 timer.cancel()
-            self.assertLess(time.monotonic() - clock, 15)
+            self.assertLess(time.monotonic() - clock, 15, f"SIGINT handler before the test: {previous!r}")
             self.assertTrue(gone(started[0]), "the child is killed when the wait is interrupted")
+
+
+    def test_a_running_command_is_never_waited_for_with_popen_wait(self):
+        """After an interrupt, Popen.wait on Windows with Python 3.10 can wait until the child ends (process._wait)."""
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                subprocess.Popen, "wait", side_effect=AssertionError("an interrupt could get lost")):
+            log = Path(directory) / "log.txt"
+            self.assertEqual(run_logged([sys.executable, "-c", "raise SystemExit(3)"], log, timeout=60), 3)
+            seen = []
+            command = [sys.executable, "-c", "import time; time.sleep(.6)"]
+            self.assertEqual(run_logged(command, log, timeout=60, progress=seen.append, interval=.1), 0)
+            self.assertGreaterEqual(len(seen), 2)
 
 
 class LauncherLifecycleTests(unittest.TestCase):
@@ -175,9 +194,10 @@ class LauncherLifecycleTests(unittest.TestCase):
         self.assertEqual((listed["status"], listed["recorded_status"]), ("interrupted", "running"))
 
         spawned = []
-        launcher._spawn = lambda rid, command, log: (spawned.append(command) or Mock(pid=os.getpid()),
+        launcher._spawn = lambda rid, command, log: (spawned.append(command) or Mock(pid=os.getpid(),
+                                                                                    **{"poll.return_value": None}),
                                                      self.root / "resume.log")
-        launcher.resume(run_id)
+        launcher.resume(run_id, wait=0)
         self.assertEqual(spawned[0][2:4], ["badtoken", "resume"])
 
     def test_a_run_on_another_machine_is_not_resumed_from_here(self):

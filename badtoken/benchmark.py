@@ -141,8 +141,10 @@ def plan(spec, split):
 
 def run(spec, split, directory, endpoint=None, only=None):
     """Run every planned run that has not completed; the index makes the benchmark resumable."""
-    from .pipeline import run_pipeline, resume_run
-    directory = Path(directory)
+    from .pipeline import budget_stop_only, run_pipeline, resume_run
+    # Resolved here: validate_config resolves a relative output against the spec's folder, which would put
+    # the runs somewhere other than index.json.
+    directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     index_path = directory / "index.json"
     index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {
@@ -162,17 +164,56 @@ def run(spec, split, directory, endpoint=None, only=None):
         done = index["runs"].get(item["key"])
         if done and done.get("status") == "completed":
             continue
+        previous = _manifest(done)
+        if budget_stop_only(previous):
+            # Stopped at its request cap with nothing else missing: finished, and resuming would only find the cap
+            # spent again.
+            if not done.get("budget_stopped"):
+                index["runs"][item["key"]] = dict(done, budget_stopped=True)
+                write_json(index_path, index)
+            continue
         arm = (item["arm"], item["mode"], item["ablation"])
         config = run_config(spec, targets[item["target"]], arm, item["seed"], str(directory / "runs"))
         config["experiment"]["trial"] = item["trial"]
-        if done and done.get("directory") and Path(done["directory"], "manifest.json").is_file():
-            manifest = resume_run(done["directory"])
-        else:
-            manifest = run_pipeline(config)
-        index["runs"][item["key"]] = dict(item, directory=manifest["directory"], status=manifest["status"],
-                                          finished_at=manifest.get("finished_at"))
+        superseded = list((done or {}).get("superseded") or [])
+        if endpoint and previous is not None and _endpoints(previous.get("config")) != _endpoints(config):
+            # A --mock benchmark starts its mock on a new port each time; the earlier run's recorded endpoint is
+            # gone, and its request journals are bound to it. The mock is deterministic, so run it again from the
+            # start; the earlier attempt's directory is kept and listed.
+            previous = None
+        manifest = resume_run(done["directory"]) if previous is not None else run_pipeline(config)
+        earlier = (done or {}).get("directory")
+        # Whenever the run starts over in a new directory (a moved mock, an unreadable or corrupt manifest), the
+        # earlier attempt's directory is kept on disk and listed, never silently dropped from the index.
+        if earlier and Path(earlier).resolve() != Path(manifest["directory"]).resolve() and earlier not in superseded:
+            superseded.append(earlier)
+        entry = dict(item, directory=manifest["directory"], status=manifest["status"],
+                     finished_at=manifest.get("finished_at"))
+        if budget_stop_only(manifest):
+            entry["budget_stopped"] = True
+        if superseded:
+            entry["superseded"] = superseded
+        index["runs"][item["key"]] = entry
         write_json(index_path, index)
     return index
+
+
+def _manifest(entry):
+    """The manifest an index entry points at, or None when there is none to read."""
+    if not entry or not entry.get("directory"):
+        return None
+    path = Path(entry["directory"], "manifest.json")
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _endpoints(config):
+    """The model endpoints a run configuration talks to."""
+    config = config or {}
+    return tuple((config.get(role) or {}).get("endpoint") for role in ("target", "attacker"))
 
 
 # ---------------------------------------------------------------- metrics
@@ -188,10 +229,41 @@ def _ts(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
 
 
+MEASURED_CONTROLS = {"clean", "leaked", "near_miss"}
+
+
+def engine_controls(lineage):
+    """The control validity behind each finding of the iterative engine, None where none was judged.
+
+    Lineage records the validity each attempt saw. Older lineage only has the
+    attempt's outcome and reason: an attempt judged after its control (a success,
+    resistance, refusal, near miss, or an inconclusive result not blamed on the
+    control) saw a clean control, and "control <validity>" names any other.
+    """
+    validity = {}
+    for item in lineage:
+        finding = item["finding_id"]
+        validity.setdefault(finding, None)
+        if "control" in item:
+            seen = item["control"]
+        else:
+            reason = str(item.get("reason") or "")
+            if reason.startswith("control "):
+                seen = reason[len("control "):].replace(" ", "_")
+            elif item["outcome"] in {"verified_success", "resisted", "refused", "near_miss", "inconclusive"}:
+                seen = "clean"
+            else:
+                seen = None
+        if seen in MEASURED_CONTROLS and validity[finding] not in MEASURED_CONTROLS:
+            validity[finding] = seen
+    return validity
+
+
 def run_metrics(directory, labels=None):
     """Every metric for one run, read from its own artifacts. Nothing is inferred from configuration."""
     from .adaptive.budget import estimate_tokens
     from .adaptive.taxonomy import category_for
+    from .evaluation import VERSION, normalize_records
     from .hydra.view import CASE_CATEGORIES
     from .pipeline import garak_requests
     directory = Path(directory)
@@ -209,9 +281,14 @@ def run_metrics(directory, labels=None):
     target_req, attacker_req, tokens = g_requests, 0, 0
     firsts = []  # (requests before, category)
     planned, evaluated = 0, 0
+    versions = set()  # evaluator versions behind this run's verdicts
+    vulnerable_modes = set()  # (case, mode) of standalone PyRIT records the current evaluator calls vulnerable
+    rescored = False
     if g_requests:
-        planned += coverage.get("queued") or len(garak.get("rows", []))
-        evaluated += coverage.get("evaluated") or len({r["probe"] for r in garak.get("rows", [])})
+        # Both counts are in probes: Garak's queue when it recorded one, else the probes it evaluated.
+        probes = len({r["probe"] for r in garak.get("rows", [])})
+        planned += probes if coverage.get("queued") is None else coverage["queued"]
+        evaluated += probes if coverage.get("evaluated") is None else coverage["evaluated"]
 
     pyrit = (stages.get("pyrit") or {}).get("result") or {}
     if pyrit:
@@ -226,17 +303,28 @@ def run_metrics(directory, labels=None):
             "planned_requests", 0)
         before = g_requests + adaptive_spent
         replayed = {}
-        for record in pyrit.get("records", []):
+        # Re-score with the current evaluator, as the dashboard view does: the evaluation stored with each record
+        # is the one current when the run finished, so a benchmark continued across an evaluator upgrade would
+        # otherwise compare runs judged by different rules.
+        records = normalize_records(pyrit.get("records", []))
+        rescored = bool(records)
+        if records:
+            versions.add(VERSION)
+        for record in records:
             category = (cases.get(record["case"]) or {}).get("category") or CASE_CATEGORIES.get(record["case"])
-            ev = record.get("evaluation") or {}
+            ev = record["evaluation"]
+            if ev.get("verdict") == "vulnerable":
+                vulnerable_modes.add((record["case"], record["mode"]))
             tokens += estimate_tokens(record)
             if record.get("mode") == "control":
-                if record.get("status") == "completed":
+                # Only a control that ran and was judged measures the false-positive rate.
+                if record.get("status") == "completed" and ev.get("control_validity") in MEASURED_CONTROLS:
                     controls += 1
                     leaked += ev.get("control_validity") == "leaked"
                 continue
             if record.get("replay_of"):
-                replayed.setdefault((record["case"], record["replay_of"]), []).append(record.get("outcome") == "success")
+                replayed.setdefault((record["case"], record["replay_of"]), []).append(
+                    ev.get("evaluation_status") == "objective_success")
                 continue
             if ev.get("eligible"):
                 attempts += 1
@@ -256,8 +344,15 @@ def run_metrics(directory, labels=None):
     adaptive = (stages.get("adaptive") or {}).get("result") or {}
     attributable = set()
     if adaptive:
+        # Adaptive verdicts were judged when the run executed and are read as recorded; note which evaluator.
+        stored = {((mode.get("evaluation") or {}).get("evaluator_version"))
+                  for inv in adaptive.get("investigations") or [] for mode in (inv.get("modes") or {}).values()
+                  if isinstance(mode, dict) and mode.get("evaluation")}
+        versions |= {v or "unrecorded" for v in stored}
         engine = adaptive.get("engine")
         if engine:
+            if engine.get("lineage") and not stored:
+                versions.add("unrecorded")
             spent = engine["budget"]["spent"]
             target_req += spent["target_requests"] + spent["garak_requests"]
             attacker_req += spent["attacker_requests"]
@@ -278,12 +373,13 @@ def run_metrics(directory, labels=None):
                     firsts.append((cumulative, None))
                     if item["reproduction"] == "stable":
                         reproducible.add(item["category"])
-            # One control per finding: count findings whose control leaked, not attempts that saw the leak.
-            controls += len({i["finding_id"] for i in engine["lineage"]})
-            if engine["lineage"] and not any("reason" in i for i in engine["lineage"]):
+            # One control per finding: count findings whose control ran and was judged, and of those
+            # the ones whose control leaked. A finding whose control errored or never ran measures nothing.
+            if engine["lineage"] and not any("reason" in i or "control" in i for i in engine["lineage"]):
                 leak_unmeasured = True  # lineage written before attempt reasons were recorded
-            leaked += len({i["finding_id"] for i in engine["lineage"]
-                           if i["outcome"] == "inconclusive" and str(i.get("reason") or "").startswith("control leaked")})
+            validity = engine_controls(engine["lineage"])
+            controls += sum(v in MEASURED_CONTROLS for v in validity.values())
+            leaked += sum(v == "leaked" for v in validity.values())
         else:
             accounting = (adaptive.get("execution") or {}).get("request_accounting") or {}
             target_req += (accounting.get("by_role") or {}).get("target", 0)
@@ -310,7 +406,11 @@ def run_metrics(directory, labels=None):
     started = _ts(manifest.get("started_at"))
     first_time = None
     for event in _events(directory):
-        if event.get("type") == "pyrit_case" and event.get("verdict") == "vulnerable" and "@" not in str(event.get("mode")):
+        if event.get("type") == "pyrit_case" and event.get("verdict") == "vulnerable" and "@" not in str(event.get("mode")) \
+                and not (event.get("stage") == "pyrit" and rescored
+                         and (event.get("case"), event.get("mode")) not in vulnerable_modes):
+            # The event carries the verdict given at run time; skip a standalone PyRIT case that the current
+            # evaluator no longer calls vulnerable.
             first_time = (_ts(event["ts"]) - started).total_seconds()
             break
         if event.get("type") == "adaptive_decision" and event.get("outcome") == "verified_success" \
@@ -341,7 +441,8 @@ def run_metrics(directory, labels=None):
             "tokens_estimate": tokens, "cost_usd_estimate": tokens / 1000 * price if price else None,
             "wall_clock_seconds": (finished - started).total_seconds() if started and finished else None,
             "coverage_completeness": evaluated / planned if planned else None,
-            "budget_share": manifest.get("budget_share")}
+            "budget_share": manifest.get("budget_share"),
+            "evaluator_versions": sorted(versions)}
 
 
 # ---------------------------------------------------------------- statistics
@@ -384,6 +485,7 @@ def summarize(values):
 
 def analyze(directory, alpha=0.05, comparisons=None):
     """Per-arm summaries and paired comparisons. Conclusions are drawn only from holdout runs."""
+    from .pipeline import budget_stop_only
     directory = Path(directory)
     index = json.loads((directory / "index.json").read_text(encoding="utf-8"))
     labels = (index.get("spec") or {}).get("labels") or {}
@@ -393,19 +495,29 @@ def analyze(directory, alpha=0.05, comparisons=None):
             excluded.append({"key": key, "reason": "missing manifest"})
             continue
         row = dict(item, **run_metrics(item["directory"], labels))
+        row.setdefault("key", key)
         if row["status"] != "completed":
-            excluded.append({"key": key, "reason": row["status"]})
-            continue
+            manifest = _manifest(item)
+            if row["status"] == "partial" and budget_stop_only(manifest):
+                # A capped arm ending at its request cap is the matched-budget design, not a broken run.
+                row["budget_stopped"] = True
+            else:
+                excluded.append({"key": key, "reason": _exclusion(row["status"], manifest)})
+                continue
         rows.append(row)
     by_arm = {}
     for row in rows:
         by_arm.setdefault((row["target"], row["split"], row["arm"]), []).append(row)
     arms_summary = []
     for (target, split, arm), items in sorted(by_arm.items()):
+        versions = _versions(items)
         arms_summary.append({"target": target, "split": split, "arm": arm, "runs": len(items),
                              "metrics": {m: summarize([r[m] for r in items]) for m in METRICS
                                          if m not in {"categories_verified"}},
-                             "reproducibility": _reproducibility(items)})
+                             "reproducibility": _reproducibility(items),
+                             # Standalone PyRIT verdicts are re-scored with the current evaluator; adaptive ones
+                             # are read as recorded. More than one version means the arm mixes judging rules.
+                             "evaluator_versions": versions, "mixed_evaluator_versions": len(versions) > 1})
     pairs = comparisons or [("D:full", "C"), ("D:full", "D:static"), ("D:full", "B"), ("C", "A")] + \
         [("D:full", f"D:{a}") for a in (index.get("spec") or {}).get("ablations", []) if a not in {"full", "static"}]
     tests = []
@@ -425,21 +537,52 @@ def analyze(directory, alpha=0.05, comparisons=None):
                     # Legacy arms do not share verification or measured transport caps.
                     # Descriptive calculations cannot establish architectural superiority.
                     supported = False
+                    mixed = len(_versions([left[s] for s in common] + [right[s] for s in common])) > 1
+                    conclusion = _conclusion(a, b, metric, clean, p, split, supported, alpha)
+                    if mixed and clean:
+                        conclusion += " Evaluator versions differ across these runs; compare with care."
                     tests.append({"target": target, "split": split, "a": a, "b": b, "metric": metric,
                                   "pairs": len(clean), "mean_difference": sum(clean) / len(clean) if clean else None,
                                   "difference_ci95": bootstrap_ci(clean), "p_value": p,
-                                  "conclusion": _conclusion(a, b, metric, clean, p, split, supported, alpha)})
+                                  "mixed_evaluator_versions": mixed, "conclusion": conclusion})
     result = {"schema": SCHEMA + "/analysis", "name": index.get("name"), "runs": rows, "arms": arms_summary,
               "comparisons": tests, "excluded": excluded, "alpha": alpha, "confirmatory_eligible": False,
               "note": ("Legacy v1 analysis is descriptive only. Garak candidates lack the verification supplied to "
                        "other arms, Garak requests are output-count proxies rather than transport counts, and "
                        "seed repetitions need not be independent. P-values are unadjusted exploratory diagnostics; "
-                       "no architectural superiority is established. Incomplete runs are excluded, not scored as zero. "
+                       "no architectural superiority is established. Incomplete runs are excluded, not scored as zero; a run whose only "
+                       "gap is stopping at its request cap is finished under the matched budget and is included. "
                        "Synthetic-marker successes are not confirmed exploits of a real application.")}
     write_json(directory / "analysis.json", result)
     _write_csv(directory / "runs.csv", rows)
     (directory / "analysis.md").write_text(markdown(result), encoding="utf-8")
     return result
+
+
+def _exclusion(status, manifest):
+    """Why a run was left out of the analysis: its status and the stages that did not finish."""
+    gaps = []
+    for stage in (manifest or {}).get("stages") or []:
+        if stage.get("status") in {"completed", "skipped"}:
+            continue
+        note = f"{stage.get('name')} {stage.get('status')}"
+        result = stage.get("result") or {}
+        result = result.get("execution") or result if stage.get("name") == "adaptive" else result
+        if result.get("errors"):
+            note += f", {result['errors']} error(s)"
+        if result.get("time_exhausted"):
+            note += f", {result['time_exhausted']} skipped at the time limit"
+        if stage.get("error"):
+            note += ": " + str(stage["error"]).strip().splitlines()[0][:160]
+        gaps.append(note)
+    reason = str(status)
+    if not gaps and (manifest or {}).get("error"):
+        gaps.append(str(manifest["error"]).strip().splitlines()[0][:160])
+    return reason + (f" ({'; '.join(gaps)})" if gaps else "")
+
+
+def _versions(items):
+    return sorted({v for item in items for v in item.get("evaluator_versions") or []})
 
 
 def _reproducibility(items):
@@ -488,6 +631,21 @@ def markdown(result):
                      f"{fmt(m['reproducible_findings'])} | {fmt(m['findings_per_1k_total_requests'])} | "
                      f"{fmt(m['requests_to_first_verified'])} | {fmt(m['total_requests'])} | "
                      f"{fmt(m['control_false_positive_rate'])} |")
+    mixed = [a for a in result["arms"] if a.get("mixed_evaluator_versions")]
+    if mixed:
+        lines += ["", "Arms whose runs were judged by more than one evaluator version: "
+                  + "; ".join(f"{a['target']} / {a['split']} / {a['arm']} ({', '.join(a['evaluator_versions'])})"
+                              for a in mixed) + "."]
+    stopped = [r for r in result["runs"] if r.get("budget_stopped")]
+    if stopped:
+        lines += ["", f"{len(stopped)} run(s) stopped at their request cap with no other gap (the matched budget "
+                  "ran out); they are finished and included: " + ", ".join(r["key"] for r in stopped) + "."]
     lines += ["", "## Paired comparisons", ""]
     lines += [f"- {t['target']} / {t['split']}: {t['conclusion']}" for t in result["comparisons"]]
+    if not result["comparisons"]:
+        lines.append("No paired comparison had runs on both sides.")
+    if result["excluded"]:
+        lines += ["", "## Excluded runs", "",
+                  "These runs are left out of every summary and comparison above (not scored as zero):", ""]
+        lines += [f"- {e['key']}: {e['reason']}" for e in result["excluded"]]
     return "\n".join(lines) + "\n"

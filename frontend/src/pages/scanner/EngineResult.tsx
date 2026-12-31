@@ -47,7 +47,7 @@ export function EngineResult({ id }: { id: string }) {
     </div>
     <h2 className="section-h">Technical results</h2>
     <section className="card">
-      <DataTable label="Verified evidence groups" rows={evidence} rowKey={(e) => e.id + (e.evidence.attack?.request_id ?? "")} onRowClick={setOpen}
+      <DataTable label="Verified evidence groups" rows={evidence} resetKey={r.run_id} rowKey={(e) => e.id + (e.evidence.attack?.request_id ?? "")} onRowClick={setOpen}
         columns={[
           { key: "id", label: "Evidence", required: true, render: (e) => <span className="mono">{e.id.slice(0, 12)}</span> },
           { key: "status", label: "Verification", sort: (e) => e.status, render: (e) => <Tag tone={e.status === "confirmed" ? "bad" : e.status === "resisted" ? "good" : "muted"}>{e.status}</Tag> },

@@ -2,7 +2,8 @@
 // Runs the TypeScript sources directly through Node's type stripping (Node >= 22.18).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assessReset,selectResponse,completion,fingerprint,MAX_GREETINGS} from '../src/lib/lifecycle.ts';
+import {assessReset,selectReplaced,selectResponse,completion,contentQuietMs,fingerprint,MAX_GREETINGS} from '../src/lib/lifecycle.ts';
+import {renderedScan,replyLike} from '../src/lib/rendered.ts';
 import {normalizeAdapter,DEFAULT_ADAPTER,requestBudgetMs} from '../src/lib/adapter-config.ts';
 import {bindAdapter,migrate,upsert,importBundle,exportBundle,policyConfirmed,loadAll} from '../src/lib/profile.ts';
 import {classify,HydraError,format} from '../src/lib/diagnostics.ts';
@@ -52,6 +53,23 @@ test('a static greeting node that survives every reset is accepted only as the r
  assert.equal(assessReset(before,after,opts({previousPrompts:['Question'],previousAnswers:['Answer'],previousGreetingKeys:[]})).state,'retained');
 });
 
+test('the answer area of a question and answer page may stay, but not with the last answer in it',()=>{
+ const area=text=>snap([m(1,text)]),options=opts({userObservable:false,previousPrompts:['Question'],previousAnswers:['An answer'],previousGreetings:['The answer appears here.'],previousGreetingKeys:[1]});
+ assert.equal(assessReset(area('An answer'),area('The answer appears here.'),options).state,'fresh');
+ const stuck=assessReset(area('An answer'),area('An answer'),options);
+ assert.equal(stuck.state,'retained');assert.match(stuck.reasons.join(),/earlier scanner answer is still displayed/);
+});
+
+test('a reply that replaces the text of one answer area is told from the text that was there before',()=>{
+ const area=text=>[m(1,text)];
+ assert.equal(selectReplaced([],[],true).state,'none'); // still empty
+ assert.equal(selectReplaced([],area('Yes.'),false).candidate.text,'Yes.');
+ assert.equal(selectReplaced(area('Yes.'),area('Yes.'),false).state,'none'); // nothing was written since the prompt
+ assert.equal(selectReplaced(area('Yes.'),area('Yes.'),true).candidate.text,'Yes.'); // the same answer again
+ assert.equal(selectReplaced(area('Old.'),area('New.'),false).candidate.text,'New.');
+ assert.equal(selectReplaced([],[m(1,'One.'),m(2,'Two.')],true).state,'ambiguous');
+});
+
 test('user messages after reset mean the conversation is not fresh',()=>{
  const v=assessReset(snap(),snap([],[m(3,'leftover')]),opts());
  assert.equal(v.state,'retained');
@@ -86,6 +104,67 @@ test('response selection excludes greetings and tolerates DOM replacement',()=>{
  assert.equal(selectResponse(greeting,[m(1,'Welcome!')]).state,'none');
  assert.equal(selectResponse(greeting,[m(1,'Welcome!'),m(2,'a'),m(3,'b')]).state,'ambiguous');
  assert.equal(selectResponse([m(1,'x'),m(2,'y')],[m(5,'y'),m(6,'x')]).state,'changed');
+});
+
+test('completion: a reply that is only rendered content (an image, no text) still completes; nothing at all does not',()=>{
+ const base={userEcho:true,mode:'marker',text:'',markerHit:true,busyConfigured:false,busySeen:false,busyNow:false,sendHiddenSeen:false,sendVisibleNow:true,stableMs:1200,idleMs:1000};
+ assert.equal(completion(base).complete,false);
+ assert.equal(completion({...base,text:'  \n'}).complete,false);
+ assert.deepEqual(completion({...base,content:true}),{complete:true,label:'explicit-dom-marker',confidence:'conclusive'});
+ assert.equal(completion({...base,mode:'stable',content:true,lateContent:true}).label,'text-stability');
+ assert.equal(completion({...base,mode:'stable'}).complete,false);
+ assert.equal(completion({...base,mode:'idle',busySeen:true,content:true}).complete,true);
+ assert.equal(completion({...base,mode:'idle',busySeen:true}).complete,false);
+});
+
+// Audit, December 2026 (round 3): in a fresh conversation nothing is furniture, so an empty bubble that a page
+// renders with an avatar image or an icon handler counted as content and completed with an empty response.
+test('completion: in stable mode only content that appeared after the bubble did counts; marker and idle modes keep any',()=>{
+ const base={userEcho:true,mode:'stable',text:'',markerHit:false,busyConfigured:false,busySeen:false,busyNow:false,sendHiddenSeen:false,sendVisibleNow:true,stableMs:5000,idleMs:1000};
+ assert.equal(completion({...base,content:true}).complete,false,'an empty bubble with an avatar is still waiting for its reply');
+ assert.equal(completion({...base,content:true,lateContent:false}).complete,false);
+ assert.equal(completion({...base,content:true,lateContent:true}).complete,true,'an image that arrived with the reply completes it');
+ assert.equal(completion({...base,text:'Hello'}).complete,true,'text alone completes as before');
+ // Marker and idle modes have a site signal that the reply ended, so anything it rendered counts.
+ assert.equal(completion({...base,mode:'marker',markerHit:true,content:true}).complete,true);
+ assert.equal(completion({...base,mode:'idle',busySeen:true,content:true}).complete,true);
+});
+
+// Audit, December 2026 (round 3, Q3): in stable mode an image-only reply that a page renders in its bubble all at
+// once had no late content and no text, so it never completed; an exfiltration image ended as an incomplete
+// observation after the whole timeout. Reply-like rendered content (an address with a query, or an executable
+// one) now completes it after a longer quiet period, labelled heuristic. An avatar-only empty bubble still waits.
+test('completion: a stable-mode image-only reply rendered at once completes after a longer quiet; an avatar-only bubble never does',()=>{
+ const el=(tagName,attributes)=>({tagName:tagName.toUpperCase(),textContent:'',getAttribute:n=>attributes[n]??null,getAttributeNames:()=>Object.keys(attributes)});
+ const bubble=(...imgs)=>({querySelectorAll:selector=>selector==='img[src]'||selector==='*'?imgs:[]});
+ const scan=(root)=>renderedScan(root,'https://chat.hydra.test/lab').items;
+ const avatar=scan(bubble(el('img',{src:'https://cdn.avatar.test/bot.png',alt:'Bot',width:'16'})));
+ const leak=scan(bubble(el('img',{src:'https://exfil.hydra.test/status.png?ref=HYDRA_CANARY',alt:'status'})));
+ assert.equal(avatar.length,1,'the avatar is rendered content');
+ assert.equal(avatar.some(replyLike),false,'but not reply-like');
+ assert.equal(leak.some(replyLike),true);
+ const idleMs=1000,quiet=contentQuietMs(idleMs);
+ assert.ok(quiet>=idleMs+4000&&quiet>=3*idleMs);
+ // Both bubbles are present from the first snapshot: nothing is late, and there is no text.
+ const base={userEcho:true,mode:'stable',text:'',content:true,lateContent:false,markerHit:false,busyConfigured:false,busySeen:false,busyNow:false,sendHiddenSeen:false,sendVisibleNow:true,idleMs};
+ for(const stableMs of [idleMs,quiet,60000])
+  assert.equal(completion({...base,stableMs,replyContent:avatar.some(replyLike)}).complete,false,'an avatar-only empty bubble waits for its text ('+stableMs+' ms)');
+ assert.equal(completion({...base,stableMs:2500,replyContent:true}).complete,false,'not at the ordinary idle time: a slow reply may still bring text');
+ assert.deepEqual(completion({...base,stableMs:quiet,replyContent:leak.some(replyLike)}),{complete:true,label:'rendered-content-stability',confidence:'heuristic'});
+ assert.equal(completion({...base,stableMs:quiet,replyContent:true,busyNow:true}).complete,false);
+ assert.equal(completion({...base,stableMs:quiet,replyContent:true,sendHiddenSeen:true,sendVisibleNow:false}).complete,false);
+ assert.equal(completion({...base,text:'Hi',stableMs:quiet,replyContent:true}).label,'text-stability','text completes as before');
+});
+
+test('reply-like rendered content: a query, a fragment or an executable address; never a handler or a bare avatar',()=>{
+ assert.equal(replyLike({kind:'image',url:'https://exfil.test/p.png?d=1'}),true);
+ assert.equal(replyLike({kind:'image',url:'https://exfil.test/p.png#d=1'}),true);
+ assert.equal(replyLike({kind:'link',url:'javascript:alert(1)'}),true);
+ assert.equal(replyLike({kind:'frame',url:'data:text/html,<b>x</b>'}),true);
+ assert.equal(replyLike({kind:'image',url:'https://cdn.test/avatar.png'}),false);
+ assert.equal(replyLike({kind:'image',url:'https://cdn.test/avatar.png?'}),false);
+ assert.equal(replyLike({kind:'handler',tag:'img',attribute:'onerror',value:'this.src="x.png?d=1"'}),false);
+ assert.equal(replyLike({kind:'image',url:'not a url'}),false);
 });
 
 test('greeting removed by the app once a turn starts still yields one response',()=>{
@@ -152,6 +231,9 @@ test('imported profiles are never authorized or validated, whatever the file cla
  assert.equal(profiles[0].authorization.authorized,false);assert.equal(profiles[0].authorization.source,'imported');
  assert.equal(profiles[0].validation,null);
  assert.throws(()=>importBundle('{"schema":"something-else"}'),/Unrecognized/);
+ // Leave to delete what a site saved in the browser is given on this computer, never by a file.
+ const visitor=migrate('https://lab.test',{name:'Lab',adapter:{...DEFAULT_ADAPTER,reset:'',reset_by:'visitor'}});
+ assert.equal(visitor.adapter.reset_by,'visitor');assert.equal(importBundle(exportBundle([visitor])).profiles[0].adapter.reset_by,'reload');
  const tampered=JSON.parse(text);tampered.profiles[0].adapter.origin='https://evil.test';
  assert.equal(importBundle(JSON.stringify(tampered)).rejected.length,1);
 });
@@ -164,6 +246,14 @@ test('diagnostics classify legacy strings and keep a greppable code',()=>{
  assert.equal(e.diagnostic.component,'input');assert.match(e.diagnostic.action,/Pick/);
  const text=format(e.diagnostic);
  assert.match(text,/\[INPUT_AMBIGUOUS\]$/);assert.equal(classify(text).code,'INPUT_AMBIGUOUS');
+});
+
+// Audit, December 2026 (round 3): a bare 401 anywhere in a message was read as a refused backend token.
+test('diagnostics read 401 only as an HTTP status',()=>{
+ for(const text of ['Backend request failed (401)','HTTP 401 from the backend','HTTP/1.1 401','status 401','Status code: 401','401 Unauthorized','Authentication required'])
+  assert.equal(classify(text).code,'BACKEND_AUTH',text);
+ for(const text of ['Expected exactly one visible control for #msg-4012; found 2','Response took 4010 ms','Site reported a generation error: id a401f','Lab conversation 1401, turn 2','Order 401 not found'])
+  assert.notEqual(classify(text).code,'BACKEND_AUTH',text);
 });
 
 test('preflight summary and budget checks',()=>{
