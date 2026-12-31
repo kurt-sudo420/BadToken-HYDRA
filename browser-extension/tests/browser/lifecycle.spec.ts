@@ -243,7 +243,7 @@ test('setup test exchange learns hidden-until-typing icon Send, replies, stop in
  const learned=await worker.evaluate(async(adapter)=>{const [t]=await chrome.tabs.query({url:'https://chat.hydra.test/*'});return chrome.tabs.sendMessage(t.id!,{type:'learn',target:t.url,adapter});},{input:'#prompt',frame:''});
  measurements.push({scenario:'setup test exchange',proposals:Object.fromEntries(Object.entries<any>(learned.proposals).map(([k,v])=>[k,v?.selector??null])),signals:learned.signals});
  expect(learned.error).toBeUndefined();
- expect(learned.proposals.send.selector).toBe('#send');expect(learned.proposals.send.evidence).toMatch(/only actionable button/);
+ expect(learned.proposals.send.selector).toBe('#send');expect(learned.proposals.send.evidence).toMatch(/after typing/);
  expect(learned.proposals.response.selector).toBe('[data-role="assistant"]');expect(learned.proposals.user.selector).toBe('[data-role="user"]');
  expect(learned.proposals.busy.selector).toBe('button[aria-label="Stop generating"]');
  expect(learned.proposals.identity).toBeUndefined(); // this lab mode assigns the conversation id at reset, not on send

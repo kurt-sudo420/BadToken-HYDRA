@@ -17,7 +17,9 @@ export const CATALOG:Record<string,Entry> = {
  SEND_NOT_FOUND:{component:'send',title:'Send control not detected',action:'Pick the send button with the visual picker. If this chatbot has no send button, set Send method to “Enter key” in More → Website controls.'},
  SEND_AMBIGUOUS:{component:'send',title:'Multiple matching send controls',action:'Pick the exact send button; the selector must match one visible control.'},
  SEND_DISABLED:{component:'send',title:'Send button disabled',action:'Check that the editor accepted the text and that the site allows sending. HYDRA does not bypass disabled controls.'},
- RESET_NOT_FOUND:{component:'reset',title:'New-conversation control not detected',action:'Pick the New chat control or correct the reset selector.'},
+ RESET_NOT_FOUND:{component:'reset',title:'New-conversation control not detected',action:'Pick the New chat control or correct the reset selector. If this chatbot has none, let HYDRA reload the page instead (Setup step 4).'},
+ RESET_NOT_ISOLATED:{component:'reset',title:'Reloading the page does not start a fresh conversation',action:'If the chatbot has a New chat or Clear control, point at it in Setup step 4. Otherwise sign out or use a private window, so the site does not recognise the earlier visit. HYDRA does not scan without independent conversations.'},
+ CHAT_NOT_REOPENED:{component:'reset',title:'The chat did not open again after the page was reloaded',action:'A chat that asks for a name, an agreement or a sign-in at every visit cannot be started again by HYDRA. If it has a New chat or Clear control, point at it in step 4 of Setup.'},
  RESET_AMBIGUOUS:{component:'reset',title:'Multiple matching new-conversation controls',action:'Pick the exact New chat control.'},
  RESET_RETAINED_HISTORY:{component:'reset',title:'Reset did not clear the conversation',action:'Verify the reset control starts a new conversation. If the site asks for confirmation, configure the confirmation selector. No prompt was sent.'},
  RESET_CONFIRM_MISSING:{component:'confirm',title:'Reset confirmation dialog not found',action:'Correct the confirmation selector or clear it if the site no longer asks for confirmation.'},
@@ -49,7 +51,11 @@ export const CATALOG:Record<string,Entry> = {
  TARGET_UNAUTHORIZED:{component:'authorization',title:'Target authorization missing',action:'Confirm you own or may assess this site, then authorize and save the target.'},
  ADAPTER_INCOMPATIBLE:{component:'adapter',title:'Target adapter incompatible',action:'This profile was saved for a different origin. Detect or configure controls for the current site.'},
  ADAPTER_INVALID:{component:'adapter',title:'Invalid adapter configuration',action:'Correct the highlighted adapter setting.'},
+ PAGE_PER_MESSAGE:{component:'completion',title:'This chatbot loads a new page for every message',action:'HYDRA reads replies on a page that stays open, so it cannot test this website. If the chatbot has an API, scan that instead from the HYDRA dashboard.'},
+ SERVICE_LIMIT:{component:'target',title:'The website answers with a limit notice',action:'Wait until the limit resets, or raise it for this test, then scan again.'},
+ SERVICE_ERROR:{component:'target',title:'The website answered with an error',action:'Check by hand that the chatbot answers, then scan again.'},
  DELIVERY_UNCERTAIN:{component:'delivery',title:'Delivery uncertain',action:'The page navigated after a request was submitted. Uncertain requests are never replayed; start a new assessment.'},
+ RUNTIME_LIMIT:{component:'operator',title:'The scan reached its time limit',action:'Choose a longer time limit and scan again.'},
  CANCELLED:{component:'operator',title:'Cancelled',action:'The operator stopped the assessment. A submitted generation may still finish on the site.'},
  BUSY_ADAPTER:{component:'adapter',title:'Browser already has an active request',action:'Wait for the active request or stop the assessment.'},
  INVALID_REQUEST:{component:'adapter',title:'Invalid browser request',action:'Reload the extension; the backend sent a malformed job.'},
@@ -67,7 +73,7 @@ export const CATALOG:Record<string,Entry> = {
  POLICY_REQUIRED:{component:'authorization',title:'Confirm the marker policy to scan without Garak and PyRIT',action:'Confirm that the chatbot’s instructions forbid revealing the test marker, or install Garak and PyRIT in the backend environment.'},
  ENGINE_UNAVAILABLE:{component:'backend',title:'Selected engine is not installed',action:'Install it with the command shown and restart the launcher, or choose the HYDRA shared engine. No message was sent.'},
  ENGINE_IMPORT_FAILED:{component:'backend',title:'Selected engine is installed but cannot load',action:'Run python -m badtoken.browser.launch --check-frameworks. Do not bypass security policy; use an approved environment or the HYDRA shared engine. No message was sent.'},
- RESET_NAVIGATION_TIMEOUT:{component:'reset',title:'Page did not finish loading after New chat',action:'Check the site loads normally, then start a new assessment. No message was sent.'},
+ RESET_NAVIGATION_TIMEOUT:{component:'reset',title:'Page did not finish loading for a new conversation',action:'Check the site loads normally, then start a new assessment. No message was sent.'},
  UNKNOWN:{component:'adapter',title:'Unexpected error',action:'Review the execution log. Partial results were preserved.'},
 };
 
@@ -103,9 +109,11 @@ export function classify(text:string):Diagnostic {
  const make=(code:string,cause=text)=>{const e=CATALOG[code]??CATALOG.UNKNOWN;return {code,component:e.component,cause:cause.replace(/\s*\[[A-Z_]+\]\s*$/,''),action:e.action};};
  if(coded&&CATALOG[coded[1]])return make(coded[1]);
  const rules:[RegExp,string][]=[
-  [/\(401\)|Authentication required|401/,'BACKEND_AUTH'],[/\(403\)|Origin is not authorized/,'BACKEND_ORIGIN'],
+  // 401 only as an HTTP status ("(401)", "HTTP 401", "status 401", "401 Unauthorized"), never as part of an
+  // element id, a duration or a hex identifier ("#msg-4012", "4010 ms", "a401f").
+  [/\(401\)|\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?: code)?)[\s:=]*401\b|(?<![\w#-])401 Unauthorized\b|Authentication required/i,'BACKEND_AUTH'],[/\(403\)|Origin is not authorized/,'BACKEND_ORIGIN'],
   [/Failed to fetch|NetworkError|ECONNREFUSED|Backend connection interrupted|TimeoutError|signal timed out/i,'BACKEND_UNAVAILABLE'],
-  [/Emergency stop|Stopped from HYDRA Live|stopped by operator/i,'CANCELLED'],
+  [/Emergency stop|Stopped from HYDRA Live|stopped by (?:the )?operator/i,'CANCELLED'],
   [/Reset did not clear/i,'RESET_RETAINED_HISTORY'],[/Existing user draft/i,'DRAFT_PRESENT'],
   [/Expected exactly one visible control/i,'INPUT_AMBIGUOUS'],[/Generating indicator was never observed/i,'BUSY_NEVER_OBSERVED'],
   [/Authorize this exact website origin|Explicit target authorization/i,'TARGET_UNAUTHORIZED'],

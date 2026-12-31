@@ -4,22 +4,26 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { usePrefs } from "../lib/prefs";
+import { clampPage } from "../lib/table";
 
 export interface Column<T> {
   key: string; label: string; render: (row: T) => ReactNode; sort?: (row: T) => string | number | null;
   align?: "left" | "right"; width?: string; hidden?: boolean; required?: boolean; title?: string;
 }
-export function DataTable<T>({ rows, columns, rowKey, onRowClick, pageSize: pageSizeProp, initialSort, selectable = false, selected, onSelect, empty = "No rows match the current filters.", label, toolbar, activeKey }:
+export function DataTable<T>({ rows, columns, rowKey, onRowClick, pageSize: pageSizeProp, initialSort, selectable = false, selected, onSelect, empty = "No rows match the current filters.", label, toolbar, activeKey, resetKey }:
   { rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; onRowClick?: (row: T) => void; pageSize?: number; initialSort?: { key: string; dir: "asc" | "desc" };
-    selectable?: boolean; selected?: Set<string>; onSelect?: (next: Set<string>) => void; empty?: ReactNode; label: string; toolbar?: ReactNode; activeKey?: string | null }) {
+    selectable?: boolean; selected?: Set<string>; onSelect?: (next: Set<string>) => void; empty?: ReactNode; label: string; toolbar?: ReactNode; activeKey?: string | null;
+    /** Changes when the caller's filters change: the table then starts again at page 1. */
+    resetKey?: string }) {
   const prefs = usePrefs();
   const pageSize = pageSizeProp ?? prefs.pageSize;
   const [sort, setSort] = useState(initialSort ?? null);
-  const [page, setPage] = useState(0);
+  const [chosenPage, setPage] = useState(0);
   const [visible, setVisible] = useState(() => new Set(columns.filter((c) => !c.hidden).map((c) => c.key)));
   const [chooser, setChooser] = useState(false);
   const chooserRef = useRef<HTMLDivElement>(null);
-  useEffect(() => setPage(0), [rows.length, sort?.key, sort?.dir]);
+  // A new sort or filter starts at page 1; rows that only arrive or leave keep the reader's page (clamped below).
+  useEffect(() => setPage(0), [sort?.key, sort?.dir, resetKey]);
   useEffect(() => {
     if (!chooser) return;
     const close = (e: MouseEvent) => { if (!chooserRef.current?.contains(e.target as Node)) setChooser(false); };
@@ -39,6 +43,7 @@ export function DataTable<T>({ rows, columns, rowKey, onRowClick, pageSize: page
     });
   }, [rows, columns, sort]);
   const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const page = clampPage(chosenPage, sorted.length, pageSize);
   const shown = sorted.slice(page * pageSize, (page + 1) * pageSize);
   const cols = columns.filter((c) => visible.has(c.key));
   const allOnPage = selectable && shown.length > 0 && shown.every((r) => selected?.has(rowKey(r)));
@@ -71,7 +76,7 @@ export function DataTable<T>({ rows, columns, rowKey, onRowClick, pageSize: page
             {shown.map((r) => {
               const key = rowKey(r);
               return <tr key={key} className={`${onRowClick ? "clickable" : ""} ${activeKey === key ? "is-active" : ""}`} onClick={onRowClick ? () => onRowClick(r) : undefined}
-                tabIndex={onRowClick ? 0 : undefined} onKeyDown={onRowClick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowClick(r); } } : undefined}>
+                tabIndex={onRowClick ? 0 : undefined} onKeyDown={onRowClick ? (e) => { if (e.target !== e.currentTarget) return; /* a checkbox, link or button in the row handles its own keys */ if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowClick(r); } } : undefined}>
                 {selectable && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${key}`} checked={!!selected?.has(key)} onChange={() => toggle(key)} /></td>}
                 {cols.map((c) => <td key={c.key} className={c.align === "right" ? "num text-right" : ""}>{c.render(r)}</td>)}
               </tr>;

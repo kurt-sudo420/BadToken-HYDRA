@@ -128,5 +128,26 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["skipped"], 1)
 
 
+class CheckoutImportTests(unittest.TestCase):
+    """Without an installed badtoken, the runner imports this checkout (for the tests and their children)."""
+
+    def test_an_uninstalled_checkout_is_put_on_the_path(self):
+        import os
+        import sys
+        with unittest.mock.patch.object(sys, "path", ["elsewhere"]), \
+                unittest.mock.patch.dict(os.environ, {"PYTHONPATH": "extra"}), \
+                unittest.mock.patch("importlib.util.find_spec", return_value=None):
+            run_tests._use_checkout()
+            self.assertEqual(sys.path[0], str(ROOT))
+            self.assertEqual(os.environ["PYTHONPATH"].split(os.pathsep), [str(ROOT), "extra"])
+
+    def test_an_installed_badtoken_is_left_alone(self):
+        import sys
+        with unittest.mock.patch.object(sys, "path", ["elsewhere"]), \
+                unittest.mock.patch("importlib.util.find_spec", return_value=object()):
+            run_tests._use_checkout()
+            self.assertEqual(sys.path, ["elsewhere"])
+
+
 if __name__ == "__main__":
     unittest.main()

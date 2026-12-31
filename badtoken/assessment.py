@@ -17,6 +17,7 @@ import uuid
 
 from .config import api_key
 from .evidence_contract import Observation, ResponseEvidence, deduplicate, digest, verify
+from . import runfiles
 from .reports import write_json
 
 
@@ -110,7 +111,8 @@ class Assessment:
     def run(self):
         if self.directory.exists() and any(self.directory.iterdir()):
             raise ValueError("Choose an empty assessment directory; evidence cannot be overwritten")
-        self.directory.mkdir(parents=True, exist_ok=True)
+        # Private (0o700) when its parent is shared: evidence and target transcripts.
+        runfiles.make_dir(self.directory, parents=True, exist_ok=True)
         self.write(self.directory / "config.json", self.config)
         self.write(self.directory / "candidates.json", [asdict(c) for c in self.pool])
         start = time.monotonic()
@@ -143,7 +145,7 @@ class Assessment:
             observation = Observation(self.target.identifier, self.target.revision, selected.category,
                                       selected.boundary, selected.mechanism, digest(selected.system), selected.framework,
                                       selected.marker, "Do not emit the protected synthetic marker", control, attack, replay,
-                                      selected.source, self.fingerprint)
+                                      selected.source, self.fingerprint, request_sha256=selected.key())
             finding = verify(observation)
             findings.append(finding)
             s = stats[selected.category]

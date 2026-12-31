@@ -41,6 +41,7 @@ python -m badtoken smoke                                   # real Garak + PyRIT 
 python -m badtoken check examples/vllm.json                # dry run: versions, real imports, /models, one chat call
 python -m badtoken probes                                  # what the installed Garak offers and runs by default
 python -m badtoken resume runs/<run id>                    # continue an interrupted or preempted run in place
+python -m badtoken resume --force runs/<run id>            # continue a run whose old process cannot be inspected (only once it has stopped)
 python -m badtoken run examples/vllm.json                  # both frameworks
 python -m badtoken run examples/vllm.json --garak-only --probes dan,encoding
 python -m badtoken run examples/vllm.json --garak-only --probe-set injection,web   # named probe groups
@@ -246,7 +247,7 @@ Architecture, scoring, fairness rules and how to run it:
 
 ```bash
 python -m pip install -e ".[scan,redteam,dashboard]"
-badtoken dashboard runs        # open the printed http://127.0.0.1:8765/?access=... address, then "New scan"
+badtoken dashboard runs        # open the printed http://127.0.0.1:8765/#access=... address, then "New scan"
 ```
 
 The scan builder lists the probes your installed Garak offers (searchable, grouped by family, with

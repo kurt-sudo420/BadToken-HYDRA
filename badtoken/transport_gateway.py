@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from .config import api_key, validate_endpoint
 from .request_journal import RequestJournal
+from .server import discard_body
 
 
 class BudgetGateway:
@@ -75,11 +76,13 @@ class BudgetGateway:
 
             def scope(self, operation):
                 if not secrets.compare_digest(self.headers.get("Authorization", ""), "Bearer " + owner.token):
+                    discard_body(self)
                     self.reply(401, {"error": {"type": "scope_error", "message": "Gateway token required"}})
                     return None
                 for role in owner.targets:
                     if self.path == f"/{role}/v1/{operation}":
                         return role
+                discard_body(self)
                 self.reply(404, {"error": {"type": "scope_error", "message": "Route outside declared scope"}})
                 return None
 

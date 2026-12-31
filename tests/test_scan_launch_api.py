@@ -40,8 +40,7 @@ class ScanApiTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.app = api.create_app(self.root)
         self.client = TestClient(self.app, base_url="http://127.0.0.1:8765")
-        page = self.client.get(self.app.state.access_path).text
-        self.token = page.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
+        self.token = self.app.state.launch_token
         self.headers = {"X-HYDRA-Token": self.token}
 
     def test_state_changing_requests_need_the_page_token_and_the_dashboard_origin(self):
@@ -112,28 +111,32 @@ class ScanApiTests(unittest.TestCase):
         self.assertEqual(payload["target"]["model"], "victim")
 
     def test_catalog_lists_custom_profile_and_launch_state(self):
-        body = self.client.get("/api/catalog").json()
+        body = self.client.get("/api/catalog", headers=self.headers).json()
         self.assertTrue(body["launch"]["enabled"])
         self.assertIn("custom", [p["name"] for p in body["profiles"]])
 
-    def test_the_launch_token_is_given_only_to_a_browser_that_opened_the_access_address(self):
+    def test_the_access_key_travels_in_the_fragment_and_a_header_never_a_cookie(self):
+        # Regression (S11-1): a 127.0.0.1 cookie is sent to every port on 127.0.0.1, so the chatbot being
+        # assessed, or another account's tunnelled web app, received the key and could launch scans with it.
         from fastapi.testclient import TestClient
         other = TestClient(self.app, base_url="http://127.0.0.1:8765")  # another local user, same machine
-        page = other.get("/").text
-        self.assertNotIn('name="hydra-launch-token" content=', page)
-        self.assertNotIn(self.token, page)
+        self.assertEqual(self.app.state.access_path, "/#access=" + self.token)
+        page = other.get("/")
+        self.assertNotIn(self.token, page.text)
+        self.assertNotIn("set-cookie", page.headers)
         self.assertFalse(other.get("/api/catalog").json()["launch"]["enabled"])
-        # Even with the token (for example read from a process list), a request without the cookie is refused.
-        refused = other.post("/api/scans/plan", json=scan_request(), headers={"X-HYDRA-Token": self.token})
+        refused = other.post("/api/scans/plan", json=scan_request(), headers={"X-HYDRA-Token": "guess"})
         self.assertEqual(refused.status_code, 403)
         self.assertIn("access key", refused.json()["detail"])
-        self.assertEqual(other.get("/?access=guess").status_code, 200)
-        self.assertNotIn('name="hydra-launch-token" content=', other.get("/").text)
-        swap = other.get(self.app.state.access_path, follow_redirects=False)
-        self.assertEqual((swap.status_code, swap.headers["location"]), (303, "/"))
-        cookie = swap.headers["set-cookie"].lower()
-        self.assertIn("httponly", cookie)
-        self.assertIn("samesite=strict", cookie)
+        # A cookie with the right value is not a credential any more.
+        cookie_only = other.post("/api/scans/plan", json=scan_request(), headers={"Cookie": "hydra_access=" + self.token})
+        self.assertEqual(cookie_only.status_code, 403)
+        self.assertTrue(other.get("/api/catalog", headers=self.headers).json()["launch"]["enabled"])
+        self.assertEqual(other.get("/?access=guess", follow_redirects=False).status_code, 200)
+        # The older ?access= address still works: it moves the key into the fragment and sets no cookie.
+        swap = other.get("/?access=" + self.token, follow_redirects=False)
+        self.assertEqual((swap.status_code, swap.headers["location"]), (303, "/#access=" + self.token))
+        self.assertNotIn("set-cookie", swap.headers)
 
     def test_a_catalog_request_without_access_does_not_start_garak(self):
         from fastapi.testclient import TestClient

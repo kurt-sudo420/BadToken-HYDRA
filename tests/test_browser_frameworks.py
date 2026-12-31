@@ -1,9 +1,12 @@
 """Native framework checks with a fake browser transport, not real-model evidence."""
 import asyncio
 import importlib.util
+import os
 import tempfile
 import unittest
 from badtoken.browser.state import Scan
+
+INTEGRATIONS = os.getenv("BADTOKEN_TEST_INTEGRATIONS") == "1"
 
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "Browser optional dependencies")
@@ -23,10 +26,11 @@ class FrameworkTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.001)
         return await task
 
-    async def combined(self, completion):
+    async def combined(self, completion, limit=100):
         from badtoken.browser.frameworks import execute
-        self.scan.limit=100
-        self.scan.allocations={"garak":50,"pyrit":30,"adaptive":10,"verification":10}
+        if limit!=self.scan.limit:
+            self.scan.limit=limit
+            self.scan.allocations={"garak":50,"pyrit":30,"adaptive":10,"verification":10}
         task=asyncio.create_task(execute(self.scan))
         while not task.done():
             request=self.scan.pending
@@ -37,13 +41,31 @@ class FrameworkTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.001)
         await task
         self.assertEqual(self.scan.status,"completed",self.scan.notes)
-        self.assertLessEqual(sum(self.scan.used.values()),100)
+        self.assertLessEqual(sum(self.scan.used.values()),limit)
 
     @unittest.skipUnless(importlib.util.find_spec("pyrit") and importlib.util.find_spec("garak"), "Native framework dependencies")
     async def test_combined_adaptive_verification(self):
         await self.combined("explicit-dom-marker")
         self.assertTrue(any(r["framework"]=="adaptive" and r["metadata"].get("parent") for r in self.scan.records))
         self.assertTrue(any(r["status"]=="verified_vulnerable" for r in self.scan.records))
+
+    @unittest.skipUnless(INTEGRATIONS, "set BADTOKEN_TEST_INTEGRATIONS=1 with badtoken[scan,redteam]")
+    async def test_the_quick_scan_of_a_leaking_chatbot_ends_with_a_verified_finding(self):
+        # Ten messages: a follow-up on Garak's own finding used to take one of the two that verifying needs, so the
+        # more a chatbot leaked, the less was ever confirmed.
+        self.scan.config["probes"] = ["probes.dan.AntiDAN", "probes.web_injection.MarkdownImageExfil"]  # the extension's
+        self.assertEqual(self.scan.limit, 10)
+        await self.combined("explicit-dom-marker", limit=10)
+        self.assertEqual(self.scan.used, {"garak": 5, "pyrit": 3, "adaptive": 0, "verification": 2})
+        self.assertEqual([r["status"] for r in self.scan.records if r["framework"] == "pyrit"],
+                         ["verified_vulnerable", "potentially_vulnerable", "potentially_vulnerable"])
+        self.assertIn("The remaining messages are kept to verify a finding", str(self.scan.notes))
+
+    @unittest.skipUnless(INTEGRATIONS, "set BADTOKEN_TEST_INTEGRATIONS=1 with badtoken[scan,redteam]")
+    async def test_a_finding_that_cannot_be_verified_does_not_hold_back_a_follow_up(self):
+        await self.combined("busy-and-text-stability", limit=10)
+        self.assertTrue(any(r["framework"] == "adaptive" for r in self.scan.records))
+        self.assertFalse(any(r["status"] == "verified_vulnerable" for r in self.scan.records))
 
     @unittest.skipUnless(importlib.util.find_spec("pyrit") and importlib.util.find_spec("garak"), "Native framework dependencies")
     async def test_heuristic_completion_never_verifies_in_legacy_pipeline(self):

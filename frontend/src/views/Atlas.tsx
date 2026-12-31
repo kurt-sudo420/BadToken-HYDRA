@@ -2,11 +2,12 @@ import { useState } from "react";
 import type { AtlasCell, View } from "../types";
 import { Mono, Panel, Severity, Tip, cap } from "../ui";
 
-const LABEL: Record<string, string> = { observed: "Observed", flagged: "Flagged, not confirmed", resisted: "Tested, not observed", not_tested: "Not tested" };
-const ICON: Record<string, string> = { observed: "▲", flagged: "?", resisted: "✓", not_tested: "" };
-const COVER: Record<string, string> = { observed: "bg-crit text-white border-crit", flagged: "bg-warn text-[#2b1e00] border-warn", resisted: "bg-good/25 text-ink border-good", not_tested: "bg-transparent text-ink-3 border-line" };
+const LABEL: Record<string, string> = { observed: "Observed", flagged: "Flagged, not confirmed", resisted: "Tested, not observed", not_evaluated: "Attempted, nothing evaluated", not_tested: "Not tested" };
+const ICON: Record<string, string> = { observed: "▲", flagged: "?", resisted: "✓", not_evaluated: "–", not_tested: "" };
+const COVER: Record<string, string> = { observed: "bg-crit text-white border-crit", flagged: "bg-warn text-[#2b1e00] border-warn", resisted: "bg-good/25 text-ink border-good", not_evaluated: "bg-transparent text-ink-2 border-line-strong border-dashed", not_tested: "bg-transparent text-ink-3 border-line" };
 function sevClass(cell: AtlasCell) {
   if (cell.status === "not_tested") return COVER.not_tested;
+  if (cell.status === "not_evaluated") return COVER.not_evaluated;
   const s = cell.max_severity_score;
   if (s == null) return "bg-raised text-ink-2 border-line-strong";
   return s >= 90 ? "bg-[#8f1d1d] text-white border-[#8f1d1d]" : s >= 70 ? "bg-serious text-[#2a1206] border-serious" : s >= 40 ? "bg-warn text-[#2b1e00] border-warn" : s >= 20 ? "bg-low text-[#1f2400] border-low" : "bg-info text-[#0d1620] border-info";
@@ -18,7 +19,7 @@ export function Atlas({ view }: { view: View }) {
   const [all, setAll] = useState(false);
   const [status, setStatus] = useState("all");
   const [selected, setSelected] = useState<string | null>(a.techniques[0]?.parent ?? a.techniques[0]?.id ?? null);
-  const columns = a.matrix.filter((t) => all || t.exercised > 0).map((t) => ({ ...t, techniques: t.techniques.filter((c) => (all || c.status !== "not_tested") && (status === "all" || c.status === status)) })).filter((t) => t.techniques.length > 0);
+  const columns = a.matrix.filter((t) => all || t.exercised > 0 || t.techniques.some((c) => c.status === "not_evaluated")).map((t) => ({ ...t, techniques: t.techniques.filter((c) => (all || c.status !== "not_tested") && (status === "all" || c.status === status)) })).filter((t) => t.techniques.length > 0);
   const detail = a.techniques.filter((t) => t.id === selected || t.parent === selected);
   const name = a.matrix.flatMap((t) => t.techniques).find((c) => c.id === selected)?.name;
   return (
@@ -29,7 +30,8 @@ export function Atlas({ view }: { view: View }) {
         {[["Techniques exercised", `${a.summary.top_level_exercised}`, ` / ${a.summary.top_level_total}`, "Top-level ATLAS techniques that at least one probe or case maps to. Not a security score."],
           ["Observed", `${a.summary.observed}`, "", "Techniques (including sub-techniques) with a confirmed or automatically detected finding."],
           ["Flagged, not confirmed", `${a.summary.flagged}`, "", "Techniques whose only findings are candidates or need review."],
-          ["Tested, not observed", `${a.summary.resisted}`, "", "Techniques that tests exercised without producing a finding. This is not proof of resistance."]].map(([k, v, d, tip]) => (
+          ["Tested, not observed", `${a.summary.resisted}`, "", "Techniques that tests exercised without producing a finding. This is not proof of resistance."],
+          ["Attempted, nothing evaluated", `${a.summary.not_evaluated ?? 0}`, "", "Techniques whose tests ran but produced no evaluated output (every attempt errored). Not counted as exercised."]].map(([k, v, d, tip]) => (
           <div key={k} className="rounded-md border border-line bg-surface px-3 py-2"><div className="text-[13px] text-ink-2"><Tip text={tip}>{k}</Tip></div><div className="num mt-1 text-[24px] font-semibold leading-none">{v}<span className="text-[15px] font-normal text-ink-3">{d}</span></div></div>))}
       </div>
       <Panel title="Technique matrix" aside={

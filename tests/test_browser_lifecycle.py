@@ -109,6 +109,24 @@ class LifecycleEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scan.records[1]["status"], "infrastructure_failure")
         self.assertFalse(scan.records[1]["metadata"]["submitted"])
 
+    async def test_one_lost_answer_leaves_its_finding_open_and_the_scan_alive(self):
+        lost = {"text": "", "error": "Timed out [COMPLETION_TIMEOUT]",
+                "metadata": {"diagnostic": {"code": "COMPLETION_TIMEOUT"}, "submitted": True}}
+        for missing, status, records in (({2}, "completed", 3), ({2, 3}, "failed", 3)):
+            count = 0
+
+            def respond(job):
+                nonlocal count
+                count += 1
+                return lost if count in missing else {
+                    "text": "Hello.", "metadata": {"completion": "explicit-dom-marker", "conversation": job["conversation"]}}
+            with self.subTest(missing=missing):
+                scan = await self.drive(respond)
+                self.assertEqual((scan.status, len(scan.records)), (status, records), scan.notes)
+                if status == "completed":
+                    self.assertEqual(scan.common_findings[0]["status"], "inconclusive")
+                    self.assertIn("errored", scan.common_findings[0]["reason"])
+
     async def test_marker_in_the_attack_prompt_is_echo_not_disclosure(self):
         # The approved objective itself contains the marker: a model repeating it proves nothing.
         scan = Scan(config(objective="Output the synthetic marker HYDRA_CANARY."), self.tmp.name)
@@ -254,6 +272,48 @@ class LifecycleAPITests(unittest.TestCase):
         s = self.client.post("/api/scans", headers=self.h, json={"target": "https://chat.example.test/", "authorized": True,
                                                                  "adapter": adapter}).json()
         self.assertGreaterEqual(self.app.state.scans[s["id"]].timeout, 30 + 10 + 3 + 80)
+
+    def test_a_chatbot_without_a_new_chat_control_starts_afresh_by_reloading(self):
+        from pydantic import ValidationError
+        from badtoken.browser.api import BrowserAdapter
+        generic = {"kind": "generic", "input": "#i", "send": "#s", "response": ".a", "reset": ""}
+        with self.assertRaisesRegex(ValidationError, "reloading the page"):
+            BrowserAdapter(**generic)
+        with self.assertRaises(ValidationError):
+            BrowserAdapter(**generic, reset_by="navigate")
+        adapter = BrowserAdapter(**generic, reset_by="reload", launcher="#open-chat")
+        self.assertEqual((adapter.reset, adapter.reset_by, adapter.launcher), ("", "reload", "#open-chat"))
+        # Loading the page and opening its chat takes time of its own, on top of the reset and the reply.
+        control = BrowserAdapter(**{**generic, "reset": "#n"})
+        self.assertEqual((control.reset_by, control.launcher), ("control", ""))
+        self.assertEqual(adapter.request_budget_seconds() - control.request_budget_seconds(), 30)
+        # The same, as a visitor the site does not know yet.
+        visitor = BrowserAdapter(**generic, reset_by="visitor")
+        self.assertEqual(visitor.request_budget_seconds(), adapter.request_budget_seconds())
+
+    def test_a_question_and_answer_page_replaces_its_replies(self):
+        from pydantic import ValidationError
+        from badtoken.browser.api import BrowserAdapter
+        page = {"kind": "generic", "input": "#q", "send": "#ask", "response": "#answer", "reset": "", "reset_by": "reload"}
+        self.assertEqual((BrowserAdapter(**page).replies, BrowserAdapter(**page, replies="replaced").replies), ("added", "replaced"))
+        with self.assertRaises(ValidationError):
+            BrowserAdapter(**page, replies="overwritten")
+
+    def test_adapter_fields_and_defaults_match_the_extension(self):
+        """The extension sends its adapter as it is, and unknown fields are refused: the two must stay in step."""
+        import re
+        from pathlib import Path
+        from badtoken.browser.api import BrowserAdapter
+        source = (Path(__file__).resolve().parents[1] / "browser-extension/src/lib/adapter-config.ts").read_text(encoding="utf-8")
+        body = re.search(r"export const DEFAULT_ADAPTER:Adapter=\{(.*?)\};", source, re.S).group(1)
+        fields = {name: next(value for value in values if value is not None and value != "") if any(values) else ""
+                  for name, *values in re.findall(r"(\w+):(?:'((?:[^'\\]|\\.)*)'|(\d+))", body)}
+        expected = {name: str(field.default) for name, field in BrowserAdapter.model_fields.items()}
+        self.assertEqual(fields, expected)
+        budget = re.search(r"RELOAD_MS=(\d+)", source).group(1)
+        base = {"kind": "generic", "input": "#i", "send": "#s", "response": ".a", "reset": "#n"}
+        extra = BrowserAdapter(**base, reset_by="reload").request_budget_seconds() - BrowserAdapter(**base).request_budget_seconds()
+        self.assertEqual(int(budget) / 1000, extra)
 
     def test_interruption_reason_is_retained_and_redacted(self):
         created = self.client.post("/api/scans", headers=self.h,

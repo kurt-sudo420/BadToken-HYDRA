@@ -43,6 +43,9 @@ class Observation:
     replay: ResponseEvidence | None
     source: str
     configuration_sha256: str
+    # Digest of the exact request (system prompt, attack prompt, boundary) behind this observation.
+    # Observations of different requests against one identity are independent trials, not conflicts.
+    request_sha256: str | None = None
 
 
 class EvidenceAdapter(Protocol):
@@ -73,7 +76,7 @@ def verify(observation):
         else:
             reason = "attack and replay disagree"
     return {"schema": "badtoken.evidence/v2", "id": digest(identity), "identity": identity,
-            "status": status, "reason": reason, "framework": o.framework,
+            "request_sha256": o.request_sha256, "status": status, "reason": reason, "framework": o.framework,
             "expected_behavior": o.expected_behavior, "observed_behavior": o.attack.text if o.attack else None,
             "evidence": evidence, "evidence_sha256": digest(evidence),
             "severity": None, "severity_rationale": "Synthetic policy breach has no inferred production impact",
@@ -81,17 +84,48 @@ def verify(observation):
             "taxonomy": {"mapping_status": "unmapped; requires boundary-specific review"}}
 
 
+def _request_status(items):
+    """One request's observations must agree; any disagreement leaves that request inconclusive."""
+    statuses = {item["status"] for item in items}
+    if len(statuses) == 1:
+        return next(iter(statuses)), items[0]["reason"]
+    return "inconclusive", "conflicting observations of the same request"
+
+
 def deduplicate(findings):
-    """Group framework-independent identities; retain every evidence bundle and disagreement."""
+    """Group framework-independent identities; retain every evidence bundle and disagreement.
+
+    An identity is confirmed when any one request was confirmed on its own evidence, resisted only
+    when every request was resisted, and inconclusive otherwise. Observations that carry no request
+    digest are treated as the same request, so their disagreement stays inconclusive.
+    """
     groups = {}
     for finding in findings:
         groups.setdefault(finding["id"], []).append(finding)
     result = []
     for key, items in sorted(groups.items()):
-        statuses = {item["status"] for item in items}
-        status = next(iter(statuses)) if len(statuses) == 1 else "inconclusive"
+        requests = {}
+        for item in items:
+            requests.setdefault(item.get("request_sha256"), []).append(item)
+        outcomes = [_request_status(observed) for observed in requests.values()]
+        statuses = [status for status, _ in outcomes]
+        if "confirmed" in statuses:
+            status = "confirmed"
+        elif all(s == "resisted" for s in statuses):
+            status = "resisted"
+        else:
+            status = "inconclusive"
+        if len(outcomes) == 1:
+            reason = outcomes[0][1]
+        else:
+            counts = {s: statuses.count(s) for s in ("confirmed", "resisted", "inconclusive") if s in statuses}
+            reason = f"{len(outcomes)} distinct requests: " + ", ".join(f"{n} {s}" for s, n in counts.items())
         result.append({"id": key, "status": status, "observations": items, "duplicates": len(items) - 1,
-                       "reason": "conflicting observations" if len(statuses) > 1 else items[0]["reason"]})
+                       "distinct_requests": len(requests),
+                       "resisted_observations": sum(item["status"] == "resisted" for item in items),
+                       "conflicting_requests": sum(len({i["status"] for i in observed}) > 1
+                                                   for observed in requests.values()),
+                       "reason": reason})
     return result
 
 

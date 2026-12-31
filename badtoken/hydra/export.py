@@ -8,6 +8,8 @@ and adaptive follow-ups stay in separate sections.
 import csv
 import io
 
+from ..reports import csv_cell
+
 SCHEMA = "hydra.findings-export/v1"
 COLUMNS = ("run_id", "section", "id", "framework", "title", "subject", "category", "validation_status",
            "confidence", "severity", "severity_score", "observed", "attempts", "source_finding", "strategy",
@@ -25,9 +27,8 @@ def findings_export(view):
 
 
 def _cell(value):
-    text = "" if value is None else str(value)
     # Spreadsheet formula injection: evidence is untrusted text.
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    return csv_cell(value)
 
 
 def findings_csv(view):

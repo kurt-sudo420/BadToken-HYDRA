@@ -193,6 +193,9 @@ API (non-browser) workflows are unchanged.
 | Scan interrupted after New chat on a site whose New chat reloads the page | Fixed in this version: when the page reloads before a prompt is sent, the extension re-injects its adapter and checks that the reloaded page is a fresh conversation (`lifecycle.navigated: true` in the evidence) |
 | `RESET_NAVIGATION_TIMEOUT` | After New chat, the page did not finish loading within 20 s. No prompt was sent |
 | `DELIVERY_UNCERTAIN` after a page reload | The page reloaded after a prompt was sent. The result cannot be attributed, so the scan stops and the prompt is never resent |
+| `SERVICE_LIMIT`, `SERVICE_ERROR` | The website showed a message limit or an error where a reply would be. It is not scored. Two limit notices in a row end the scan: wait until the limit resets, or raise it for the test |
+| `CHAT_NOT_REOPENED` | After the setup reloaded the page, no message box appeared: the chat asks for a name, an agreement or a sign-in at every visit. Point at a New chat control in Setup if it has one |
+| Scan paused, "not in view" | This chatbot writes its replies only while its tab is in view. Show the tab; the scan goes on by itself |
 | `CONVERSATION_LOST` | The page reloaded in the middle of a multi-turn conversation. History is not replayed |
 | `RESET_RETAINED_HISTORY` / scan failed | The site kept history after "new chat". Recalibrate reset or configure identity. The scan stops by design |
 

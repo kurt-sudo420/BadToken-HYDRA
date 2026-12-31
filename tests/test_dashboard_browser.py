@@ -56,8 +56,8 @@ class DashboardBrowserTests(unittest.TestCase):
         self.app = create_app(self.runs, research_directory=None, browser_directory=self.browser,
                               browser_broker_base=f"http://127.0.0.1:{self.port}")
         self.client = TestClient(self.app, base_url="http://127.0.0.1:8765")
-        page = self.client.get(self.app.state.access_path).text
-        self.token = page.split('name="hydra-launch-token" content="', 1)[1].split('"', 1)[0]
+        self.token = self.app.state.launch_token
+        self.client.headers["X-HYDRA-Token"] = self.token  # the page sends its key with every /api request
         self.h = {"X-HYDRA-Token": self.token}
         # Leave no scan from an earlier test owning the transport.
         for s in self.broker.state.scans.values():
@@ -93,7 +93,7 @@ class DashboardBrowserTests(unittest.TestCase):
         self.assertNotIn(TOKEN, json.dumps(status))
 
     def test_mutations_need_the_dashboard_token_and_origin(self):
-        self.assertEqual(self.client.post("/api/browser/connect", json={"port": 8766, "token": TOKEN}).status_code, 403)
+        self.assertEqual(self.client.post("/api/browser/connect", json={"port": 8766, "token": TOKEN}, headers={"X-HYDRA-Token": ""}).status_code, 403)
         self.assertEqual(self.client.post("/api/browser/emergency-stop", headers={**self.h, "Origin": "https://evil.test"},
                                           json={}).status_code, 403)
 

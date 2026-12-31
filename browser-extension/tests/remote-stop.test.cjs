@@ -5,14 +5,16 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const ts=require('typescript');
+const {storedLib}=require('./worker-lib.cjs');
 const source=ts.transpileModule(fs.readFileSync('src/worker.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const event=()=>({addListener(){}});
 function harness(){
  let reply;const messages=[],removed=[],headers=[],session={'delivery-old':{acknowledged:true},'delivery-x':{claimed:true},token:'t'};
- const context=vm.createContext({exports:{},require:()=>({httpBase:()=>'http://127.0.0.1:8766',storedPort:async()=>8766,validPort:x=>x}),
+ const context=vm.createContext({exports:{},require:name=>storedLib(name)??({httpBase:()=>'http://127.0.0.1:8766',storedPort:async()=>8766,validPort:x=>x}),
   URL,AbortSignal,setTimeout,clearTimeout,console,Date,
   fetch:async(url,init)=>{headers.push(init?.headers);return {ok:true,json:async()=>({})};},
   chrome:{storage:{session:{get:async k=>k===null?{...session}:{},set:async v=>Object.assign(session,v),remove:async k=>{removed.push(...[].concat(k));}},local:{get:async()=>({})},onChanged:event()},
+   action:{onClicked:event()},sidePanel:{setPanelBehavior:async()=>{},open:async()=>{}},
    runtime:{onInstalled:event(),onMessage:event(),getManifest:()=>({version:'0.5.0'})},
    tabs:{get:async()=>({url:'https://chat.test/'}),sendMessage:(_id,m)=>{messages.push(m.type);if(m.type==='request')return new Promise(r=>{reply=r;});return Promise.resolve({});},onRemoved:event(),onUpdated:event()}}});
  vm.runInContext(source,context);

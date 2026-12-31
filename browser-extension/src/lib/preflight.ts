@@ -44,7 +44,7 @@ export function budgetChecks(o:{engine:string;profile:string;limit:number;runtim
 // What the configured adapter can and cannot prove, independent of the live page.
 export function capabilityChecks(a:Adapter):Check[] {
  const fresh:Check=a.identity!=='none'?{id:'freshness',label:'Conversation freshness',status:'passed',component:'lifecycle',detail:'Proven by a changed conversation identity ('+a.identity+') and removed history'}:
-  a.user.trim()?{id:'freshness',label:'Conversation freshness',status:'passed',component:'lifecycle',detail:'Proven by removed history and an empty user-message list'}:
+  a.user.trim()&&a.user.trim()!==a.response.trim()?{id:'freshness',label:'Conversation freshness',status:'passed',component:'lifecycle',detail:'Proven by removed history and an empty user-message list'}:
   {id:'freshness',label:'Conversation freshness',status:'warning',component:'lifecycle',detail:'DOM-only: earlier message nodes must disappear. A failed reset that re-renders unrelated history cannot always be told apart from a greeting.',
    action:'Pick the user-message selector or configure a conversation identity.'};
  const greeting:Check=a.greeting==='allowed'?{id:'greeting',label:'Automatic greeting',status:'warning',component:'lifecycle',

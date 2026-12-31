@@ -174,7 +174,8 @@ def validate_config(raw, base=None):
     number(o, "discovery_retries", "orchestration", minimum=1, integer=True)
     number(o, "retry_delay", "orchestration", minimum=0)
     # Matched-budget experiments: one total for the whole run. Garak's measured outputs are deducted
-    # after it finishes and the remainder caps PyRIT and the adaptive stage (pipeline.share_budget).
+    # after it finishes and the remainder caps the adaptive stage; PyRIT gets what that stage left of it
+    # (pipeline.share_budget, pipeline.deduct_adaptive).
     o.setdefault("total_request_budget", None)
     number(o, "total_request_budget", "orchestration", minimum=1, integer=True, optional=True)
     g = c.setdefault("garak", {})

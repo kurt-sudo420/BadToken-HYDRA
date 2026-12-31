@@ -251,7 +251,7 @@ input[type=checkbox], input[type=radio] { width: 14px; height: 14px; }
 .kpi-value { font-size: 18px; font-weight: 600; line-height: 24px; margin-top: 2px; color: var(--color-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .kpi-unit { font-size: 12px; color: var(--color-ink-3); font-weight: 400; margin-left: 3px; }
 .kpi-sub { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; margin-top: 1px; font-size: 12px; color: var(--color-ink-3); }
-.tone-crit { color: var(--color-crit-ink); } .tone-accent { color: var(--color-accent-ink); } .tone-violet { color: var(--color-violet); } .tone-muted { color: var(--color-ink-3); }
+.tone-crit { color: var(--color-crit-ink); } .tone-accent { color: var(--color-accent-ink); } .tone-violet { color: var(--color-violet); } .tone-muted { color: var(--color-ink-3); } .tone-warn { color: var(--color-warn); }
 .delta { font-size: 11.5px; color: var(--color-ink-3); }
 .state-defs { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12px; color: var(--color-ink-3); }
 .state-defs b { color: var(--color-ink-2); font-weight: 600; }
@@ -631,6 +631,9 @@ details.advanced[open] > summary { margin-bottom: 10px; }
   .side, .topbar, .app-foot, .skip-link, .page-actions, .tabs, .hero-actions { display: none !important; }
   :root { --color-bg: #fff; --color-surface: #fff; --color-raised: #f2f4f7; --color-ink: #111; --color-ink-2: #333; --color-ink-3: #555; --color-line: #ccc; }
   .content { padding: 0; } .card { break-inside: avoid; }
+  /* Print every line of evidence: the on-screen clip (inline max-height on long text, pre.untrusted's scroll box) would cut it. */
+  pre.evidence, pre.untrusted { max-height: none !important; overflow: visible !important; }
+  .evidence-label button { display: none; }
 }
 
 /* ---------- Browser scanner (HYDRA Live control plane) ---------- */

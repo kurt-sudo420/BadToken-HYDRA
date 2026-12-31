@@ -2,7 +2,7 @@ import {openPanelTab} from './helpers';
 import {test,expect,chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
-import {PORT,API,seedPort} from './helpers';
+import {PORT,API,seedPort,SERVER_STDIO} from './helpers';
 import path from 'node:path';
 const root=path.resolve('..');
 const python=process.env.HYDRA_TEST_PYTHON||(process.platform==='win32'?path.join(root,'.venv-browser/Scripts/python.exe'):'python');
@@ -26,7 +26,7 @@ test('authorized HTTPS website: auto detection, SPA reset, saved profile, generi
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');await seedPort(worker);
   const id=new URL(worker.url()).host,token='test-token-'+'x'.repeat(40);
   const native=process.env.HYDRA_NATIVE_FRAMEWORKS==='1';
-  backend=spawn(python,['tests/browser_test_server.py',id,...(native?['--native']:[])],{cwd:root,windowsHide:true,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
+  backend=spawn(python,['tests/browser_test_server.py',id,...(native?['--native']:[])],{cwd:root,windowsHide:true,stdio:SERVER_STDIO,env:{...process.env,HYDRA_TEST_PORT:String(PORT)}});
   backend.stderr?.on('data',d=>console.log(d.toString()));
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   await expect.poll(()=>fetch(API+'/api/health',{headers}).then(r=>r.status).catch(()=>0),{timeout:30000}).toBe(200);

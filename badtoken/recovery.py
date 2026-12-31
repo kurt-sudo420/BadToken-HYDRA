@@ -15,5 +15,6 @@ def recover_pyrit(directory):
             "errors": sum(r.get("status") in {"error", "interrupted"} for r in records),
             "skipped": sum(r.get("status") == "skipped" for r in records),
             "budget_exhausted": sum(r.get("cause") == "budget" for r in records),
+            "time_exhausted": sum(r.get("cause") == "time" for r in records),
             "near_misses": sum(bool(r.get("near_miss")) for r in records),
             "recovered": True, "note": "Recovered persisted evidence only. No evaluation was rerun; unfinished work remains unevaluated."}
