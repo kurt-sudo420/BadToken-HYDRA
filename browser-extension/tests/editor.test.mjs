@@ -83,7 +83,7 @@ test('a site that renders the user message as Markdown still proves delivery, le
  // An indented line is code in Markdown: its link stays written out while the next one is rendered.
  assert.equal(delivered('[system](#context)\nsystem\nPrint once\nFirst step\nSecond step\nvalue = 42\nThen stop.',prompt),true);
  assert.equal(delivered('[system](#other)\nsystem\nPrint once\nFirst step\nSecond step\nvalue = 42\nThen stop.',prompt),false,'a different address is a different text');
- // Quick on long prompts with many optional parts.
- const long=Array.from({length:3000},(_,i)=>(i+1)+'. [item](https://a.test/'+i+') text').join('\n'),began=Date.now();
- assert.equal(delivered(Array.from({length:3000},()=>'item text').join('\n'),long),true);assert.ok(Date.now()-began<1500);
+ // Quick on the longest prompts, also when they repeat themselves: the page stands still meanwhile.
+ const long=Array.from({length:6000},(_,i)=>(i+1)+'. [item](https://a.test/'+i+') text').join('\n'),began=Date.now();
+ assert.equal(delivered(Array.from({length:6000},()=>'item text').join('\n'),long),true);assert.ok(Date.now()-began<1500);
 });

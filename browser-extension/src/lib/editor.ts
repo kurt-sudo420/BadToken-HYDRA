@@ -17,7 +17,7 @@ const COLLAPSED=/(?:\s*(?:…|\.\.\.|show\s*more|read\s*more|see\s*more|expand))
 export const MIN_PREFIX=160;
 
 /** Letters and digits only, in order. */
-const letters=(text:string)=>(text.match(/[\p{L}\p{N}]+/gu)??[]).join('');
+export const letters=(text:string)=>(text.match(/[\p{L}\p{N}]+/gu)??[]).join('');
 /** Fewer letters than this say too little for the comparison below. */
 export const MIN_LETTERS=12;
 /**
@@ -40,9 +40,11 @@ function shownAsMarkdown(shown:string,prompt:string){
  }
  add(prompt.slice(last),false);
  while(parts[0]?.optional)parts.shift();
- if(parts.reduce((n,p)=>n+(p.optional?0:p.text.length),0)<MIN_LETTERS)return false;
+ const needed=parts.reduce((n,p)=>n+(p.optional?0:p.text.length),0);
+ if(needed<MIN_LETTERS)return false;
  const seen=letters(shown);let at=new Set<number>();
- for(let i=seen.indexOf(parts[0].text);i>=0;i=seen.indexOf(parts[0].text,i+1))at.add(i+parts[0].text.length);
+ // The prompt cannot start where less than its length is left. In a repetitive text that rules out nearly every place.
+ for(let i=seen.indexOf(parts[0].text);i>=0&&i<=seen.length-needed;i=seen.indexOf(parts[0].text,i+1))at.add(i+parts[0].text.length);
  for(const p of parts.slice(1)){
   const next=new Set<number>(p.optional?at:[]);
   for(const i of at)if(seen.startsWith(p.text,i))next.add(i+p.text.length);

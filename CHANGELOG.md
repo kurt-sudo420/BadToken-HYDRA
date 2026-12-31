@@ -67,6 +67,8 @@ HYDRA Live is now 0.7.0. Its entries below that name no version belong to that o
 - HYDRA Live setup no longer takes a greeting that arrives at the same moment for the reply, understands a chatbot that
   gives the same answer twice, and no longer clicks the only button beside the message box when its words say something
   else ("Revert").
+- HYDRA Live no longer holds up the chatbot's page for a second or more while it looks for a very long prompt with lists or
+  links in the chat.
 - HYDRA Live scans chatbots that answer in several bubbles, as many support bots do. The setup found no reply element
   there, and a scan stopped with `RESPONSE_AMBIGUOUS`. All bubbles are now one answer, and the setup measures how long
   the chatbot pauses between them.
