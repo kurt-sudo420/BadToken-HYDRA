@@ -11,6 +11,7 @@ from .findings import normalize
 from .privacy import scrub
 from .sections import (OBJECTIVE, Messages, detector_scores, follow_ups, garak_result, iso, pyrit_section, selected_probes,
                        stage_status, timeline)
+from .state import TERMINAL
 from ..adaptive.taxonomy import category_for, detector_confidence
 from ..evidence import annotate_findings
 from ..hydra import atlas, confidence
@@ -175,8 +176,11 @@ def export_dashboard(scan):
     config = data["config"]
     model, messages = _target_name(config), Messages(data)
     frameworks, probes = FRAMEWORKS.get(config.get("framework"), []), selected_probes(config)
+    # A scan read back from disk has no end time, only how long it took.
+    finished = scan.finished_at or (scan.started_at + (data.get("elapsed_seconds") or 0)
+                                    if scan.started_at and scan.status in TERMINAL else None)
     manifest = {"run_id": scan.id, "status": scan.status, "started_at": iso(scan.started_at),
-                "finished_at": iso(scan.finished_at), "frameworks": frameworks or ["browser"],
+                "finished_at": iso(finished), "frameworks": frameworks or ["browser"],
                 "stages": [_stage(name, garak_result(messages, data) if name == "garak" else {}, messages, data) for name in frameworks],
                 "versions": config.get("versions") or {},
                 "config": {"target": {"model": model, "endpoint": config["target"], "runtime": "browser-dom"},

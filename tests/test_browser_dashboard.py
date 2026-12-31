@@ -289,13 +289,18 @@ class PastScans(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             scan = Scan()
             scan.add("pyrit", OBJECTIVE, MARKER, "potentially_vulnerable")
-            saved = {**scan.snapshot(), "created_at": time.time(), "progress": {"verified_findings": 0, "candidate_findings": 1}}
+            saved = {**scan.snapshot(), "created_at": time.time(), "started_at": 1_799_999_990, "progress": {"verified_findings": 0, "candidate_findings": 1}}
             folder = Path(directory) / saved["id"]
             folder.mkdir()
             (folder / "state.json").write_text(json.dumps(saved), encoding="utf-8")
             client = TestClient(create_app("t" * 40, Path(directory), ["a" * 32]), base_url="http://127.0.0.1:8766")
-            rows = client.get("/api/scans", headers={"Authorization": "Bearer " + "t" * 40}).json()
+            headers = {"Authorization": "Bearer " + "t" * 40}
+            rows = client.get("/api/scans", headers=headers).json()
+            view = client.get(f"/api/scans/{saved['id']}/view", headers=headers).json()
         self.assertEqual([(r["config"]["target"], r["progress"]["candidate_findings"]) for r in rows], [("https://shop.example.test/help", 1)])
+        # Opened again later, a scan still says what it found and how long it took.
+        self.assertEqual([f["validation_status"] for f in view["findings"]], ["automatically_detected"])
+        self.assertEqual((view["run"]["duration_seconds"], view["timeline"]["events"][-1]["type"]), (60.0, "run_finished"))
 
 
 class SharedEngine(unittest.TestCase):
