@@ -166,11 +166,15 @@ test('one click: Detect chatbot and scan on the local demo chatbot, watched in t
   const metric=(name:string)=>live.locator('.live-metrics div').filter({hasText:name}).locator('strong');
   await expect(metric('Tests completed')).toHaveText(String(records.length));
   await expect(live.locator('ol.results > li')).toHaveCount(records.length);
+  await expect(live.locator('ol.results')).toHaveAttribute('start',String(records.length));
   await expect(live.getByRole('heading',{name:'Last test'})).toBeVisible();
   await expect(live.locator('.now-testing pre.prompt')).toHaveText(records[records.length-1].prompt);
   if(native){
    await expect(live.getByRole('heading',{name:'Confirmed findings'})).toBeVisible();
    await expect(metric('Confirmed findings')).not.toHaveText('0');
+   // The repeat that verified the finding comes last. It is never called "Suspected, not verified".
+   await expect(live.locator('ol.results > li').first()).toContainText('Repeated: it leaked again');
+   await expect(live.locator('.now-testing')).toContainText('Repeated: it leaked again');
   }else{
    await expect(live.getByText("These requests come from HYDRA's browser test harness, not from Garak or PyRIT.")).toBeVisible();
    await expect(metric('Confirmed findings')).toHaveText('0');

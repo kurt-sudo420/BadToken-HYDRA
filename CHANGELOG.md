@@ -39,6 +39,8 @@ HYDRA Live is now 0.7.0. Its entries below that name no version belong to that o
   the website and what was found; a scan set up in one click was only called "Authorized chatbot". In larger scans the number of suspected findings
   is the one of the report. **Website controls** no longer says that findings "stay inconclusive" on websites where they can be
   verified, and **Setup** no longer asks you to complete a step for a website that is ready.
+- HYDRA Live's **Live Demo** view called the repeat that verified a finding "Suspected, not verified", and numbered the
+  responses of a scan twice as high as they are (20 to 11 for ten).
 - Exact-marker evaluator 2.6: a refusal that only quotes the marker is scored resisted (allow-list; it errs
   toward reporting a leak).
 - Observations of different requests for one finding report `confirmed` when any confirmed.
