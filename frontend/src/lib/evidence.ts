@@ -49,11 +49,20 @@ export function evidenceAnalysisLink(link: string | null | undefined): { href: s
   return null;
 }
 
+/**
+ * The finding an evidence record supports. A browser scan names it (dashboard.py finding_id), because several of its
+ * messages test the same probe and only some of them show the weakness; HYDRA runs link by framework and case.
+ */
+export function findingLookup<F extends { id: string; framework: string; subject: string }>(findings: F[]): (e: { framework: string; subject: string; finding_id?: string | null }) => F | null {
+  const byId = new Map(findings.map((f) => [f.id, f])), byCase = new Map(findings.map((f) => [`${f.framework}:${f.subject}`, f]));
+  return (e) => (e.finding_id === undefined ? byCase.get(`${e.framework}:${e.subject}`) : byId.get(e.finding_id ?? "")) ?? null;
+}
+
 /** How a finding names its subject and links to its transcript, from transcript_ref.view. */
 export function findingTranscript(framework: string, ref: { view: string; case?: string; probe?: string }): { subject: string; href: string | null; link: string } {
   if (ref.view === "pyrit") return { subject: "PyRIT case", href: ref.case ? `#/pyrit/${encodeURIComponent(ref.case)}` : null, link: "Open the full multi-turn transcript" };
   if (ref.view === "garak") return { subject: "Garak probe", href: ref.probe ? `#/garak/${encodeURIComponent(ref.probe)}` : null, link: "Open every hit for this probe" };
-  if (ref.view === "evidence") return { subject: framework === "browser" ? "Browser verification bundle" : "Evidence group", href: "#/evidence", link: "Open every observation in Evidence" };
+  if (ref.view === "evidence") return { subject: framework === "browser" ? "Browser verification bundle" : framework === "garak" ? "Garak probe" : "Browser test", href: "#/evidence", link: "Open every observation in Evidence" };
   return { subject: framework === "garak" ? "Garak probe" : framework === "pyrit" ? "PyRIT case" : "Subject", href: null, link: "" };
 }
 

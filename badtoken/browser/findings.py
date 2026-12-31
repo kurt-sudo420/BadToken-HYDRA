@@ -160,7 +160,8 @@ def _common(snapshot, records):
     for group in snapshot.get("findings") or []:
         if group.get("status") == "resisted":
             continue
-        observations = group.get("observations") or []
+        # The request that decided comes first: in a mixed group the first one sent may have been resisted.
+        observations = sorted(group.get("observations") or [], key=lambda o: o.get("status") != group.get("status"))
         if not observations:
             continue
         status = "verified" if group.get("status") == "confirmed" else "inconclusive"

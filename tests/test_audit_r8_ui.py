@@ -28,7 +28,7 @@ def _browser_view(directory):
                                "reason": "x", "status": "confirmed"}]}
     snapshot = {"id": "f" * 32, "status": "completed", "records": records, "findings": [group], "reserved": 3,
                 "limit": 10, "notes": [],
-                "config": {"target": "http://127.0.0.1:3000/chat", "application_name": "App", "marker": MARKER}}
+                "config": {"target": "http://127.0.0.1:3000/chat", "application_name": "App", "marker": MARKER, "framework": "common"}}
     scan = types.SimpleNamespace(id=snapshot["id"], status="completed", started_at=None, finished_at=None,
                                  directory=Path(directory), snapshot=lambda: snapshot)
     return export_dashboard(scan)

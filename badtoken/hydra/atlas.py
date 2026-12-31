@@ -130,6 +130,15 @@ def resolve(framework, subject, category, finding_id=None, overrides=None):
             "automated": auto, "overridden": True}
 
 
+def relate(mappings, state):
+    """Mark on each of a finding's mappings what its evidence state shows about the technique."""
+    for mapping in mappings["techniques"]:
+        mapping["relation"] = ("flagged (weak mapping)" if state in OBSERVED_STATES and mapping["confidence"] == "low" else
+                               "observed" if state in OBSERVED_STATES else
+                               "flagged, not confirmed" if state in FLAGGED_STATES else "attempted")
+    return mappings
+
+
 def coverage(tests, findings):
     """Technique status across the run.
 

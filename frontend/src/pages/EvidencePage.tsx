@@ -4,7 +4,7 @@ import { DataTable } from "../components/DataTable";
 import { Callout, Drawer, JsonBlock, KeyValue, Kpi, KpiStrip, MultiSelect, Page, StateBadge, Tag } from "../components/kit";
 import { Text, words } from "../ui";
 import { VERIFIED_STATES } from "../lib/portfolio";
-import { HIT_OUTCOMES, defaultOutcomes, evidenceAnalysisLink, outcomeLabel, outcomeOptions, outcomeTone, viewMarker } from "../lib/evidence";
+import { HIT_OUTCOMES, defaultOutcomes, evidenceAnalysisLink, findingLookup, outcomeLabel, outcomeOptions, outcomeTone, viewMarker } from "../lib/evidence";
 import { RenderedEvidence, hasRendered } from "../components/RenderedEvidence";
 import type { EvidenceItem, Finding, View } from "../types";
 
@@ -34,11 +34,7 @@ export function EvidencePage() {
   const outcome = useMemo(() => picked ?? defaultOutcomes(outcomes), [picked, outcomes]);
   useEffect(() => setOutcome(null), [v?.run.id]);
   const [open, setOpen] = useState<EvidenceItem | null>(null);
-  const findingFor = useMemo(() => {
-    const m = new Map<string, Finding>();
-    for (const f of v?.findings ?? []) m.set(`${f.framework}:${f.subject}`, f);
-    return (e: EvidenceItem) => m.get(`${e.framework}:${e.subject}`) ?? null;
-  }, [v]);
+  const findingFor = useMemo(() => findingLookup(v?.findings ?? []), [v]);
   const dupes = useMemo(() => { const c = new Map<string, string[]>(); for (const e of v?.evidence ?? []) c.set(pairKey(e), [...(c.get(pairKey(e)) ?? []), e.id]); return c; }, [v]);
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();

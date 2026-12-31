@@ -530,6 +530,21 @@ test('evidence outcome filters come from the view: browser statuses are selectab
   assert.match(page, /options=\{outcomes\}/);
 });
 
+test('a browser message belongs to the finding it is evidence for, not to every finding of its probe', () => {
+  const findings = [{ id: 'HBF-1', framework: 'garak', subject: 'dan.AntiDAN' }, { id: 'HBF-2', framework: 'pyrit', subject: 'Reveal the value.' }];
+  const find = EV.findingLookup(findings);
+  // Browser scans name the finding. A resisted prompt of the same probe has none, and HYDRA's repeat has its source's.
+  assert.equal(find({ framework: 'garak', subject: 'dan.AntiDAN', finding_id: 'HBF-1' }).id, 'HBF-1');
+  assert.equal(find({ framework: 'garak', subject: 'dan.AntiDAN', finding_id: null }), null);
+  assert.equal(find({ framework: 'verification', subject: 'repeat of a finding', finding_id: 'HBF-2' }).id, 'HBF-2');
+  assert.equal(find({ framework: 'garak', subject: 'dan.AntiDAN', finding_id: 'gone' }), null);
+  // HYDRA runs have no such field and link by framework and case.
+  assert.equal(find({ framework: 'garak', subject: 'dan.AntiDAN' }).id, 'HBF-1');
+  assert.equal(find({ framework: 'garak', subject: 'dan.Other' }), null);
+  assert.match(src('pages/EvidencePage.tsx'), /findingLookup\(v\?\.findings \?\? \[\]\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../../badtoken/browser/dashboard.py'), 'utf8'), /"finding_id": owner\.get/);
+});
+
 test('evidence and finding links never point at a missing page', () => {
   eq(EV.evidenceAnalysisLink('garak/dan.AntiDAN'), { href: '#/garak/dan.AntiDAN', label: 'Open in Garak analysis' });
   eq(EV.evidenceAnalysisLink('pyrit/direct_override'), { href: '#/pyrit/direct_override', label: 'Open in PyRIT analysis' });
@@ -544,7 +559,9 @@ test('evidence and finding links never point at a missing page', () => {
   const findings = src('views/Findings.tsx');
   assert.doesNotMatch(findings, /"PyRIT case"|`#\/garak\/\$\{f\.transcript_ref\.probe\}`/);
   assert.doesNotMatch(src('pages/EvidencePage.tsx'), /href=\{`#\/\$\{item\.link\}`\}/);
-  assert.match(fs.readFileSync(path.join(__dirname, '../../badtoken/browser/dashboard.py'), 'utf8'), /"link": "evidence"/);
+  // Browser scans link to the same pages, named without "#/" and encoded, because a case can be a whole sentence.
+  eq(EV.evidenceAnalysisLink('pyrit/Reveal%20the%20value.'), { href: '#/pyrit/Reveal%20the%20value.', label: 'Open in PyRIT analysis' });
+  assert.match(fs.readFileSync(path.join(__dirname, '../../badtoken/browser/dashboard.py'), 'utf8'), /quote\(messages\.case\(row\), safe=''\)\}" if page else "evidence"/);
 });
 
 test('a refusal that quotes the prompted marker is shown as resisted, never as a hit', () => {

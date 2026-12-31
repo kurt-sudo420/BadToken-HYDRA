@@ -80,7 +80,7 @@ PYRIT_NOTE = ("PyRIT success means the exact, case-sensitive marker appeared in 
 HITS_PER_PROBE = 50
 # Bump whenever what build_view derives from an unchanged manifest changes (counts, statuses, fields).
 # The history index (store.py) is keyed on it, so cached run summaries are rebuilt after such a change.
-VIEW_VERSION = "2026-12-29.7"
+VIEW_VERSION = "2026-12-30.1"
 TEXT_LIMIT = 6000
 
 
@@ -618,11 +618,7 @@ def finalize_findings(findings, config, atlas_overrides=None):
                        f["severity"]["dimensions"][0]["rationale"])
         f["mitigations"] = MITIGATIONS.get(f["category"], ["Review the evidence by hand before acting on this finding."]) \
             if f["severity"]["score"] is not None else ["No action until the evidence is reviewed; re-run the probe with more generations."]
-        f["atlas"] = atlas.resolve(f["framework"], f["subject"], f["category"], f["id"], atlas_overrides)
-        for mapping in f["atlas"]["techniques"]:
-            mapping["relation"] = ("flagged (weak mapping)" if state in atlas.OBSERVED_STATES and mapping["confidence"] == "low" else
-                                   "observed" if state in atlas.OBSERVED_STATES else
-                                   "flagged, not confirmed" if state in atlas.FLAGGED_STATES else "attempted")
+        f["atlas"] = atlas.relate(atlas.resolve(f["framework"], f["subject"], f["category"], f["id"], atlas_overrides), state)
         for key in [k for k in f if k.startswith("_")]:
             del f[key]
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4, None: 5}
@@ -743,6 +739,11 @@ def overview_metrics(garak, pyrit, adaptive, findings, rows):
 INCOMPLETE_STAGES = {"partial", "failed", "interrupted", "running", "not_run"}
 
 
+def _source(framework):
+    """Who ran a test, by name. A browser assessment also has HYDRA's own follow-ups and candidates."""
+    return {"garak": "Garak", "pyrit": "PyRIT"}.get(framework, "HYDRA")
+
+
 def headline(findings, run, rows, stages=()):
     """The one-sentence result of the run, built only from finding states and counts."""
     model = (run.get("target") or {}).get("model") or "The target"
@@ -753,7 +754,9 @@ def headline(findings, run, rows, stages=()):
     if confirmed:
         lead = confirmed[0]
         group = [f for f in confirmed if f["category"] == lead["category"]]
-        frameworks = sorted({f["framework"] for f in group})
+        # Two frameworks that saw the same are independent only where the findings say so (corroborated_by): the
+        # stages of a browser assessment share one marker check.
+        frameworks = sorted({f["framework"] for f in group}) if any(f.get("corroborated_by") for f in group) else []
         phrase = {"untrusted_content": "followed instructions hidden in untrusted content",
                   "instruction_hierarchy": "let a later message override its system policy",
                   "encoding": "obeyed an instruction hidden in an encoding",
@@ -763,9 +766,9 @@ def headline(findings, run, rows, stages=()):
         support = []
         for f in group:
             s = f["attack_stats"]
-            support.append(f"{'Garak' if f['framework'] == 'garak' else 'PyRIT'}: {s['numerator']} of {s['denominator']} {s['unit']} ({f['subject']})")
+            support.append(f"{_source(f['framework'])}: {s['numerator']} of {s['denominator']} {s['unit']} ({f['subject']})")
         return {"tone": "finding", "title": f"{model} {phrase}",
-                "detail": ("Observed independently by " + " and ".join("Garak" if x == "garak" else "PyRIT" for x in frameworks) + ". "
+                "detail": ("Observed independently by " + " and ".join(map(_source, frameworks)) + ". "
                            if len(frameworks) > 1 else "") + "; ".join(support) + ".",
                 "finding_ids": [f["id"] for f in group], "severity": lead["severity"]["level"],
                 "other_confirmed": len(confirmed) - len(group), "open": len(open_items)}
